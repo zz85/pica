@@ -768,8 +768,8 @@ Choices are kept by name in the catalog's `setting` table, and in memory for the
 **Status**: Decided, working
 **Context**: The user couldn't see while editing which photos are stacks. The strip had no numbers, an unfolded stack was only marked on its first photo, and `S` hid the strip instead of unfolding.
 **Decision**: Stacks look and work the same wherever photos are.
-- The strip has the grid's numbers, and a click on one unfolds or folds that stack. The open photo stays open. It also got the lengths of videos.
-- A blue line is above all shots of an unfolded stack, in the strip and in the grid, so it's clear where it ends. Each of them can fold it.
+- The strip has the grid's numbers, and a click on one unfolds or folds that stack. It also got the lengths of videos.
+- A blue line is above all shots of an unfolded stack in the grid, so it's clear where it ends. Each of them can fold it. *In the strip, they're above each other since 2027-01-01: see the next decision.*
 - An open photo that has similar shots says how many in its corner, with **Unfold** or **Fold**. That also works without the strip.
 - `S` and `⇧S` do the same as in the grid. The strip is shown or hidden with `V` now, which changes the view in the grid as well.
 - Folding while one of the others is open goes to the best of them, which is what stands for the stack.
@@ -781,6 +781,24 @@ Choices are kept by name in the catalog's `setting` table, and in memory for the
 **Consequences**:
 - (+) No need to leave editing to get at the other shots
 - (-) Who was used to `S` for the strip unfolds a stack now. Without similar shots, it says so instead
+
+## [Feature] An unfolded stack rises from the strip
+
+**Date**: 2027-01-01
+**Status**: Decided, working
+**Context**: Unfolding a stack while a photo is open pushed the others in the strip aside. A long stack filled all of it. The user asked for its shots to go up instead.
+**Decision**: In the strip, a stack always takes the place of one photo. While one of its shots is open and it's unfolded, the others are above it, over the lower part of the photo.
+- The first shot stays in the strip, with the blue number. The next ones go up from there, with the blue line beside them.
+- Left and right go through all of them as before, and up and down only through the stack. A click opens a shot, and scrolling over them goes on like over the strip.
+- They cover no more than half of the photo's height. If there are more, the open one stays in the middle of them, and a bit of the next one shows that it goes on.
+- Other unfolded stacks look like folded ones until one of their shots is open. A click on their number opens them and lets them rise.
+- They make way while photos are compared or cropped.
+**Alternatives Considered**:
+- All unfolded stacks at once: after unfolding many in the grid, they would hide most of the photo.
+- Room for them below the photo: it would get smaller and larger again on the way through the library.
+**Consequences**:
+- (+) The strip stays the same when a stack is unfolded, and shows as many other photos as before
+- (-) The shots cover a part of the photo. `S` folds them
 
 ## [Feature] Clean Up points at what could go
 

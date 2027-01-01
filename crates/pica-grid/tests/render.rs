@@ -206,7 +206,7 @@ fn check(grid: &Grid, pixels: &[u8], what: &str) {
 fn cols(layout: &Layout) -> u32 {
     match layout.plan {
         Plan::Squares { cols, .. } => cols,
-        Plan::Rows(_) => panic!("not squares"),
+        _ => panic!("not squares"),
     }
 }
 
@@ -253,15 +253,20 @@ fn a_strip_of_photos_is_drawn_over_what_is_there() {
     let y = area.y;
     for position in [0.0, 1.5, 20_000.0, 41_234.25, COUNT as f64 - 1.0] {
         let strip = Strip {
-            position,
+            columns: grid.columns().clone(),
+            middle: position,
             area,
             alpha: 1.0,
+            open: None,
+            risen: 0.0,
+            room: 3,
+            past: 0.0,
         };
         screen.finish(&mut grid);
         let started = Instant::now();
         let pixels = loop {
             let (info, pixels) =
-                screen.read(|encoder, target| grid.draw_strip(encoder, target, strip));
+                screen.read(|encoder, target| grid.draw_strip(encoder, target, &strip));
             if !info.busy {
                 break pixels;
             }
@@ -274,7 +279,7 @@ fn a_strip_of_photos_is_drawn_over_what_is_there() {
             let at = (y as usize * WIDTH as usize + x as usize) * 4;
             pixels[at..at + 3].try_into().unwrap()
         };
-        let run = strip.visible(COUNT);
+        let run = strip.layout().visible(cell, COUNT);
         assert!(run.contains(&(position.round() as u32)) && run.len() as f64 * cell < 2000.0);
         for index in run {
             let x = area.x + strip.layout().center_of(index).0;
@@ -284,10 +289,10 @@ fn a_strip_of_photos_is_drawn_over_what_is_there() {
                     close(got, want),
                     "{index} at {position}: {got:?}, expected {want:?}"
                 );
-                assert_eq!(strip.hit(x, y + 5.0, COUNT), Some(index));
+                assert_eq!(strip.hit(x, y + 5.0), Some(index));
             }
         }
-        assert_eq!(strip.hit(300.0, y - 5.0, COUNT), None);
+        assert_eq!(strip.hit(300.0, y - 5.0), None);
         // Above it is still the grid.
         let (layout, _) = grid.camera.layouts();
         let first = layout.visible(HEIGHT as f64, COUNT).start + 2 * cols(&layout);
@@ -712,14 +717,20 @@ fn cards_show_the_part_that_matters() {
     look(&mut grid, false);
 }
 
-/// Stacks can be seen and unfolded there, too.
+/// Stacks can be seen and unfolded there, too. The shots of the one that's open are
+/// above each other.
 #[test]
-fn a_strip_has_numbers_on_its_stacks() {
+fn a_strip_shows_stacks_and_lets_their_shots_rise() {
     let screen = Screen::new();
     let mut grid = album("strip-stacks", &screen, &[(768, 512)]);
     let cell = 112.0;
+    // The second of three.
+    let open = (1_000..).find(|at| grid.photos()[*at as usize] % 10 == 6);
+    let open = open.unwrap();
+    let columns = grid.columns().clone();
     let strip = Strip {
-        position: 1_005.0,
+        middle: columns.column_of(open) as f64,
+        columns,
         area: Area {
             x: 40.0,
             y: HEIGHT as f64 - cell - 12.0,
@@ -727,48 +738,89 @@ fn a_strip_has_numbers_on_its_stacks() {
             height: cell,
         },
         alpha: 1.0,
+        open: None,
+        risen: 0.0,
+        room: 4,
+        past: 0.0,
     };
-    let started = Instant::now();
-    let pixels = loop {
-        let (info, pixels) = screen.read(|encoder, target| grid.draw_strip(encoder, target, strip));
-        if !info.busy {
-            break pixels;
-        }
-        assert!(started.elapsed() < Duration::from_secs(10));
+    let risen = Strip {
+        open: Some(open),
+        risen: 1.0,
+        ..strip.clone()
     };
-    let mut seen = [0; 10];
-    for position in strip.visible(COUNT) {
-        let place = strip.layout().place_of(position);
-        let end = place.x + place.width;
-        if place.x < 0.0 || end > strip.area.width {
-            continue;
-        }
-        let photo = grid.photos()[position as usize];
-        let kind = photo as usize % 10;
-        seen[kind] += 1;
-        // Counted from where the strip begins.
-        let (x, y) = (end - 24.0, place.y + 28.0);
-        let stack = [3, 7].contains(&kind);
-        assert_eq!(grid.touched(x, y), stack.then_some(Touch::Stack(photo)));
-        let spot = |x: f64, y: f64| pixel(&pixels, strip.area.x + x, strip.area.y + y).unwrap();
-        let words = |y: f64| {
-            let area = Area {
-                x: strip.area.x + end - 60.0,
-                y: strip.area.y + y,
-                width: 50.0,
-                height: 36.0,
-            };
-            light(&pixels, area, 200)
+    for strip in [strip, risen] {
+        screen.finish(&mut grid);
+        let started = Instant::now();
+        let pixels = loop {
+            let draw = |encoder: &mut _, target: &_| grid.draw_strip(encoder, target, &strip);
+            let (info, pixels) = screen.read(draw);
+            if !info.busy {
+                break pixels;
+            }
+            assert!(started.elapsed() < Duration::from_secs(10));
         };
-        assert_eq!(words(place.y + 10.0) > 20, stack, "photo {photo}");
-        let long = words(place.y + place.height - 46.0);
-        assert_eq!(long > 40, kind == 5, "photo {photo}: {long}");
-        assert_eq!(
-            (5..=7).contains(&kind),
-            is_accent(spot(place.x + 30.0, place.y + 2.0))
-        );
+        let (canvas, layout) = (strip.canvas(), strip.layout());
+        let mut seen = [0; 10];
+        for position in layout.visible(canvas.height, COUNT) {
+            let place = layout.place_of(position);
+            let end = place.x + place.width;
+            if place.x < 0.0 || end > canvas.width {
+                continue;
+            }
+            let photo = grid.photos()[position as usize];
+            let kind = photo as usize % 10;
+            seen[kind] += 1;
+            let up = (position.abs_diff(open) <= 1 && strip.risen > 0.0)
+                .then(|| f64::from(position + 1 - open));
+            let row = strip.area.y - canvas.y;
+            assert_eq!(place.y, row - up.unwrap_or(0.0) * cell);
+            // The number is on the one in the row, and blue if the others are above.
+            let (x, y) = (end - 24.0, place.y + 28.0);
+            let stack = [3, 7].contains(&kind);
+            assert_eq!(grid.touched(x, y), stack.then_some(Touch::Stack(photo)));
+            let spot = |x: f64, y: f64| pixel(&pixels, canvas.x + x, canvas.y + y).unwrap();
+            assert_eq!(
+                is_accent(spot(end - 13.0, place.y + 14.0)),
+                stack && up.is_some()
+            );
+            let words = |y: f64| {
+                let area = Area {
+                    x: canvas.x + end - 60.0,
+                    y: canvas.y + y,
+                    width: 50.0,
+                    height: 36.0,
+                };
+                light(&pixels, area, 200)
+            };
+            assert_eq!(words(place.y + 10.0) > 20, stack, "photo {photo}");
+            let long = words(place.y + place.height - 46.0);
+            assert_eq!(long > 40, kind == 5, "photo {photo}: {long}");
+            // A line connects them.
+            for y in [place.y + 30.0, place.y + cell - 2.0] {
+                let line = up.is_some() && (y < place.y + place.height || kind != 7);
+                assert_eq!(is_accent(spot(place.x + 2.0, y)), line, "photo {photo}");
+            }
+            assert!(!is_accent(spot(place.x + 30.0, place.y + 2.0)));
+            let middle = (canvas.x + place.x + 50.0, canvas.y + place.y + 50.0);
+            assert_eq!(strip.hit(middle.0, middle.1), Some(position));
+        }
+        let all = seen.iter().enumerate();
+        let hidden = all.filter(|(_, seen)| **seen == 0).map(|(kind, _)| kind);
+        let hidden: Vec<_> = hidden.collect();
+        // What's behind them is dark, and the grid everywhere else.
+        let beside = canvas.x + layout.place_of(open - 1).x - 5.0;
+        let dark = |up: f64| {
+            let y = strip.area.y - up * cell + 50.0;
+            pixel(&pixels, beside, y).unwrap() == [26; 3]
+        };
+        match strip.tower() {
+            None => assert_eq!((hidden, dark(1.0)), (vec![5, 6], false)),
+            Some(_) => {
+                assert_eq!((seen[5], seen[6], hidden.len()), (1, 1, 0));
+                assert_eq!([1.0, 2.0, 4.0].map(dark), [true, true, false]);
+            }
+        }
     }
-    assert!(seen.iter().all(|seen| *seen > 0), "{seen:?}");
     // Once the grid is back, it's the one that's clicked.
     screen.finish(&mut grid);
     let layout = grid.camera.layout();

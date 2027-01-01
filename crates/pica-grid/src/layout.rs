@@ -1,6 +1,6 @@
 //! Where each photo goes, in squares or in rows of their own proportions.
 
-use crate::rows::Rows;
+use crate::{rows::Rows, strip::Places};
 use std::{ops::Range, sync::Arc};
 
 /// Part of a target, in pixels.
@@ -66,6 +66,8 @@ pub enum Plan {
     },
     /// Whole photos, as high as `Rows` made them for a certain size.
     Rows(Arc<Rows>),
+    /// Each where it's put, for some of them.
+    Places(Arc<Places>),
 }
 
 /// All photos in one arrangement, in physical pixels.
@@ -109,6 +111,7 @@ impl Layout {
                 let scale = self.scale(rows);
                 rows.between(-self.y / scale, (height - self.y) / scale)
             }
+            Plan::Places(places) => places.range(),
         }
     }
 
@@ -129,13 +132,16 @@ impl Layout {
             Plan::Rows(rows) => rows
                 .slot_of(index)
                 .placed(self.scale(rows), (self.x, self.y)),
+            Plan::Places(places) => places.slot_of(index),
         }
     }
 
     /// The same for all photos in a range, which takes less time.
     pub fn slots(&self, range: Range<u32>) -> Vec<Area> {
         match &self.plan {
-            Plan::Squares { .. } => range.map(|index| self.slot_of(index)).collect(),
+            Plan::Squares { .. } | Plan::Places(_) => {
+                range.map(|index| self.slot_of(index)).collect()
+            }
             Plan::Rows(rows) => {
                 let scale = self.scale(rows);
                 let slots = rows.slots(range).into_iter();
@@ -172,6 +178,7 @@ impl Layout {
                 let scale = self.scale(rows);
                 rows.nearest((x - self.x) / scale, (y - self.y) / scale)
             }
+            Plan::Places(places) => places.hit(x, y).unwrap_or(places.first),
         }
     }
 
@@ -199,13 +206,14 @@ impl Layout {
                 to.unwrap_or(if down { count.saturating_sub(1) } else { 0 })
             }
             Plan::Rows(rows) => rows.beside(index, down),
+            Plan::Places(_) => index,
         }
     }
 
     /// The heading of a section, if there's room for them.
     pub fn heading(&self, section: u32) -> Option<Area> {
         match &self.plan {
-            Plan::Squares { .. } => None,
+            Plan::Squares { .. } | Plan::Places(_) => None,
             Plan::Rows(rows) => {
                 let heading = rows.heading(section)?;
                 Some(heading.placed(self.scale(rows), (self.x, self.y)))
@@ -239,6 +247,10 @@ impl Layout {
                 let scale = self.scale(rows);
                 (rows.width * scale, rows.height * scale)
             }
+            Plan::Places(places) => {
+                let ends = places.slots.iter().map(|s| (s.x + s.width, s.y + s.height));
+                ends.fold((0.0, 0.0), |a, b| (b.0.max(a.0), b.1.max(a.1)))
+            }
         }
     }
 }
@@ -246,45 +258,4 @@ impl Layout {
 /// Space between photos of a size.
 pub fn gap(cell: f64) -> f64 {
     (cell * 0.04).clamp(0.0, 6.0).floor()
-}
-
-/// A single row of photos.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Strip {
-    /// The position in the middle. Can be between two photos.
-    pub position: f64,
-    /// Where it goes. Cells are as high as it is.
-    pub area: Area,
-    /// How much of it can be seen, from 0 to 1.
-    pub alpha: f64,
-}
-
-impl Strip {
-    /// Where photos are inside the strip's area.
-    pub fn layout(&self) -> Layout {
-        let cell = self.area.height;
-        Layout {
-            plan: Plan::Squares {
-                cols: u32::MAX,
-                caption: 0.0,
-            },
-            cell,
-            x: self.area.width / 2.0 - (self.position + 0.5) * cell,
-            y: 0.0,
-            alpha: self.alpha,
-        }
-    }
-
-    pub fn visible(&self, count: u32) -> Range<u32> {
-        let layout = self.layout();
-        let left = -layout.x / layout.cell;
-        let end = (left + self.area.width / layout.cell).ceil().max(0.0) as u32;
-        (left.floor().max(0.0) as u32).min(count)..end.min(count)
-    }
-
-    /// The photo at a place on the target.
-    pub fn hit(&self, x: f64, y: f64, count: u32) -> Option<u32> {
-        let hit = || self.layout().hit(x - self.area.x, y - self.area.y, count);
-        self.area.contains(x, y).then(hit).flatten()
-    }
 }

@@ -76,8 +76,13 @@ pub struct Stage {
     pub watch: Watch,
     /// A photo that may be opened soon.
     likely: Option<u32>,
-    /// The position in the middle of the strip.
+    /// The column in the middle of the strip.
     strip: f64,
+    /// The stack whose shots rise from it, as its first photo and how many there are.
+    tower: Option<(u32, usize)>,
+    risen: Glide,
+    /// How many of them have gone down to make room for others.
+    past: f64,
     histogrammer: Histogrammer,
     recount: bool,
     ticked: Option<Instant>,
@@ -211,6 +216,9 @@ impl Stage {
             busy: false,
             likely: None,
             strip: 0.0,
+            tower: None,
+            risen: Glide::new(0.18),
+            past: 0.0,
             histogrammer: Histogrammer::new(&developer),
             recount: false,
             ticked: None,
@@ -401,7 +409,8 @@ impl Stage {
         self.lit.go(self.opened() == 1.0 && self.film() > 0.0);
         busy |= self.lit.tick(seconds);
         if let Some(to) = self.position() {
-            let (to, before) = (to as f64, self.strip);
+            busy |= self.rise(to, seconds);
+            let (to, before) = (self.grid.columns().column_of(to) as f64, self.strip);
             // Far away, only the last bit is seen.
             self.strip = before.clamp(to - 12.0, to + 12.0);
             self.strip += (to - self.strip) * (1.0 - (-seconds / 0.05).exp());
@@ -595,7 +604,7 @@ impl Stage {
         if opened < 1.0 || self.film() == 0.0 {
             return busy;
         }
-        self.info = self.grid.draw_strip(encoder, target, self.strip());
+        self.info = self.grid.draw_strip(encoder, target, &self.strip());
         busy |= self.info.busy;
         // Only the panel has a histogram.
         busy | (!self.panel.is_off() && self.count())
@@ -629,15 +638,57 @@ impl Stage {
         // A little room above and below.
         let pad = (6.0 * self.room.scale).round();
         let area = self.room.strip;
+        let height = (area.height - 2.0 * pad).max(1.0);
         Strip {
-            position: self.strip,
+            columns: self.grid.columns().clone(),
+            middle: self.strip,
             alpha: self.lit.value() as f64,
             area: Area {
                 y: area.y + pad,
-                height: (area.height - 2.0 * pad).max(1.0),
+                height,
                 ..area
             },
+            open: self.position(),
+            risen: self.risen.value() as f64,
+            // No more than half of what's open is behind them.
+            room: (self.room.photo.height / 2.0 / height).floor() as u32,
+            past: self.past,
         }
+    }
+
+    /// Whether the shots of a photo's stack are above the strip.
+    pub fn has_risen(&self, photo: u32) -> bool {
+        let position = self.grid.position_of(photo);
+        let shots = self.strip().risen();
+        shots.is_some_and(|shots| position.is_some_and(|at| shots.contains(&at)))
+    }
+
+    /// Lets the shots of an unfolded stack rise from the strip while one of them is
+    /// open, given its position. Returns whether they're still on their way.
+    fn rise(&mut self, position: u32, seconds: f64) -> bool {
+        let shots = self.grid.columns().shots_of(position);
+        let first = self.grid.photos()[shots.start as usize];
+        let tower = (shots.len() > 1).then_some((first, shots.len()));
+        let room = self.strip().room as f64;
+        let most = (shots.len() as f64 - 1.0 - room).max(0.0);
+        // The open one is in the middle of them if they don't all fit.
+        let up = (position - shots.start) as f64;
+        let to = (up - (room / 2.0).floor()).clamp(0.0, most);
+        if self.tower != tower {
+            self.tower = tower;
+            self.risen.jump(false);
+            self.past = to;
+        }
+        // It would be in the way of what's compared, and of the frame for cropping.
+        let viewer = self.viewer.as_ref();
+        let free = viewer.is_some_and(|v| v.table.is_none() && v.cropping.is_off());
+        let free = free && self.film() == 1.0 && self.lit.is_on();
+        self.risen.go(free && tower.is_some());
+        self.past += (to - self.past) * (1.0 - (-seconds / 0.05).exp());
+        if (to - self.past).abs() < 0.004 {
+            self.past = to;
+        }
+        self.risen.tick(seconds) || self.past != to
     }
 
     /// Where the open photo is in the grid.

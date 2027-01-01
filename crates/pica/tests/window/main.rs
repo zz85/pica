@@ -750,49 +750,72 @@ fn similar_shots_are_one_stack_until_it_is_unfolded() {
 }
 
 #[test]
-fn stacks_unfold_while_a_photo_is_edited() {
+fn stacks_rise_from_the_strip_while_a_photo_is_edited() {
     let desk = two_days("edited-stacks");
-    // The shots in the strip, from the open photo on. Only those of the stack are white.
-    let strip = |picture: &RgbaImage, middle: u32| {
-        [0, 1, 2, 3].map(|i| at(picture, (middle + i * 56 - 20, 886))[2] > 200)
+    // How many shots are above the one in the strip. A blue line is beside them.
+    let tall = |picture: &RgbaImage, middle: u32| {
+        let blue = |up: u32| {
+            let [r, _, b] = at(picture, (middle - 26, 860 - up * 56));
+            b > 220 && r < 100
+        };
+        let count = (1..8).take_while(|up| blue(*up)).count() as u32;
+        assert!(!(count + 2..8).any(blue));
+        count
     };
-    let line = |picture: &RgbaImage, x: u32| {
-        let [r, _, b] = at(picture, (x, 839));
-        b > 220 && r < 100
+    // All shots of the stack are white. In the strip, they only take the place of one.
+    let white = |picture: &RgbaImage, middle: u32| {
+        let beside = [-1i32, 0, 1].map(|i| middle.wrapping_add_signed(i * 56 - 20));
+        assert_eq!(
+            beside.map(|x| at(picture, (x, 886))[2] > 200),
+            [false, true, false]
+        );
     };
-    let (one, all) = ([true, false, false, false], [true, true, true, false]);
     let open = "home click:400,98 enter e";
     let folded = desk.after(open);
-    assert_eq!(strip(&folded, 573), one);
-    // The open one has a blue frame anyway. Next to it, and where the next two meet.
-    let others = [629, 657, 685];
-    assert!(!others.into_iter().any(|x| line(&folded, x)));
+    assert_eq!(tall(&folded, 573), 0);
+    white(&folded, 573);
     // A click on the number, the button on the photo, or the key.
     for way in ["click:586,851", "click:80,87", "s"] {
         let unfolded = desk.after(&format!("{open} {way}"));
-        assert_eq!(strip(&unfolded, 573), all, "{way}");
-        assert!(others.into_iter().all(|x| line(&unfolded, x)), "{way}");
-        assert!(!line(&unfolded, 741));
+        assert_eq!(tall(&unfolded, 573), 2, "{way}");
+        white(&unfolded, 573);
     }
-    let again = desk.after(&format!("{open} click:586,851 click:586,851"));
-    assert_eq!(strip(&again, 573), one);
-    // The same while it's only looked at.
+    // The same while it's only looked at. They make way for a comparison.
     let looked_at = "home click:400,98 enter click:80,87";
-    assert_eq!(strip(&desk.after(looked_at), 720), all);
+    assert_eq!(tall(&desk.after(looked_at), 720), 2);
+    assert_eq!(tall(&desk.after(&format!("{looked_at} c")), 720), 0);
 
     // The others can fold it, too. Then the best of them is open.
     desk.after("home click:400,98 4");
     let best = desk.marks();
-    for way in ["s", "click:80,87"] {
+    for way in ["s", "click:586,851"] {
         let back = desk.after(&format!(
             "home click:400,98 0 enter e s right right {way} 4"
         ));
-        assert_eq!(strip(&back, 573), one, "{way}");
+        assert_eq!(tall(&back, 573), 0, "{way}");
+        white(&back, 573);
         assert_eq!(desk.marks(), best, "{way}");
     }
-    // A photo without others stays as it is.
-    let alone = desk.after("home click:520,98 enter e s");
-    assert_eq!(strip(&alone, 517), one);
+    // A photo without others stays as it is, and one beside the stack can open it.
+    let beside = "home click:520,98 enter e";
+    assert_eq!(tall(&desk.after(&format!("{beside} s")), 573), 0);
+    let other = desk.after(&format!("{beside} click:530,851"));
+    assert_eq!(tall(&other, 573), 2);
+    white(&other, 573);
+
+    // Each of them can be opened.
+    let rated = ["right 1 right 2 left left 3", "down down 3 up 1 up 2 up"]
+        .into_iter()
+        .chain(["click:573,760 2 click:573,816 1 click:573,872 3"])
+        .map(|steps| {
+            desk.after(&format!("{open} s {steps}"));
+            desk.marks().iter().map(|mark| mark.0).collect::<Vec<_>>()
+        });
+    let rated: Vec<_> = rated.collect();
+    let mut stars = rated[0].clone();
+    stars.sort_unstable();
+    assert_eq!(stars[stars.len() - 4..], [0, 1, 2, 3]);
+    assert!(rated.iter().all(|marks| *marks == rated[0]), "{rated:?}");
 }
 
 #[test]

@@ -829,7 +829,7 @@ impl Pica {
     /// Moves the control under the mouse a little.
     pub fn nudge(&mut self, up: bool, large: bool, cx: &mut Context<Self>) {
         let Some(control) = self.editing.pointed else {
-            return;
+            return self.climb(up, cx);
         };
         let by = control.step(large) * if up { 1.0 } else { -1.0 };
         self.set(cx, |edit| {

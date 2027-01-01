@@ -715,7 +715,7 @@ mod tests {
     fn cols(layout: &Layout) -> u32 {
         match layout.plan {
             Plan::Squares { cols, .. } => cols,
-            Plan::Rows(_) => panic!("not squares"),
+            _ => panic!("not squares"),
         }
     }
 

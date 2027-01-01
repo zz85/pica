@@ -19,15 +19,17 @@ pub mod ring;
 pub mod rows;
 pub mod selection;
 pub mod sharp;
+pub mod strip;
 pub mod text;
 pub mod timeline;
 
 pub use bits::Bits;
 pub use camera::{Camera, Contents, Style};
-pub use layout::{Area, Layout, Plan, Strip};
+pub use layout::{Area, Layout, Plan};
 pub use list::{Caption, Captions, List, Remark, Remarks, Together};
 pub use map::Map;
 pub use pica_edit::Gpu;
 pub use renderer::{BACKGROUND, FrameInfo, Grid, Touch};
 pub use selection::Selection;
+pub use strip::{Columns, Strip};
 pub use timeline::{Timeline, Times, Way};

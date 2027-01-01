@@ -134,7 +134,7 @@ impl Grid {
             height: self.height as f64,
         };
         let load = wgpu::LoadOp::Clear(BACKGROUND);
-        self.run(encoder, (target, load), area, &[(bind, info.cells)]);
+        self.run(encoder, (target, load), area, &[(bind, info.cells)], 0);
         info
     }
 

@@ -7,12 +7,13 @@ use crate::{
     bits::Bits,
     camera::{Camera, Contents, MOST_FADING, Style},
     layers::{Key, Layers},
-    layout::{Area, Layout, Plan, Strip},
+    layout::{Area, Layout, Plan},
     list::{Caption, List, Remark},
     loader::TileLoader,
     ring::{Pages, Ring, grow},
     selection::Selection,
     sharp::{Cut, Decoder, Piece, Shape, Spot, Want},
+    strip::{Columns, Strip},
     text::{self, Text},
 };
 use bytemuck::{Pod, Zeroable};
@@ -106,6 +107,8 @@ const REMARKS: f64 = 80.0;
 /// What says that a stack is unfolded, and how high the line above its photos is in points.
 const OPEN: text::Color = [0.041, 0.223, 0.928, 1.0];
 const LINE: f64 = 3.0;
+/// Room around shots that have risen from a strip, in points.
+const TOWER: f64 = 5.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -172,6 +175,7 @@ pub struct Grid {
     pub camera: Camera,
     pub selection: Selection,
     list: List,
+    columns: Arc<Columns>,
     /// The address of the first photo. See the shader.
     offset: u32,
     width: u32,
@@ -262,6 +266,7 @@ impl Grid {
             camera,
             selection: Selection::default(),
             list: List::default(),
+            columns: Arc::default(),
             offset: FIRST_ADDRESS,
             decoder: Decoder::new(thumbs.clone(), stats, (threads / 2).max(2)),
             loader: TileLoader::new(store.clone()),
@@ -355,6 +360,7 @@ impl Grid {
         self.about = None;
         self.selection.retain(&photos);
         self.offset = offset;
+        self.columns = Arc::new(Columns::new(photos.len() as u32, &list.stacks));
         self.list = list;
         self.unsharp.looked = 0..0;
         self.catch_up = CATCH_UP_FRAMES;
@@ -486,32 +492,51 @@ impl Grid {
         let complete = layouts.iter().zip(&runs).fold(true, |all, (layout, run)| {
             self.write(layout, run.clone()) && all
         });
-        let mut info = self.draw_layouts(encoder, (target, load), area, layouts, runs);
+        let mut info = self.draw_layouts(encoder, (target, load), area, layouts, runs, 0);
         info.busy |= animating || !complete;
         info
     }
 
-    /// Draws one row of photos over what's there. The photo at a position, which
-    /// can be between two, is in the middle. Uses the same textures as the grid,
-    /// so a frame can have only one of them.
+    /// Which photos share a place in a strip.
+    pub fn columns(&self) -> &Arc<Columns> {
+        &self.columns
+    }
+
+    /// Draws one row of photos over what's there. Uses the same textures as the
+    /// grid, so a frame can have only one of them.
     pub fn draw_strip(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
-        strip: Strip,
+        strip: &Strip,
     ) -> FrameInfo {
-        let run = strip.visible(self.camera.count());
+        let (canvas, layout) = (strip.canvas(), strip.layout());
+        let run = layout.visible(canvas.height, self.camera.count());
         self.last_frame = None;
         self.text.begin();
         self.touchable.clear();
-        let layout = strip.layout();
+        if let Some(tower) = strip.tower() {
+            // Something quiet behind what has risen over an open photo.
+            let pad = (TOWER * self.scale).round();
+            let area = Area {
+                x: tower.x - canvas.x - pad,
+                y: tower.y - canvas.y - pad,
+                width: tower.width + 2.0 * pad,
+                height: tower.height + 2.0 * pad,
+            };
+            let alpha = (strip.alpha * strip.risen) as f32;
+            self.text
+                .fill(area, 8.0 * self.scale, [0.0103, 0.0103, 0.0103, alpha]);
+        }
+        let below = self.text.count();
         let complete = self.write(&layout, run.clone());
         let target = (target, wgpu::LoadOp::Load);
-        let mut info = self.draw_layouts(encoder, target, strip.area, vec![layout], vec![run]);
+        let mut info = self.draw_layouts(encoder, target, canvas, vec![layout], vec![run], below);
         info.busy |= !complete;
         info
     }
 
+    /// `below` is how many of the words and shapes are behind the photos.
     fn draw_layouts(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -519,6 +544,7 @@ impl Grid {
         area: Area,
         layouts: Vec<Layout>,
         runs: Vec<Range<u32>>,
+        below: u32,
     ) -> FrameInfo {
         self.scatter(false);
         let time = self.started.elapsed().as_secs_f32() * 1000.0;
@@ -574,11 +600,12 @@ impl Grid {
             let cell = layout.cell;
             let (cols, caption) = match layout.plan {
                 Plan::Squares { cols, caption } => (cols, caption),
-                Plan::Rows(_) => (1, 0.0),
+                Plan::Rows(_) | Plan::Places(_) => (1, 0.0),
             };
+            let placed = !matches!(layout.plan, Plan::Squares { .. });
             let first_place = places.len() as u32;
             let corner = layout.slot_of(run.start.min(self.camera.count().saturating_sub(1)));
-            if layout.is_rows() {
+            if placed {
                 let slots = layout.slots(run.clone()).into_iter();
                 places.extend(slots.map(|s| [s.x, s.y, s.width, s.height].map(|v| v as f32)));
             }
@@ -602,7 +629,7 @@ impl Grid {
                 fine_first: fine.start,
                 fine_end: fine.end,
                 list_first: self.offset + start,
-                flags: flags | if layout.is_rows() { PLACED } else { 0 },
+                flags: flags | if placed { PLACED } else { 0 },
                 badge: self.badge(cell) as f32,
                 outline: (cell as f32 * 0.02).max(5.0),
                 row: (cell * (1.0 + caption)) as f32,
@@ -616,7 +643,7 @@ impl Grid {
         }
         let places = bytemuck::cast_slice(&places);
         self.gpu.queue.write_buffer(&self.lists.places, 0, places);
-        self.run(encoder, (target, load), area, &binds);
+        self.run(encoder, (target, load), area, &binds, below);
         info
     }
 
@@ -646,23 +673,27 @@ impl Grid {
         }
     }
 
-    /// Draws so many photos of each layout, then all words.
+    /// Draws so many photos of each layout, between some of the words and the others.
     fn run(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         (target, load): (&wgpu::TextureView, wgpu::LoadOp<wgpu::Color>),
         area: Area,
         binds: &[(wgpu::BindGroup, u32)],
+        below: u32,
     ) {
         let words = self.text.finish((area.width, area.height));
         let mut pass = begin(encoder, target, load, area);
+        if let Some(words) = words.as_ref().filter(|_| below > 0) {
+            words.draw_some(&mut pass, 0..below);
+        }
         pass.set_pipeline(&self.pipeline);
         for (bind, photos) in binds {
             pass.set_bind_group(0, bind, &[]);
             pass.draw(0..4, 0..*photos);
         }
         if let Some(words) = words {
-            words.draw(&mut pass, 0);
+            words.draw(&mut pass, below);
         }
     }
 
@@ -748,18 +779,41 @@ impl Grid {
         }
         // A video can stand for an event, whose length it doesn't say.
         let itself = !matches!(layout.plan, Plan::Squares { caption, .. } if caption > 0.0);
+        let tower = match &layout.plan {
+            Plan::Places(places) => Some(&**places),
+            _ => None,
+        };
         for position in run {
             let Some(&photo) = self.list.photos.get(position as usize) else {
                 break;
             };
+            let place = layout.place_of(position);
+            if place.x + place.width < 0.0 {
+                continue;
+            }
             let kind = stacks.get(position as usize).copied().unwrap_or_default();
-            let stack = match kind {
-                Stack::Folded(count) => Some((count, false)),
-                Stack::Unfolded(count) => Some((count, true)),
+            let stack = match (kind, tower) {
+                (Stack::Folded(count), _) => Some((count, false)),
+                (Stack::Unfolded(count), None) => Some((count, true)),
+                // There's only one of them in the row, and that has the number.
+                (Stack::Unfolded(count) | Stack::Follows(count), Some(tower)) => {
+                    let open = tower.risen.contains(&position);
+                    let up = tower.slot_of(position).y - tower.row;
+                    (!open || up.abs() <= layout.cell / 2.0).then_some((count, open))
+                }
                 _ => None,
             };
-            let place = layout.place_of(position);
-            if matches!(kind, Stack::Unfolded(_) | Stack::Follows(_)) {
+            if let Some(tower) = tower.filter(|tower| tower.risen.contains(&position)) {
+                // A line beside all of them, as the one below.
+                let last = position == tower.risen.start;
+                let height = if last { place.height } else { layout.cell };
+                let line = Area {
+                    width: points(LINE),
+                    height,
+                    ..place
+                };
+                text.fill(line, 0.0, fade(OPEN));
+            } else if tower.is_none() && matches!(kind, Stack::Unfolded(_) | Stack::Follows(_)) {
                 // A line above all of them, also where there's nothing between them.
                 let next = stacks.get(position as usize + 1);
                 let next = next.filter(|next| matches!(next, Stack::Follows(_)));

@@ -765,35 +765,49 @@ impl Pica {
     fn strip(&self, (panel, film): (f32, f32), cx: &mut Context<Self>) -> impl IntoElement {
         let stage = self.stage.borrow();
         let (scale, strip) = (stage.room.scale, stage.strip());
-        let layout = strip.layout();
+        let (canvas, layout) = (strip.canvas(), strip.layout());
         let current = stage.position().map(|position| {
             let place = layout.place_of(position);
-            let points = |v: f64| px((v / scale) as f32);
-            div()
-                .absolute()
-                .left(points(place.x) - px(2.0))
-                .top(points(strip.area.y - stage.room.strip.y + place.y) - px(2.0))
-                .w(points(place.width) + px(4.0))
-                .h(points(place.height) + px(4.0))
+            let place = Area {
+                x: canvas.x + place.x,
+                y: canvas.y + place.y,
+                ..place
+            };
+            around_it(points(place, scale).dilate(px(2.0)))
                 .rounded_sm()
                 .border_2()
                 .border_color(rgb(0xffffff))
         });
+        let part = |part: Div| {
+            part.occlude()
+                .on_mouse_down(MouseButton::Left, cx.listener(Self::click_strip))
+                .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                    let (x, y, notch) = this.scrolled(event);
+                    this.go_through(x + y, ALONG, notch, cx);
+                }))
+        };
+        let row = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(px((film - 1.0) * STRIP))
+            .h(px(STRIP))
+            .border_t_1()
+            .border_color(rgb(BORDER));
+        // The shots of an unfolded stack, which rise from it.
+        let tower = strip.tower().map(|tower| {
+            let edge = points(tower, scale).dilate(px(5.0));
+            part(around_it(edge))
+        });
         div()
             .absolute()
             .left_0()
+            .top_0()
+            .bottom_0()
             .right(px(panel * PANEL_WIDTH))
-            .bottom(px((film - 1.0) * STRIP))
-            .h(px(STRIP))
             .overflow_hidden()
-            .border_t_1()
-            .border_color(rgb(BORDER))
-            .occlude()
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::click_strip))
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                let (x, y, notch) = this.scrolled(event);
-                this.go_through(x + y, ALONG, notch, cx);
-            }))
+            .children(tower)
+            .child(part(row))
             .children(current)
     }
 
@@ -801,17 +815,17 @@ impl Pica {
         let (hit, touched) = {
             let stage = self.stage.borrow();
             let ((x, y), strip) = (stage.pixels(event.position), stage.strip());
-            let touched = stage.grid.touched(x - strip.area.x, y - strip.area.y);
+            let canvas = strip.canvas();
+            let touched = stage.grid.touched(x - canvas.x, y - canvas.y);
             (
-                strip.hit(x, y, stage.grid.camera.count()),
+                strip.hit(x, y),
                 // Until the photo has come all the way, it's the grid that was drawn last.
                 touched.filter(|_| stage.opened() == 1.0),
             )
         };
         let Some(at) = hit else { return };
         if let Some(Touch::Stack(photo)) = touched {
-            self.toggle_stack(photo, cx);
-            return;
+            return self.click_stack(photo, cx);
         }
         let (shift, toggle) = (event.modifiers.shift, event.modifiers.platform);
         if shift || toggle {
@@ -821,6 +835,45 @@ impl Pica {
         let photo = self.stage.borrow().grid.photos()[at as usize];
         self.open_photo(photo, cx);
     }
+
+    /// Shows the shots of a stack above its number in the strip, or folds it again.
+    /// Only those of the open photo are there.
+    fn click_stack(&mut self, photo: u32, cx: &mut Context<Self>) {
+        let risen = self.stage.borrow().has_risen(photo);
+        if !risen {
+            self.open_photo(photo, cx);
+        }
+        if risen || !self.library.is_unfolded(photo) {
+            self.toggle_stack(photo, cx);
+        }
+    }
+
+    /// Goes to the shot above or below in the stack that has risen from the strip.
+    pub fn climb(&mut self, up: bool, cx: &mut Context<Self>) {
+        let next = {
+            let stage = self.stage.borrow();
+            let shots = stage.strip().risen();
+            shots.zip(stage.position()).and_then(|(shots, at)| {
+                let next = if up { at + 1 } else { at.checked_sub(1)? };
+                shots
+                    .contains(&next)
+                    .then(|| stage.grid.photos()[next as usize])
+            })
+        };
+        if let Some(photo) = next {
+            self.open_photo(photo, cx);
+        }
+    }
+}
+
+/// Something with these edges in the window.
+fn around_it(edges: Bounds<Pixels>) -> Div {
+    div()
+        .absolute()
+        .left(edges.left())
+        .top(edges.top())
+        .w(edges.size.width)
+        .h(edges.size.height)
 }
 
 fn cursor(handle: Option<(i8, i8)>) -> CursorStyle {

@@ -76,7 +76,7 @@ Cloud libraries appear in the sidebar with their albums, people, places and favo
 | `O` | Newest or oldest photos first |
 | On the timeline | Scroll up or down to zoom, sideways or drag to move. `Y` leaves out the time between photos, or shows it again. Click an event's name or the number on a pile to go there. `Z` shows all of it, and then goes back. Arrows go through the photos, `Home` and `End` to the first and last |
 | On the map | Scroll up or down to zoom, drag to move. A click selects all photos of a place, two clicks or `Enter` open them, and `Esc` leads back. `Z` shows all of it, and then goes back. Arrows go from place to place |
-| `S`, `⇧S` | Unfold or fold a stack of similar shots, stacks on or off. The same while a photo is open or edited, where a click on a number in the strip or on **Unfold** in the corner does it, too. A blue line is above all shots of an unfolded stack |
+| `S`, `⇧S` | Unfold or fold a stack of similar shots, stacks on or off. The same while a photo is open or edited, where a click on a number in the strip or on **Unfold** in the corner does it, too. Its shots then rise from the strip, and `↑` and `↓` go through them |
 | `P` `X` `U` | Pick, reject, undecided |
 | `1`-`5`, `0` | Stars, none |
 | Option with those keys, or `E` | Show only photos like that. Option-`0` shows all |
