@@ -137,6 +137,10 @@ cargo test --release --workspace --features pica/shot
 - `docs`: [requirements](docs/REQUIREMENTS.md), [decisions](docs/DECISIONS.md), and [lessons from v1](docs/LESSONS.md)
 - `spikes`: measurements behind the decisions
 
+## License
+
+Pica is under the [MIT license](LICENSE). What it's built from has its own, which are in the app under `Contents/Resources/Licenses.txt`.
+
 ## Credits
 
 Names of places come from [GeoNames](https://www.geonames.org), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). `crates/pica-library/data/pack-places.py` shortens their list for Pica.

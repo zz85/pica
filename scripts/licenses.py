@@ -25,7 +25,7 @@ packages = [p for p in packages["packages"]
             if p["source"] and (p["name"], "v" + p["version"]) in inside]
 packages.sort(key=lambda p: (p["name"], p["version"]))
 
-texts, bare = {}, []
+texts, bare = {(root / "LICENSE").read_text().strip(): ["Pica"]}, []
 for package in packages:
     folder = pathlib.Path(package["manifest_path"]).parent
     files = [f for f in sorted(folder.iterdir()) if f.is_file() and NAMES.match(f.name)]
