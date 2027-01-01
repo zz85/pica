@@ -1,0 +1,128 @@
+//! Stands in for the models in tests, because those are far too large to have
+//! there. A folder with a certain file in it only has these.
+
+use crate::{
+    captions::Caption,
+    faces::{Face, Look, Place},
+    sight::Meaning,
+    things,
+};
+use pica_edit::Pixels;
+use std::{io, path::Path};
+
+const FILE: &str = "pretend";
+
+/// Whether this version of Pica only pretends, unless it's given real models.
+pub const IS_ON: bool = cfg!(feature = "pretend");
+
+pub fn is_in(folder: &Path) -> bool {
+    IS_ON && folder.join(FILE).exists()
+}
+
+/// Does what a download would.
+pub fn put(folder: &Path) -> io::Result<()> {
+    std::fs::write(folder.join(FILE), "")
+}
+
+/// What stands for a color, by its red, green and blue.
+const COLORS: [([f32; 3], &str); 6] = [
+    ([40.0, 90.0, 200.0], "Sea"),
+    ([40.0, 130.0, 50.0], "Forests"),
+    ([240.0, 240.0, 240.0], "Snow"),
+    ([200.0, 60.0, 50.0], "Sunsets"),
+    ([220.0, 200.0, 60.0], "Beaches"),
+    ([120.0, 120.0, 120.0], ""),
+];
+
+/// Which of them is closest to a color.
+fn nearest(color: [f32; 3]) -> usize {
+    let far = |at: &usize| -> f32 {
+        let parts = COLORS[*at].0.iter().zip(color);
+        parts.map(|(a, b)| (a - b).powi(2)).sum()
+    };
+    let near = (0..COLORS.len()).min_by(|a, b| far(a).total_cmp(&far(b)));
+    near.unwrap_or(0)
+}
+
+fn shows(photo: &Pixels) -> Option<&'static str> {
+    let mut sum = [0.0f32; 3];
+    for pixel in photo.rgba.as_chunks::<4>().0 {
+        (0..3).for_each(|color| sum[color] += f32::from(pixel[color]));
+    }
+    let count = (photo.width * photo.height).max(1) as f32;
+    let name = COLORS[nearest(sum.map(|sum| sum / count))].1;
+    Some(name).filter(|name| !name.is_empty())
+}
+
+pub fn look(photo: &Pixels) -> Meaning {
+    things::example(shows(photo))
+}
+
+pub fn read(words: &str) -> Meaning {
+    things::named(words)
+}
+
+pub fn describe(photo: &Pixels) -> Caption {
+    let what = shows(photo).map_or("nothing".into(), str::to_lowercase);
+    Caption {
+        text: format!("A picture of {what}"),
+        tags: vec![what, "color".into()],
+    }
+}
+
+/// Everything of one color is the face of one person, apart from grey.
+pub fn faces(photo: &Pixels) -> Vec<Face> {
+    /// Edges between colors have others in them.
+    const LEAST: usize = 20;
+    let (width, height) = (photo.width as usize, photo.height as usize);
+    let mut seen = [(0, [usize::MAX, usize::MAX, 0, 0]); COLORS.len()];
+    for (at, pixel) in photo.rgba.as_chunks::<4>().0.iter().enumerate() {
+        let color = std::array::from_fn(|part| f32::from(pixel[part]));
+        let (count, [left, top, right, bottom]) = &mut seen[nearest(color)];
+        let (x, y) = (at % width, at / width);
+        *count += 1;
+        (*left, *top) = ((*left).min(x), (*top).min(y));
+        (*right, *bottom) = ((*right).max(x + 1), (*bottom).max(y + 1));
+    }
+    let faces = seen.into_iter().zip(COLORS).enumerate();
+    let faces = faces
+        .filter(|(_, ((count, _), (_, name)))| count * LEAST > width * height && !name.is_empty());
+    let face = |(at, ((_, edges), _)): (usize, ((usize, [usize; 4]), _))| {
+        let [left, top, right, bottom] = edges.map(|edge| edge as f32);
+        let (width, height) = (width as f32, height as f32);
+        let mut look = [0; Look::SIZE];
+        look[at * 64..][..64].fill(50);
+        Face {
+            place: Place {
+                left: left / width,
+                top: top / height,
+                width: (right - left) / width,
+                height: (bottom - top) / height,
+            },
+            sure: 0.9,
+            clear: 20.0,
+            look: Look(look),
+        }
+    };
+    faces.map(face).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_color_is_someone() {
+        let flag = Pixels::from_fn(200, 100, |x, _| match x {
+            ..50 => [200, 60, 50],
+            50..100 => [120; 3],
+            _ => [40, 90, 200],
+        });
+        let found = faces(&flag);
+        let places = found.iter().map(|face| (face.place.left, face.place.width));
+        assert_eq!(places.collect::<Vec<_>>(), [(0.5, 0.5), (0.0, 0.25)]);
+        let same = faces(&Pixels::from_fn(20, 20, |_, _| [190, 70, 60]));
+        assert_eq!(same[0].look, found[1].look);
+        assert!(faces(&Pixels::from_fn(20, 20, |_, _| [110; 3])).is_empty());
+    }
+}

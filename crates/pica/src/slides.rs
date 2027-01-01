@@ -1,0 +1,1918 @@
+//! A slideshow: which photo is up and for how long, how it moves, and how it makes
+//! way for the next.
+//!
+//! Every photo has a frame on screen that stays where it is. What moves is the
+//! photo inside, slowly and without stopping until the next one has taken over.
+
+use crate::{
+    motion::Glide,
+    pictures::{Detail, Picture, Pictures, Want},
+    space::{BESIDE, Way, standing},
+    viewer::{onto, scissor},
+};
+use pica_edit::{Developer, Edit, Place};
+use pica_grid::Area;
+use pica_library::{Told, subject::Subject};
+use std::collections::{HashMap, HashSet};
+
+/// How long each photo can stay, in seconds.
+pub const SECONDS: [f64; 6] = [2.0, 3.0, 5.0, 8.0, 12.0, 20.0];
+/// How much of a photo has to be left for it to fill the screen.
+const ENOUGH: f64 = 0.72;
+/// The same if every photo is to move.
+const ENOUGH_TO_MOVE: f64 = 0.45;
+/// How far a panorama goes by in a second, in screens.
+const PACE: f64 = 0.1;
+/// No change takes longer, in seconds. Photos keep moving until it's over.
+const LONGEST: f64 = 1.8;
+/// Photos taken this close to each other, in milliseconds, show the same moment.
+const MOMENT: i64 = 10_000;
+/// And these were taken at the same occasion.
+const OCCASION: i64 = 3 * 3_600_000;
+/// Many small steps don't add up to exactly what they should.
+const WHISKER: f64 = 1e-6;
+/// How long the last photo of a video takes to get dark, in seconds.
+const FAREWELL: f64 = 0.6;
+/// The controls leave after this time without the mouse.
+const IDLE: f64 = 2.5;
+/// How long to wait for a photo to become sharp, and to find what it's of.
+const PATIENCE: f64 = 10.0;
+const GLANCE: f64 = 0.4;
+/// A video stays for as long as it is, but no longer than this many photos.
+const AT_MOST: f64 = 3.0;
+
+/// How photos move, and what's between them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Effect {
+    /// What suits each photo, and how it relates to the one before.
+    #[default]
+    Automatic,
+    KenBurns,
+    Fade,
+    Slide,
+    /// The next four are in space.
+    Swing,
+    Cube,
+    Flip,
+    /// All photos stand in a row, and the one that's up is in front of them.
+    CoverFlow,
+    Cut,
+}
+
+impl Effect {
+    pub const ALL: [Self; 9] = [
+        Self::Automatic,
+        Self::KenBurns,
+        Self::Fade,
+        Self::Slide,
+        Self::Swing,
+        Self::Cube,
+        Self::Flip,
+        Self::CoverFlow,
+        Self::Cut,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Automatic => "Automatic",
+            Self::KenBurns => "Ken Burns",
+            Self::Fade => "Fade",
+            Self::Slide => "Slide",
+            Self::Swing => "3D Slide",
+            Self::Cube => "Cube",
+            Self::Flip => "Flip",
+            Self::CoverFlow => "Cover Flow",
+            Self::Cut => "Cut",
+        }
+    }
+
+    fn way(self) -> Option<Way> {
+        match self {
+            Self::Swing => Some(Way::Swing),
+            Self::Cube => Some(Way::Cube),
+            Self::Flip => Some(Way::Flip),
+            Self::CoverFlow => Some(Way::Row),
+            _ => None,
+        }
+    }
+
+    fn moves(self) -> bool {
+        matches!(self, Self::Automatic | Self::KenBurns)
+    }
+}
+
+/// What the user likes. It's the same for every slideshow.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Choice {
+    pub effect: Effect,
+    pub seconds: f64,
+    pub shuffled: bool,
+}
+
+/// From one photo to the next, and how long that takes in seconds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Change {
+    Cut,
+    Dissolve(f64),
+    /// Through black.
+    Black(f64),
+    /// The next one takes the place of this one: from the right, or from the left. How
+    /// that looks is up to the effect.
+    Push(f64, f64),
+}
+
+impl Change {
+    fn seconds(self) -> f64 {
+        match self {
+            Self::Cut => 0.0,
+            Self::Dissolve(seconds) | Self::Black(seconds) | Self::Push(seconds, _) => seconds,
+        }
+    }
+
+    /// How much there is of the photos that leave and of the one that comes.
+    fn parts(self, at: f64) -> (f64, f64) {
+        match self {
+            Self::Cut => (0.0, 1.0),
+            Self::Push(..) => (1.0, 1.0),
+            Self::Dissolve(_) => (1.0 - ease(at), ease(at)),
+            // Light has to go down faster than it seems to.
+            Self::Black(_) => (
+                ease(1.0 - at / 0.45).powi(2),
+                ease((at - 0.45) / 0.55).powi(2),
+            ),
+        }
+    }
+}
+
+/// From 0 to 1, starting and stopping gently.
+fn ease(at: f64) -> f64 {
+    let at = at.clamp(0.0, 1.0);
+    at * at * (3.0 - 2.0 * at)
+}
+
+/// Where a photo is on screen from beginning to end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Shot {
+    /// What it can be seen through.
+    frame: Area,
+    /// Where all of it is, which may reach outside.
+    from: Area,
+    to: Area,
+}
+
+impl Shot {
+    fn still(frame: Area) -> Self {
+        Self {
+            frame,
+            from: frame,
+            to: frame,
+        }
+    }
+
+    /// Works out how to show a photo of this size. `length` is how many seconds
+    /// there are, and every other `turn` goes the other way.
+    fn new(
+        (width, height): (f64, f64),
+        screen: (f64, f64),
+        effect: Effect,
+        subject: Option<Subject>,
+        (turn, length): (u32, f64),
+    ) -> Self {
+        let all = Area {
+            x: 0.0,
+            y: 0.0,
+            width: screen.0,
+            height: screen.1,
+        };
+        let (across, down) = (screen.0 / width, screen.1 / height);
+        let (fit, cover) = (across.min(down), across.max(down));
+        let whole = Area {
+            x: (screen.0 - width * fit) / 2.0,
+            y: (screen.1 - height * fit) / 2.0,
+            width: width * fit,
+            height: height * fit,
+        };
+        if effect == Effect::CoverFlow {
+            return Self::still(standing((width, height), screen));
+        }
+        if !effect.moves() {
+            return Self::still(whole);
+        }
+        // The photo at a scale, with a point of it in the middle of a frame, or as
+        // near to that as it can be without a gap.
+        let aim = |frame: Area, scale: f64, (x, y): (f64, f64)| {
+            let (width, height) = (width * scale, height * scale);
+            let place = |start: f64, room: f64, size: f64, at: f64| {
+                let start_of = start + room / 2.0 - at * size;
+                start_of.max(start + room - size).min(start)
+            };
+            Area {
+                x: place(frame.x, frame.width, width, x),
+                y: place(frame.y, frame.height, height, y),
+                width,
+                height,
+            }
+        };
+        let there = |from, to| match turn.is_multiple_of(2) {
+            true => (from, to),
+            false => (to, from),
+        };
+        let middle = subject.map_or((0.5, 0.5), Subject::middle);
+        let (left, burns) = (fit / cover, effect == Effect::KenBurns);
+        let enough = if burns { ENOUGH_TO_MOVE } else { ENOUGH };
+
+        // Along a panorama, to where there's something to see.
+        if across < down && left < ENOUGH {
+            let far = PACE * length * screen.0 / (width * cover);
+            // Between these, the middle of the screen can be anywhere.
+            let (first, last) = (left / 2.0, 1.0 - left / 2.0);
+            let far = far.min(last - first);
+            let right = match subject {
+                Some(_) if (middle.0 - 0.5).abs() > 0.05 => middle.0 > 0.5,
+                _ => turn.is_multiple_of(2),
+            };
+            let end = match (subject, right) {
+                (Some(_), true) => middle.0.clamp(first + far, last),
+                (Some(_), false) => middle.0.clamp(first, last - far),
+                (None, true) => (0.5 + far / 2.0).min(last),
+                (None, false) => (0.5 - far / 2.0).max(first),
+            };
+            let start = if right { end - far } else { end + far };
+            return Self {
+                frame: all,
+                from: aim(all, cover, (start, 0.5)),
+                to: aim(all, cover, (end, 0.5)),
+            };
+        }
+        if left >= enough {
+            // A tall photo has more to show than fits: it ends at what it's of.
+            let (from, to) = if left < ENOUGH {
+                let far = 0.6 * left.min(1.0 - left);
+                let start = match middle.1 > 0.5 {
+                    true => middle.1 - far,
+                    false => middle.1 + far,
+                };
+                let wide = aim(all, cover, (middle.0, start));
+                (wide, aim(all, cover * 1.08, middle))
+            } else {
+                let closer = if burns { 1.18 } else { 1.1 };
+                let wide = aim(all, cover, middle);
+                there(wide, aim(all, cover * closer, middle))
+            };
+            // Nobody should lose their head.
+            let safe = |photo: Area| {
+                let people = subject.filter(|subject| subject.people && !burns);
+                people.is_none_or(|people| {
+                    let high = photo.y + people.y * photo.height;
+                    let low = high + people.height * photo.height;
+                    let left = photo.x + people.x * photo.width;
+                    let right = left + people.width * photo.width;
+                    let x = left > -1.0 && right < screen.0 + 1.0;
+                    // Hair isn't part of a face.
+                    let hair = 0.25 * (low - high);
+                    x && high - hair > -1.0 && low < screen.1 + 1.0
+                })
+            };
+            if safe(from) && safe(to) {
+                return Self {
+                    frame: all,
+                    from,
+                    to,
+                };
+            }
+        }
+        let (from, to) = there(aim(whole, fit, middle), aim(whole, fit * 1.06, middle));
+        Self {
+            frame: whole,
+            from,
+            to,
+        }
+    }
+
+    /// Where the photo is at a part of its time.
+    fn at(&self, part: f64) -> Area {
+        let part = part.clamp(0.0, 1.0);
+        let (from, to) = (self.from.width, self.to.width);
+        // It seems to grow evenly if it grows by the same factor all the time.
+        let grown = from * (to / from).powf(part);
+        let way = match (to - from).abs() < 1e-6 {
+            true => part,
+            false => (grown - from) / (to - from),
+        };
+        self.from.towards(self.to, way)
+    }
+}
+
+/// One photo on screen.
+struct Slide {
+    photo: u32,
+    edit: Edit,
+    /// As it looks with its edit, in pixels.
+    size: (f64, f64),
+    effect: Effect,
+    subject: Option<Subject>,
+    turn: u32,
+    /// How long it has been moving, and for how long it can.
+    age: f64,
+    length: f64,
+    /// Faster or slower, since the user changed their mind about that.
+    rate: f64,
+    /// How much of it there was and how far to the right it was, in screens, when
+    /// the change began.
+    part: f64,
+    offset: f64,
+    /// It's a video of so many seconds, and how long it has been waited for.
+    film: Option<f64>,
+    waited: f64,
+}
+
+impl Slide {
+    fn shot(&self, screen: Area) -> Shot {
+        let (time, size) = ((self.turn, self.length), (screen.width, screen.height));
+        Shot::new(self.size, size, self.effect, self.subject, time)
+    }
+}
+
+/// One of the photos in a row.
+struct Beside {
+    /// How many come between it and the one that's up, and on which side.
+    place: isize,
+    slide: Slide,
+    /// It isn't there right away, but comes out of the dark.
+    there: f64,
+}
+
+/// A photo that's to come as soon as it's ready.
+#[derive(Clone, Copy, Debug)]
+struct Asked {
+    at: usize,
+    /// The way to go if it can't be opened.
+    by: isize,
+    /// Somebody is waiting for it.
+    now: bool,
+    waited: f64,
+}
+
+/// The app makes way for the slideshow, and comes back after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Phase {
+    /// The app goes dark.
+    Opening,
+    Playing,
+    /// The last photo goes dark.
+    Closing,
+    /// The app is there again, below less and less black.
+    Leaving,
+    Over,
+}
+
+/// How many milliseconds are between two photos.
+fn apart(a: Option<i64>, b: Option<i64>) -> i64 {
+    a.zip(b).map_or(MOMENT + 1, |(a, b)| (a - b).abs())
+}
+
+/// A video that's on screen or about to be, and what it should do now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Film {
+    pub photo: u32,
+    /// Where it is if nothing held it up, in seconds.
+    pub at: f64,
+    pub plays: bool,
+    /// From 0 to 1.
+    pub loud: f64,
+}
+
+/// By how much to change sound that's to seem so loud, from 0 to 1. To the ear, half of
+/// it is still most of it.
+pub fn heard(loud: f64) -> f32 {
+    (loud * loud) as f32
+}
+
+/// How many seconds a photo is there. It's so many times as wide as what would fill the
+/// screen, was taken so long after the one before it, and is a video if it has a length.
+fn stay(choice: Choice, screens: f64, apart: Option<i64>, film: Option<f64>) -> f64 {
+    let seconds = choice.seconds;
+    // Nobody may know how long it is.
+    if let Some(film) = film.filter(|film| *film > 0.0) {
+        return film.max(SECONDS[0]).min(AT_MOST * seconds);
+    }
+    if choice.effect != Effect::Automatic {
+        return seconds;
+    }
+    // They're much the same.
+    if apart.is_some_and(|apart| apart <= MOMENT) {
+        return seconds * 0.6;
+    }
+    // A panorama takes longer to look at.
+    if 1.0 / screens >= ENOUGH {
+        return seconds;
+    }
+    ((screens - 1.0) / PACE - LONGEST).clamp(seconds, 3.0 * seconds)
+}
+
+/// How long a slideshow is going to be as a video, in seconds. For each photo, there's how
+/// wide it is for its height, if that's known, when it was taken, and how long it is if it's
+/// a video itself. `screen` is how wide the whole video is for its height.
+pub fn length(
+    photos: impl IntoIterator<Item = (Option<f64>, Option<i64>, Option<f64>)>,
+    choice: Choice,
+    screen: f64,
+) -> f64 {
+    let mut before = None;
+    let mut sum = 0.0;
+    for (shape, taken, film) in photos {
+        let since = before.replace(taken).map(|before| apart(before, taken));
+        sum += stay(choice, shape.unwrap_or(1.0) / screen, since, film);
+    }
+    sum + FAREWELL
+}
+
+type About = Box<dyn Fn(u32) -> Told>;
+
+pub struct Slides {
+    /// In the order they were given.
+    given: Vec<u32>,
+    /// In the order they're shown.
+    list: Vec<u32>,
+    /// Which of them is up.
+    at: usize,
+    choice: Choice,
+    playing: bool,
+    /// From the first photo to the last and no further.
+    once: bool,
+    about: About,
+    pub phase: Phase,
+    /// How much of the app is covered by black.
+    dark: Glide,
+    /// How much light the photos have.
+    light: Glide,
+    /// Slows down before a pause, and picks up after it.
+    pace: Glide,
+    pub controls: Glide,
+    idle: f64,
+    /// The mouse is on them.
+    pub held: bool,
+    /// What's on screen, the latest last.
+    scene: Vec<Slide>,
+    /// The row, while photos stand in one. The one that's up is part of it.
+    row: Vec<Beside>,
+    /// What's going on between them, since when, and how far that moves them.
+    change: Option<(Change, f64, f64)>,
+    /// How long this photo has been up, and how long it's going to be.
+    stayed: f64,
+    stays: f64,
+    asked: Option<Asked>,
+    turn: u32,
+    /// They can't be opened.
+    broken: HashSet<u32>,
+    /// Videos that can't be played, so that they're shown like photos.
+    stills: HashSet<u32>,
+    subjects: HashMap<u32, Option<Subject>>,
+    screen: Area,
+    /// The last frame wasn't the same as the next.
+    moving: bool,
+    seed: u64,
+}
+
+impl Slides {
+    /// Starts with the photo at `at`. `seed` is for shuffling.
+    pub fn new(
+        list: Vec<u32>,
+        at: usize,
+        choice: Choice,
+        seed: u64,
+        about: impl Fn(u32) -> Told + 'static,
+    ) -> Self {
+        let on = |seconds: f32| {
+            let mut glide = Glide::new(seconds);
+            glide.go(true);
+            glide
+        };
+        let mut light = on(0.2);
+        light.tick(1.0);
+        let mut slides = Self {
+            given: list.clone(),
+            list,
+            at: 0,
+            choice,
+            playing: true,
+            once: false,
+            about: Box::new(about),
+            phase: Phase::Opening,
+            dark: on(0.25),
+            light,
+            pace: on(0.4),
+            controls: Glide::new(0.2),
+            idle: 0.0,
+            held: false,
+            scene: Vec::new(),
+            row: Vec::new(),
+            change: None,
+            stayed: 0.0,
+            stays: 0.0,
+            asked: None,
+            turn: 0,
+            broken: HashSet::new(),
+            stills: HashSet::new(),
+            subjects: HashMap::new(),
+            screen: Area::default(),
+            moving: true,
+            seed,
+        };
+        slides.order(at);
+        slides.ask(slides.at, 1, false);
+        slides
+    }
+
+    /// One for a video: every photo comes once, and then it's over. It's dark already.
+    pub fn once(
+        list: Vec<u32>,
+        choice: Choice,
+        seed: u64,
+        about: impl Fn(u32) -> Told + 'static,
+    ) -> Self {
+        let mut slides = Self::new(list, 0, choice, seed, about);
+        slides.once = true;
+        slides.phase = Phase::Playing;
+        slides.dark.jump(true);
+        slides.light = Glide::new(FAREWELL as f32);
+        slides.light.jump(true);
+        slides
+    }
+
+    /// Puts the list in order again, or out of it. The photo at a place in the list
+    /// as it was given is the one that's up.
+    fn order(&mut self, at: usize) {
+        self.list.clone_from(&self.given);
+        self.at = at.min(self.list.len().saturating_sub(1));
+        if self.choice.shuffled && self.list.len() > 2 {
+            // This one first, then the others in any order.
+            self.list.swap(0, self.at);
+            self.at = 0;
+            for last in (2..self.list.len()).rev() {
+                let any = 1 + (self.random() % last as u64) as usize;
+                self.list.swap(last, any);
+            }
+        }
+    }
+
+    fn random(&mut self) -> u64 {
+        self.seed = self.seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut n = self.seed;
+        n = (n ^ (n >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        n = (n ^ (n >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        n ^ (n >> 31)
+    }
+
+    /// The photo that's up.
+    pub fn photo(&self) -> Option<u32> {
+        self.scene.last().map(|slide| slide.photo)
+    }
+
+    /// All photos, in the order they're shown.
+    pub fn list(&self) -> &[u32] {
+        &self.list
+    }
+
+    /// How much of the list has been shown, from 0 to 1.
+    pub fn progress(&self) -> f64 {
+        let part = (self.stayed / self.stays.max(1e-6)).min(1.0);
+        (self.at as f64 + part) / self.list.len().max(1) as f64
+    }
+
+    /// Seconds until the last photo is gone, once it's up.
+    pub fn left(&self) -> Option<f64> {
+        let farewell = self.light.value() as f64 * FAREWELL;
+        match self.phase {
+            Phase::Closing => Some(farewell),
+            _ if !self.once || self.asked.is_some() || self.scene.is_empty() => None,
+            _ if self.after(self.at).is_some() => None,
+            _ => Some((self.stays - self.stayed).max(0.0) + farewell),
+        }
+    }
+
+    /// Its number, and how many there are.
+    pub fn place(&self) -> (usize, usize) {
+        (self.at + 1, self.list.len())
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.playing
+    }
+
+    /// Whether the photos have the screen to themselves.
+    pub fn has_screen(&self) -> bool {
+        matches!(self.phase, Phase::Playing | Phase::Closing)
+    }
+
+    /// How dark it is where the app is.
+    pub fn darkness(&self) -> f32 {
+        self.dark.value()
+    }
+
+    /// Whether none of the photos can be shown.
+    pub fn is_hopeless(&self) -> bool {
+        self.list.iter().all(|photo| self.broken.contains(photo))
+    }
+
+    /// Someone is there, so the controls are, too.
+    pub fn wake(&mut self) {
+        self.idle = 0.0;
+        self.controls.go(self.phase == Phase::Playing);
+    }
+
+    pub fn play(&mut self, on: bool) {
+        self.playing = on;
+        self.pace.go(on);
+        self.wake();
+    }
+
+    /// Fades out. It's over a moment later.
+    pub fn stop(&mut self) {
+        if matches!(self.phase, Phase::Opening | Phase::Playing) {
+            // Nothing was there yet.
+            let early = self.phase == Phase::Opening;
+            self.phase = if early {
+                Phase::Leaving
+            } else {
+                Phase::Closing
+            };
+            self.light.go(false);
+            self.controls.go(false);
+            self.dark.go(!early);
+        }
+    }
+
+    /// Goes some photos on, or back.
+    pub fn go(&mut self, by: isize) {
+        let from = self.asked.filter(|asked| asked.now);
+        let from = from.map_or(self.at, |asked| asked.at);
+        if let Some(at) = self.beside(from, by) {
+            self.ask(at, by, true);
+        }
+    }
+
+    fn ask(&mut self, at: usize, by: isize, now: bool) {
+        self.asked = Some(Asked {
+            at,
+            by,
+            now,
+            waited: 0.0,
+        });
+    }
+
+    /// The next one that can be shown, starting over after the last.
+    fn beside(&self, at: usize, by: isize) -> Option<usize> {
+        let count = self.list.len();
+        let step = by.signum();
+        let mut to = at;
+        for _ in 1..count {
+            to = (to as isize + step).rem_euclid(count as isize) as usize;
+            if !self.broken.contains(&self.list[to]) {
+                return Some(to);
+            }
+        }
+        None
+    }
+
+    /// The one that comes by itself after a place in the list.
+    fn after(&self, at: usize) -> Option<usize> {
+        self.beside(at, 1).filter(|to| !self.once || *to > at)
+    }
+
+    /// The photo that's next, if it comes within this time.
+    pub fn due(&self, seconds: f64) -> Option<u32> {
+        let due = self.asked.is_some() || self.stayed + seconds >= self.stays - WHISKER;
+        self.ahead().next().filter(|_| due)
+    }
+
+    /// These aren't there any more, and others may get their numbers.
+    pub fn forget(&mut self, photos: &HashSet<u32>) {
+        self.broken.extend(photos);
+        if self.photo().is_some_and(|photo| photos.contains(&photo)) {
+            match self.once {
+                true => self.stays = self.stayed,
+                false => self.go(1),
+            }
+        }
+    }
+
+    /// How many of the photos can't be shown.
+    pub fn missing(&self) -> usize {
+        let missing = |photo: &&u32| self.broken.contains(*photo);
+        self.list.iter().filter(missing).count()
+    }
+
+    /// Shows this photo again, because it would look different now.
+    fn again(&mut self) {
+        if !self.scene.is_empty() {
+            self.ask(self.at, 1, true);
+        }
+    }
+
+    pub fn choose(&mut self, choice: Choice) {
+        let before = std::mem::replace(&mut self.choice, choice);
+        if before.shuffled != choice.shuffled {
+            let photo = self.list.get(self.at).copied();
+            let at = self.given.iter().position(|p| Some(*p) == photo);
+            self.order(at.unwrap_or(0));
+            self.asked = None;
+            if self.scene.is_empty() {
+                self.ask(self.at, 1, false);
+            }
+        }
+        if before.effect != choice.effect {
+            self.again();
+        } else if self.scene.last().is_some_and(|slide| slide.film.is_some()) {
+            // It can't go faster.
+            self.stays = self.stay(&self.scene[self.scene.len() - 1], None);
+        } else if before.seconds != choice.seconds && self.stays > 0.0 {
+            self.stays *= choice.seconds / before.seconds;
+            let left = (self.stays - self.stayed).max(0.0) + LONGEST;
+            if let Some(slide) = self.scene.last_mut() {
+                slide.rate = ((slide.length - slide.age) / left).clamp(0.0, 4.0);
+            }
+        }
+        self.wake();
+    }
+
+    /// Plays something else. If the photo that's up is part of it, it stays.
+    pub fn set_list(&mut self, list: Vec<u32>, at: usize) {
+        let photo = self.photo();
+        let same = photo.and_then(|photo| list.iter().position(|p| *p == photo));
+        self.given = list;
+        self.order(same.unwrap_or(at));
+        self.asked = None;
+        if same.is_none() {
+            self.ask(self.at, 1, true);
+        }
+        self.wake();
+    }
+
+    /// Takes the photo that's up out of the show, and goes on.
+    pub fn drop_photo(&mut self) {
+        let Some(photo) = self.photo() else { return };
+        self.broken.insert(photo);
+        self.go(1);
+    }
+
+    /// The photos to come, the next one first.
+    fn ahead(&self) -> impl Iterator<Item = u32> {
+        let asked = self.asked.map(|asked| asked.at);
+        let next = asked.or_else(|| self.after(self.at));
+        let after = next.and_then(|next| self.after(next));
+        let photo = |at: usize| self.list.get(at).copied();
+        next.into_iter().chain(after).filter_map(photo)
+    }
+
+    /// Videos that play, and those to have ready because they're next.
+    pub fn films(&self) -> Vec<Film> {
+        let mut films: Vec<Film> = Vec::new();
+        if self.phase >= Phase::Leaving {
+            return films;
+        }
+        let light = (self.light.value() * self.pace.value()) as f64;
+        for (i, slide) in self.scene.iter().enumerate().rev() {
+            if slide.film.is_none() {
+                continue;
+            }
+            let loud = self.share(i) * light;
+            match films.iter_mut().find(|film| film.photo == slide.photo) {
+                // It makes way for itself.
+                Some(film) => film.loud = (film.loud + loud).min(1.0),
+                None => films.push(Film {
+                    photo: slide.photo,
+                    at: slide.age,
+                    plays: self.playing,
+                    loud,
+                }),
+            }
+        }
+        for photo in self.ahead() {
+            let known = films.iter().any(|film| film.photo == photo);
+            if !known && self.film(photo).is_some() {
+                films.push(Film {
+                    photo,
+                    at: 0.0,
+                    plays: false,
+                    loud: 0.0,
+                });
+            }
+        }
+        films
+    }
+
+    /// How long a video is that can be played.
+    fn film(&self, photo: u32) -> Option<f64> {
+        let plays = !self.stills.contains(&photo);
+        (self.about)(photo).seconds.filter(|_| plays)
+    }
+
+    /// This video can't be played, so that the picture that stands for it has to do.
+    pub fn stand_still(&mut self, photo: u32) {
+        self.stills.insert(photo);
+        let seconds = self.choice.seconds;
+        for slide in self.scene.iter_mut().filter(|slide| slide.photo == photo) {
+            slide.film = None;
+        }
+        if self.photo() == Some(photo) {
+            self.stays = seconds;
+        }
+    }
+
+    /// Pictures to load, most wanted first.
+    pub fn wants(&self, pictures: &mut Pictures) -> Vec<Want> {
+        let mut wants = Vec::new();
+        for slide in self.scene.iter().rev() {
+            wants.push((slide.photo, Detail::Thumb));
+        }
+        let mut more = |photo: u32, slide: Option<&Slide>| {
+            wants.push((photo, Detail::Thumb));
+            wants.push((photo, Detail::Screen));
+            // A panorama shows less of itself, so that has to be sharper.
+            if let Some(picture) = pictures.get(photo)
+                && picture.detail >= Detail::Screen
+                && self.too_soft(photo, picture, slide)
+            {
+                wants.push((photo, Detail::Full));
+            }
+        };
+        if let Some(slide) = self.scene.last() {
+            more(slide.photo, Some(slide));
+        }
+        self.ahead().for_each(|photo| more(photo, None));
+        let back = self.beside(self.at, -1);
+        wants.extend(back.map(|at| (self.list[at], Detail::Thumb)));
+        if self.choice.effect == Effect::CoverFlow {
+            let mut row = self.in_a_row();
+            row.sort_by_key(|(place, _)| place.abs());
+            for (place, at) in row {
+                wants.push((self.list[at], Detail::Thumb));
+                if place.abs() == 1 {
+                    wants.push((self.list[at], Detail::Screen));
+                }
+            }
+        }
+        wants
+    }
+
+    /// What stands in a row with the photo that's up, and where.
+    fn in_a_row(&self) -> Vec<(isize, usize)> {
+        if self.list.is_empty() {
+            return Vec::new();
+        }
+        // There are three prints of each photo.
+        let count = self
+            .list
+            .iter()
+            .filter(|photo| !self.broken.contains(photo));
+        let sides = ((3 * count.take(BESIDE).count()).saturating_sub(1) / 2).min(BESIDE);
+        let mut row = vec![(0, self.at)];
+        for way in [-1, 1] {
+            let mut at = self.at;
+            for step in 1..=sides as isize {
+                let Some(next) = self.beside(at, way) else {
+                    break;
+                };
+                at = next;
+                row.push((way * step, at));
+            }
+        }
+        row
+    }
+
+    /// Lets photos stand in a row, if they're to do that. Returns whether some are still
+    /// coming out of the dark.
+    fn line_up(&mut self, seconds: f64, pictures: &mut Pictures) -> bool {
+        let is_row = |slide: &Slide| slide.effect == Effect::CoverFlow;
+        if !self.scene.last().is_some_and(is_row) {
+            // It stays as it was until it's gone.
+            if !self.scene.iter().any(is_row) {
+                self.row.clear();
+            }
+            return false;
+        }
+        let mut before = std::mem::take(&mut self.row);
+        for (place, at) in self.in_a_row() {
+            let photo = self.list[at];
+            let known = before.iter().position(|one| one.slide.photo == photo);
+            if let Some(known) = known {
+                let one = before.swap_remove(known);
+                let there = (one.there + seconds / 0.3).min(1.0);
+                self.row.push(Beside {
+                    place,
+                    there,
+                    ..one
+                });
+            } else if let Some(picture) = pictures.get(photo) {
+                let slide = self.slide(photo, picture, self.film(photo));
+                // The one that's up comes with the light of the change.
+                let there = if place == 0 { 1.0 } else { 0.0 };
+                self.row.push(Beside {
+                    place,
+                    slide,
+                    there,
+                });
+            }
+        }
+        self.row.iter().any(|one| one.there < 1.0)
+    }
+
+    fn too_soft(&self, photo: u32, picture: &Picture, slide: Option<&Slide>) -> bool {
+        let longest = picture.full.0.max(picture.full.1) as f64;
+        if picture.limited || picture.longest as f64 * 1.05 > longest {
+            return false;
+        }
+        let next;
+        let slide = match slide {
+            Some(slide) => slide,
+            None => {
+                next = self.slide(photo, picture, self.film(photo));
+                &next
+            }
+        };
+        let shot = slide.shot(self.screen);
+        // How large the original would be, of which the frame may be a part.
+        let shown = shot.to.width.max(shot.from.width) / slide.size.0;
+        longest * shown.min(1.0) > picture.longest as f64 * 1.2
+    }
+
+    fn slide(&self, photo: u32, picture: &Picture, film: Option<f64>) -> Slide {
+        let Told { edit, .. } = (self.about)(photo);
+        let (width, height) = edit.frame.size(picture.full);
+        let effect = self.choice.effect;
+        Slide {
+            photo,
+            edit,
+            size: (width as f64, height as f64),
+            // Enough moves already.
+            effect: match film.is_some() && effect.moves() {
+                true => Effect::Fade,
+                false => effect,
+            },
+            subject: self.subjects.get(&photo).copied().flatten(),
+            turn: self.turn,
+            age: 0.0,
+            length: self.choice.seconds + LONGEST,
+            rate: 1.0,
+            part: 1.0,
+            offset: 0.0,
+            film,
+            waited: 0.0,
+        }
+    }
+
+    /// A photo that will move soon, and who knows around what.
+    pub fn curious(&self) -> Option<u32> {
+        let mut ahead = self.ahead().filter(|_| self.choice.effect.moves());
+        ahead.find(|photo| !self.subjects.contains_key(photo) && self.film(*photo).is_none())
+    }
+
+    pub fn know(&mut self, photo: u32, subject: Option<Subject>) {
+        self.subjects.insert(photo, subject);
+    }
+
+    /// Moves everything on. Returns whether there's more to come right away.
+    /// Otherwise [`wait`](Self::wait) says when.
+    /// `screen` is where photos can be.
+    pub fn tick(&mut self, seconds: f64, pictures: &mut Pictures, screen: Area) -> bool {
+        // Something in motion doesn't jump. But in between, all time counts.
+        let seconds = if self.moving {
+            seconds.min(0.1)
+        } else {
+            seconds
+        };
+        self.screen = screen;
+        let mut moving = self.dark.tick(seconds);
+        match self.phase {
+            Phase::Opening if self.dark.value() == 1.0 => {
+                self.phase = Phase::Playing;
+                moving = true;
+            }
+            Phase::Closing => {
+                moving = true;
+                if !self.light.tick(seconds) {
+                    self.phase = Phase::Leaving;
+                    self.dark.go(false);
+                }
+            }
+            Phase::Leaving if self.dark.is_off() => self.phase = Phase::Over,
+            _ => {}
+        }
+        self.idle += seconds;
+        if self.idle >= IDLE && !self.held {
+            self.controls.go(false);
+        }
+        moving |= self.controls.tick(seconds);
+        if self.has_screen() {
+            moving |= self.pace.tick(seconds) && !self.scene.is_empty();
+            moving |= self.move_on(seconds, pictures);
+        }
+        self.moving = moving;
+        moving
+    }
+
+    fn move_on(&mut self, seconds: f64, pictures: &mut Pictures) -> bool {
+        let held_up = self.is_held_up(seconds, pictures);
+        let last = self.scene.len().saturating_sub(1);
+        for (i, slide) in self.scene.iter_mut().enumerate() {
+            if !(held_up && i == last) {
+                slide.age += seconds * slide.rate * self.pace.value() as f64;
+            }
+        }
+        if let Some((change, since, _)) = &mut self.change {
+            *since += seconds;
+            if *since >= change.seconds() {
+                self.change = None;
+                self.scene.drain(..self.scene.len() - 1);
+                self.scene[0].offset = 0.0;
+            }
+        }
+        if self.phase == Phase::Playing {
+            for photo in self.ahead().collect::<Vec<_>>() {
+                if pictures.failure(photo).is_some() {
+                    self.broken.insert(photo);
+                }
+            }
+            if self.playing && !self.scene.is_empty() {
+                self.stayed += if held_up { 0.0 } else { seconds };
+                if self.stayed >= self.stays - WHISKER && self.asked.is_none() {
+                    match self.after(self.at) {
+                        Some(next) => self.ask(next, 1, false),
+                        None if self.once => self.stop(),
+                        None => {}
+                    }
+                }
+            }
+            self.answer(seconds, pictures);
+        }
+        let lines_up = self.line_up(seconds, pictures);
+        self.change.is_some() || lines_up || self.is_moving()
+    }
+
+    /// Whether the video that's up isn't there yet. Somebody asked for it, so its time only
+    /// begins with its first picture.
+    fn is_held_up(&mut self, seconds: f64, pictures: &Pictures) -> bool {
+        let Some(slide) = self.scene.last_mut() else {
+            return false;
+        };
+        if slide.film.is_none() || pictures.is_lit(slide.photo) {
+            return false;
+        }
+        slide.waited += seconds;
+        if slide.waited > PATIENCE {
+            // As a photo, just this once.
+            slide.film = None;
+            self.stays = self.choice.seconds;
+        }
+        slide.film.is_some()
+    }
+
+    /// Whether the photo that's up moves by itself.
+    fn is_moving(&self) -> bool {
+        let plays = |slide: &Slide| {
+            slide
+                .film
+                .is_some_and(|film| film == 0.0 || slide.age < film)
+        };
+        let last = self.scene.last();
+        !self.pace.is_off()
+            && last.is_some_and(|slide| {
+                let shot = slide.shot(self.screen);
+                plays(slide) || shot.from != shot.to && slide.age < slide.length
+            })
+    }
+
+    /// Brings the photo that was asked for, if it can be shown.
+    fn answer(&mut self, seconds: f64, pictures: &mut Pictures) {
+        let Some(mut asked) = self.asked else { return };
+        asked.waited += seconds;
+        self.asked = Some(asked);
+        let photo = self.list[asked.at];
+        if self.broken.contains(&photo) {
+            let next = match self.once {
+                true => self.after(asked.at),
+                false => self.beside(asked.at, asked.by),
+            };
+            self.asked = next.map(|at| Asked {
+                at,
+                waited: 0.0,
+                ..asked
+            });
+            return;
+        }
+        let is_lit = pictures.is_lit(photo);
+        let Some(picture) = pictures.get(photo) else {
+            return;
+        };
+        let sharp = picture.detail >= Detail::Screen || picture.limited;
+        let mut film = self.film(photo);
+        let looked =
+            film.is_some() || !self.choice.effect.moves() || self.subjects.contains_key(&photo);
+        let late = asked.waited > PATIENCE;
+        if late && !is_lit {
+            // As a photo, just this once.
+            film = None;
+        }
+        let there = sharp && (film.is_none() || is_lit);
+        let ready = asked.now || (there || late) && (looked || asked.waited > GLANCE);
+        if !ready {
+            return;
+        }
+        let slide = self.slide(photo, picture, film);
+        self.bring(slide, asked);
+    }
+
+    fn bring(&mut self, mut slide: Slide, asked: Asked) {
+        self.asked = None;
+        let (change, stays) = self.direct(&slide, asked);
+        // Those that are here leave from where they are now.
+        let now: Vec<_> = (0..self.scene.len())
+            .map(|i| (self.part(i), self.offset(i)))
+            .collect();
+        for (slide, (part, offset)) in self.scene.iter_mut().zip(now) {
+            (slide.part, slide.offset) = (part, offset);
+        }
+        self.scene.retain(|slide| slide.part > 0.004);
+        // There are three prints of each photo.
+        let extra = self.scene.len().saturating_sub(2);
+        self.scene.drain(..extra);
+        if let Change::Push(_, way) = change {
+            let from = self.scene.last().map_or(0.0, |last| last.offset);
+            slide.offset = from + way;
+        }
+        slide.length = stays + LONGEST;
+        // A video doesn't begin again only because it's shown in another way.
+        let same = self.scene.last().filter(|last| last.photo == slide.photo);
+        let goes_on = same.filter(|_| slide.film.is_some());
+        (slide.age, self.stayed) = goes_on.map_or((0.0, 0.0), |last| (last.age, self.stayed));
+        self.stays = stays;
+        self.change = Some((change, 0.0, slide.offset));
+        self.scene.push(slide);
+        self.at = asked.at;
+        self.turn += 1;
+    }
+
+    /// Decides how a photo comes, and how long it stays.
+    fn direct(&self, slide: &Slide, asked: Asked) -> (Change, f64) {
+        let Choice {
+            effect, seconds, ..
+        } = self.choice;
+        // Even a quick show is mostly photos.
+        let up_to = |change: f64| change.min(seconds * 0.4);
+        let Some(last) = self.scene.last() else {
+            return (Change::Dissolve(0.6), self.stay(slide, None));
+        };
+        let same = last.photo == slide.photo;
+        let way = if asked.by < 0 { -1.0 } else { 1.0 };
+        let taken = |photo: u32| (self.about)(photo).taken;
+        let apart = apart(taken(last.photo), taken(slide.photo));
+        let moment = apart <= MOMENT && !same;
+        let stays = self.stay(slide, if same { None } else { Some(apart) });
+        let is_row = |slide: &Slide| slide.effect == Effect::CoverFlow;
+        // Turning takes longer to follow than just going by.
+        let push = |change: f64, asked_for: f64| {
+            Change::Push(if asked.now { asked_for } else { up_to(change) }, way)
+        };
+        let change = match effect {
+            // A row can't become a single photo, or the other way round.
+            _ if is_row(last) != is_row(slide) => Change::Black(0.5),
+            Effect::Cut => Change::Cut,
+            _ if same && (effect == Effect::Slide || effect.way().is_some()) => {
+                Change::Dissolve(0.3)
+            }
+            Effect::Slide => push(0.6, 0.35),
+            Effect::CoverFlow => push(0.9, 0.45),
+            Effect::Swing | Effect::Flip => push(1.1, 0.6),
+            Effect::Cube => push(1.3, 0.7),
+            _ if asked.now => Change::Dissolve(0.3),
+            Effect::Fade => Change::Dissolve(up_to(1.0)),
+            Effect::KenBurns => Change::Dissolve(up_to(1.3)),
+            Effect::Automatic if moment => Change::Dissolve(up_to(0.5)),
+            Effect::Automatic if apart <= OCCASION => Change::Dissolve(up_to(1.1)),
+            Effect::Automatic => Change::Black(up_to(LONGEST)),
+        };
+        (change, stays)
+    }
+
+    /// How many seconds a photo is there, that long after the one before it was taken.
+    fn stay(&self, slide: &Slide, apart: Option<i64>) -> f64 {
+        let shape = slide.size.0 / slide.size.1;
+        stay(
+            self.choice,
+            shape / (self.screen.width / self.screen.height),
+            apart,
+            slide.film,
+        )
+    }
+
+    /// How much of the sound is that of a photo on screen, from 0 to 1.
+    fn share(&self, slide: usize) -> f64 {
+        let Some((change, since, _)) = self.change else {
+            return 1.0;
+        };
+        let at = ease(since / change.seconds().max(1e-6));
+        match slide + 1 == self.scene.len() {
+            true => at,
+            false => 1.0 - at,
+        }
+    }
+
+    /// How much there is of a photo on screen, from 0 to 1.
+    fn part(&self, slide: usize) -> f64 {
+        let part = self.scene[slide].part;
+        let Some((change, since, _)) = self.change else {
+            return part;
+        };
+        let (leaving, coming) = change.parts(since / change.seconds().max(1e-6));
+        match slide + 1 == self.scene.len() {
+            true => coming,
+            false => part * leaving,
+        }
+    }
+
+    /// How far to the right it is, in screens.
+    fn offset(&self, slide: usize) -> f64 {
+        let offset = self.scene[slide].offset;
+        match self.change {
+            Some((change @ Change::Push(..), since, way)) => {
+                offset - way * ease(since / change.seconds())
+            }
+            _ => offset,
+        }
+    }
+
+    /// Seconds until something happens by itself, if nothing moves now.
+    pub fn wait(&self) -> Option<f64> {
+        let hides = (self.controls.is_on() && !self.held).then_some(IDLE - self.idle);
+        let next = self.playing && !self.scene.is_empty() && self.beside(self.at, 1).is_some();
+        let next = match self.asked {
+            // A picture that's done loading says so. This is for the patience.
+            Some(_) => Some(0.25),
+            None => next.then_some(self.stays - self.stayed),
+        };
+        let first = [hides, next].into_iter().flatten();
+        first.reduce(f64::min).map(|seconds| seconds.max(0.0))
+    }
+
+    pub fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        developer: &Developer,
+        pictures: &mut Pictures,
+        target: (u32, u32),
+    ) {
+        let light = (self.light.value() as f64).powi(2);
+        // What's nearer to its turn is also nearer to the eye.
+        let mut order: Vec<usize> = (0..self.scene.len()).collect();
+        order.sort_by(|a, b| self.offset(*b).abs().total_cmp(&self.offset(*a).abs()));
+        let is_row = |slide: &Slide| slide.effect == Effect::CoverFlow;
+        let row = self.scene.iter().rposition(is_row);
+        for i in order {
+            let slide = &self.scene[i];
+            let part = self.part(i) * light;
+            if is_row(slide) {
+                if row == Some(i) && part > 0.0 {
+                    self.draw_row(pass, developer, pictures, target, (self.offset(i), part));
+                }
+                continue;
+            }
+            let Some(picture) = pictures.get(slide.photo).filter(|_| part > 0.0) else {
+                continue;
+            };
+            let shot = slide.shot(self.screen);
+            // When one photo is there twice, each needs its own settings.
+            let before = self.scene[..i].iter();
+            let print = before.filter(|s| s.photo == slide.photo).count();
+            let Some(print) = picture.print(print) else {
+                continue;
+            };
+            let offset = self.offset(i);
+            if let Some(way) = slide.effect.way().filter(|_| offset != 0.0) {
+                // The other one that can be seen now.
+                let others = (0..self.scene.len()).filter(|other| *other != i);
+                let other = others.min_by(|a, b| {
+                    let far = |slide: usize| self.offset(slide).abs();
+                    far(*a).total_cmp(&far(*b))
+                });
+                let wide = |slide: &Slide| slide.shot(self.screen).frame.width;
+                let place = way.place(
+                    self.on_screen(shot.frame, 0.0),
+                    other.map_or(shot.frame.width, |other| wide(&self.scene[other])),
+                    offset,
+                    self.screen,
+                    target,
+                    1.0,
+                );
+                let Some(place) = place.filter(|_| scissor(pass, self.screen, target)) else {
+                    continue;
+                };
+                let part = part as f32;
+                developer.draw(pass, print, &slide.edit, Place { part, ..place });
+                continue;
+            }
+            let by = offset * self.screen.width;
+            if !scissor(pass, self.on_screen(shot.frame, by), target) {
+                continue;
+            }
+            let at = self.on_screen(shot.at(slide.age / slide.length), by);
+            let place = Place {
+                part: part as f32,
+                ..onto(at, target)
+            };
+            developer.draw(pass, print, &slide.edit, place);
+        }
+    }
+
+    /// Where an area of the screen is on the target, and that far to the right.
+    fn on_screen(&self, area: Area, by: f64) -> Area {
+        Area {
+            x: area.x + self.screen.x + by,
+            y: area.y + self.screen.y,
+            ..area
+        }
+    }
+
+    /// Draws all photos that stand in a row: how far that is from where it's going to
+    /// be, and how much light there is.
+    fn draw_row(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        developer: &Developer,
+        pictures: &mut Pictures,
+        target: (u32, u32),
+        (offset, light): (f64, f64),
+    ) {
+        if !scissor(pass, self.screen, target) {
+            return;
+        }
+        let from = |one: &Beside| one.place as f64 + offset;
+        let mut row: Vec<&Beside> = self.row.iter().collect();
+        row.sort_by(|a, b| from(b).abs().total_cmp(&from(a).abs()));
+        let mut drawn: HashMap<u32, usize> = HashMap::new();
+        for one in row {
+            let slide = &one.slide;
+            let area = self.on_screen(slide.shot(self.screen).frame, 0.0);
+            let light = light * one.there.powi(2);
+            let place = Way::Row.place(area, area.width, from(one), self.screen, target, light);
+            let (Some(place), Some(picture)) = (place, pictures.get(slide.photo)) else {
+                continue;
+            };
+            let times = drawn.entry(slide.photo).or_default();
+            if let Some(print) = picture.print(*times) {
+                developer.draw(pass, print, &slide.edit, place);
+            }
+            *times += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyhow::bail;
+    use pica_edit::{Gpu, Pixels};
+    use pica_library::media::Opened;
+    use std::{
+        sync::Arc,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    const SCREEN: (f64, f64) = (1440.0, 900.0);
+
+    fn screen() -> Area {
+        Area {
+            x: 0.0,
+            y: 0.0,
+            width: SCREEN.0,
+            height: SCREEN.1,
+        }
+    }
+
+    fn face(x: f64, y: f64, height: f64) -> Option<Subject> {
+        Some(Subject {
+            x,
+            y,
+            width: 0.1,
+            height,
+            people: true,
+        })
+    }
+
+    #[test]
+    fn photos_fill_their_frame_while_they_move() {
+        let sizes = [
+            (3000.0, 2000.0),
+            (4000.0, 3000.0),
+            (2000.0, 3000.0),
+            (900.0, 1600.0),
+            (1000.0, 1000.0),
+            (12_000.0, 2000.0),
+            (50.0, 40.0),
+        ];
+        let subjects = [None, face(0.05, 0.1, 0.2), face(0.85, 0.7, 0.2)];
+        for size in sizes {
+            for subject in subjects {
+                for (effect, turn) in Effect::ALL.into_iter().flat_map(|e| [(e, 0), (e, 1)]) {
+                    let shot = Shot::new(size, SCREEN, effect, subject, (turn, 6.8));
+                    let what = format!("{size:?} {effect:?} {turn} {subject:?} {shot:?}");
+                    let inside = shot.frame.within(screen());
+                    let gap =
+                        (shot.frame.width - inside.width) + (shot.frame.height - inside.height);
+                    assert!(gap < 1e-6, "{what}");
+                    for part in [0.0, 0.3, 0.7, 1.0] {
+                        let at = shot.at(part);
+                        let seen = at.within(shot.frame);
+                        let gap = (seen.width - shot.frame.width).abs()
+                            + (seen.height - shot.frame.height).abs();
+                        assert!(gap < 1e-6, "{what} {at:?}");
+                        let shape = at.width / at.height / (size.0 / size.1);
+                        assert!((shape - 1.0).abs() < 1e-6, "{what}");
+                    }
+                    assert_eq!(shot.from != shot.to, effect.moves(), "{what}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_photo_is_shown_the_way_that_suits_it() {
+        let shot = |size, subject| Shot::new(size, SCREEN, Effect::Automatic, subject, (0, 6.8));
+        // One about as wide as the screen fills it. A tall one is shown whole.
+        assert_eq!(shot((3000.0, 2000.0), None).frame, screen());
+        let tall = shot((2000.0, 3000.0), None);
+        assert!((tall.frame.width - 600.0).abs() < 1e-6 && tall.frame.height == 900.0);
+        // No head is cut off, even if that means bars on both sides.
+        let head = face(0.4, 0.02, 0.3);
+        assert!(shot((4000.0, 3000.0), face(0.4, 0.4, 0.2)).frame == screen());
+        assert!(shot((4000.0, 3600.0), head).frame.width < SCREEN.0);
+        // A panorama goes by, up to what there is to see, at an even pace.
+        let long = shot((12_000.0, 2000.0), face(0.8, 0.5, 0.2));
+        assert!(long.frame == screen() && long.from.width == long.to.width);
+        let (from, to) = (long.from.x, long.to.x);
+        assert!((from - to - 0.68 * SCREEN.0).abs() < 1.0, "{long:?}");
+        let middle = (SCREEN.0 / 2.0 - to) / long.to.width;
+        assert!((middle - 0.85).abs() < 0.01, "{middle}");
+        let half = long.at(0.5).x;
+        assert!((half - (from + to) / 2.0).abs() < 1e-6);
+        // Zooming in, a face stays where it is or comes closer to the middle.
+        let near = shot((3000.0, 2000.0), face(0.7, 0.3, 0.2));
+        let away = |photo: Area| (photo.x + 0.75 * photo.width - 720.0).abs();
+        assert!(near.to.width > near.from.width && away(near.to) < away(near.from) + 1.0);
+    }
+
+    /// Photos of ten a second apart, in runs of four with a day between them.
+    /// Photo 13 is broken, and photos from 30 on are videos: photo 34 is one of 4 seconds.
+    struct Room {
+        developer: Arc<Developer>,
+        pictures: Pictures,
+        show: Slides,
+    }
+
+    impl Room {
+        fn new(list: Vec<u32>, at: usize, choice: Choice) -> Self {
+            let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+            let developer = Arc::new(Developer::new(&Gpu::new().unwrap(), format));
+            let open = |photo: u32, longest: Option<u32>| {
+                if photo == 13 {
+                    bail!("broken");
+                }
+                Ok(Opened {
+                    pixels: Pixels::from_fn(60, 40, |_, _| [90, 20u8.wrapping_mul(photo as u8), 0]),
+                    full: (60, 40),
+                    original: longest.is_some(),
+                })
+            };
+            let about = |photo: u32| {
+                let taken = photo as i64 * 1000 + (photo as i64 / 4) * 86_400_000;
+                Told {
+                    taken: Some(taken),
+                    seconds: photo.checked_sub(30).map(f64::from),
+                    ..Told::default()
+                }
+            };
+            Self {
+                pictures: Pictures::new(&developer, &Arc::default(), open, || {}),
+                show: Slides::new(list, at, choice, 7, about),
+                developer,
+            }
+        }
+
+        /// Lets time go by. Photos load without that taking any.
+        fn pass(&mut self, seconds: f64) {
+            for _ in 0..(seconds * 50.0).round() as usize {
+                let wants = self.show.wants(&mut self.pictures);
+                self.pictures.want(&wants, 100);
+                let started = Instant::now();
+                let done = |pictures: &mut Pictures| {
+                    wants.iter().all(|(photo, detail)| {
+                        let got = pictures.get(*photo).is_some_and(|p| p.detail >= *detail);
+                        got || pictures.failure(*photo).is_some()
+                    })
+                };
+                while !done(&mut self.pictures) {
+                    assert!(started.elapsed() < Duration::from_secs(20), "never loaded");
+                    self.pictures.receive();
+                    thread::sleep(Duration::from_millis(1));
+                }
+                while let Some(photo) = self.show.curious() {
+                    self.show.know(photo, None);
+                }
+                self.show.tick(0.02, &mut self.pictures, screen());
+            }
+        }
+
+        /// The colors at some places on the screen.
+        fn look<const N: usize>(&mut self, places: [(usize, usize); N]) -> [[u8; 3]; N] {
+            let (size, show) = ((SCREEN.0 as u32, SCREEN.1 as u32), &self.show);
+            let draw = |pass: &mut wgpu::RenderPass| {
+                show.draw(pass, &self.developer, &mut self.pictures, size);
+            };
+            let picture = self.developer.picture(size, draw).unwrap();
+            places.map(|(x, y)| {
+                let at = 4 * (y * SCREEN.0 as usize + x);
+                [0, 1, 2].map(|c| picture.rgba[at + c])
+            })
+        }
+
+        /// What's up after each second.
+        fn watch(&mut self, seconds: usize) -> Vec<u32> {
+            let one = |_| {
+                self.pass(1.0);
+                self.show.photo().unwrap_or(0)
+            };
+            (0..seconds).map(one).collect()
+        }
+    }
+
+    fn choice(effect: Effect) -> Choice {
+        Choice {
+            effect,
+            seconds: 3.0,
+            shuffled: false,
+        }
+    }
+
+    #[test]
+    fn photos_follow_each_other_in_a_circle() {
+        let mut room = Room::new(vec![11, 12, 13, 14], 1, choice(Effect::Fade));
+        room.pass(0.2);
+        assert_eq!((room.show.photo(), room.show.phase), (None, Phase::Opening));
+        // It gets dark first, which takes 0.25 s. The broken one is left out.
+        room.pass(0.2);
+        let seen = room.watch(12);
+        assert_eq!(seen, [12, 12, 14, 14, 14, 11, 11, 11, 12, 12, 12, 14]);
+
+        // Paused, it stays, but can still be moved on by hand.
+        room.show.play(false);
+        assert_eq!(room.watch(5), [14; 5]);
+        room.show.go(-1);
+        assert_eq!(room.watch(2), [12; 2]);
+        // Twice in a row is two photos on.
+        room.show.go(1);
+        room.show.go(1);
+        assert_eq!(room.watch(1), [11]);
+        assert!(!room.show.moving && room.show.scene.len() == 1);
+        assert_eq!(room.show.place(), (1, 4));
+
+        // Over in two steps: the photo fades, then the app comes back.
+        room.show.stop();
+        assert!(room.show.has_screen());
+        room.pass(0.3);
+        assert!(!room.show.has_screen() && room.show.phase == Phase::Leaving);
+        room.pass(0.3);
+        assert_eq!(room.show.phase, Phase::Over);
+    }
+
+    #[test]
+    fn what_comes_next_depends_on_when_it_was_taken() {
+        let mut room = Room::new(vec![8, 9, 15, 16], 0, choice(Effect::Automatic));
+        room.pass(0.7);
+        assert_eq!(room.show.photo(), Some(8));
+        // Of the same moment, so it's soon followed by the next, on another day.
+        wait_for(&mut room, 9);
+        let change = |room: &Room| room.show.change.unwrap().0;
+        assert_eq!(change(&room), Change::Dissolve(0.5));
+        let stayed = wait_for(&mut room, 15);
+        assert!((stayed - 1.8).abs() < 0.05, "{stayed}");
+        let Change::Black(seconds) = change(&room) else {
+            panic!("{:?}", change(&room));
+        };
+        assert!((seconds - 1.2).abs() < 1e-9);
+        // In the middle of that, it's dark.
+        room.pass(0.54);
+        let light: f64 = (0..2).map(|slide| room.show.part(slide)).sum();
+        assert!(light < 0.01, "{light}");
+        // By hand, it doesn't take as long.
+        room.show.go(1);
+        room.pass(0.02);
+        assert_eq!(change(&room), Change::Dissolve(0.3));
+    }
+
+    #[test]
+    fn a_change_can_be_cut_short_without_a_jump() {
+        for effect in Effect::ALL {
+            let mut room = Room::new((1..9).collect(), 0, choice(effect));
+            room.pass(2.0);
+            let look = |room: &Room| -> Vec<(u32, f64, f64)> {
+                let one = |(i, slide): (usize, &Slide)| {
+                    (slide.photo, room.show.part(i), room.show.offset(i))
+                };
+                room.show.scene.iter().enumerate().map(one).collect()
+            };
+            // Forward, forward and back, each before the last one is done.
+            for by in [1, 1, -1, -1, 1] {
+                let before = look(&room);
+                room.show.go(by);
+                room.pass(0.02);
+                let after = look(&room);
+                // One that comes back while it leaves is there twice.
+                let all = |looks: &[(u32, f64, f64)], photo| -> f64 {
+                    let same = looks.iter().filter(|look| look.0 == photo);
+                    same.map(|look| look.1).sum()
+                };
+                for (photo, _, offset) in &after {
+                    let (was, is) = (all(&before, *photo), all(&after, *photo));
+                    let goes_by = effect == Effect::Slide || effect.way().is_some();
+                    let fades = !goes_by && effect != Effect::Cut;
+                    assert!(
+                        !fades || (is - was).abs() < 0.1,
+                        "{effect:?} {is} was {was}"
+                    );
+                    if goes_by {
+                        let near = |look: &(u32, f64, f64)| (look.2 - offset).abs();
+                        let old = before.iter().filter(|look| look.0 == *photo).map(near);
+                        let last = before.last().unwrap();
+                        let new = near(&(0, 0.0, last.2 + by as f64));
+                        let jump = old.fold(new, f64::min);
+                        assert!(jump < 0.2, "{photo} jumped {jump}");
+                    }
+                }
+                room.pass(0.1);
+            }
+            room.pass(0.8);
+            assert_eq!(look(&room), [(2, 1.0, 0.0)]);
+        }
+    }
+
+    #[test]
+    fn shuffled_photos_all_come_once() {
+        let shuffled = Choice {
+            shuffled: true,
+            ..choice(Effect::Cut)
+        };
+        let given: Vec<u32> = (0..100).collect();
+        let mut show = Slides::new(given.clone(), 40, shuffled, 3, |_| Default::default());
+        assert_eq!((show.list[0], show.at), (40, 0));
+        let mut sorted = show.list.clone();
+        assert_ne!(show.list[1..], given[1..]);
+        sorted.sort();
+        assert_eq!(sorted, given);
+        // Back in order, it goes on from the same photo.
+        show.at = 5;
+        let photo = show.list[5];
+        show.choose(choice(Effect::Cut));
+        assert_eq!((show.list[show.at], show.list == given), (photo, true));
+    }
+
+    #[test]
+    fn nothing_is_drawn_while_nothing_moves() {
+        let mut room = Room::new(vec![1, 2, 3], 0, choice(Effect::Fade));
+        room.pass(2.0);
+        assert_eq!(room.show.photo(), Some(1));
+        assert!(!room.show.moving);
+        // Until it's time for the next one, or for the controls to go.
+        let next = room.show.wait().unwrap();
+        assert!((next - (room.show.stays - room.show.stayed)).abs() < 1e-9 && next > 1.0);
+        room.show.play(false);
+        room.pass(1.0);
+        let hides = room.show.wait().unwrap();
+        assert!((hides - 1.5).abs() < 0.01, "{hides}");
+        room.pass(2.0);
+        assert!(!room.show.controls.is_on() && room.show.wait().is_none());
+        // One long wait isn't cut short, and brings one photo.
+        room.show.play(true);
+        room.pass(3.0);
+        let (at, stays) = (room.show.at, room.show.stays);
+        room.show.tick(stays, &mut room.pictures, screen());
+        room.pass(0.1);
+        assert_eq!(room.show.at, (at + 1) % 3);
+        // Only the ones that move have to be drawn all the time.
+        let mut room = Room::new(vec![1, 2, 3], 0, choice(Effect::KenBurns));
+        room.pass(2.5);
+        assert!(room.show.moving);
+        room.show.play(false);
+        room.pass(3.0);
+        assert!(!room.show.moving);
+    }
+
+    /// Lets time go by until a photo comes, and tells how much that was.
+    fn wait_for(room: &mut Room, photo: u32) -> f64 {
+        for tick in 0..1000 {
+            room.pass(0.02);
+            if room.show.photo() == Some(photo) {
+                return tick as f64 * 0.02;
+            }
+        }
+        panic!("never came to {photo}");
+    }
+
+    #[test]
+    fn videos_stay_for_as_long_as_they_are() {
+        let mut room = Room::new(vec![1, 34, 31, 45, 2], 0, choice(Effect::KenBurns));
+        // The first one isn't there in time, so the photo before it stays.
+        room.pass(5.0);
+        assert_eq!(room.show.photo(), Some(1));
+        let next = Film {
+            photo: 34,
+            at: 0.0,
+            plays: false,
+            loud: 0.0,
+        };
+        assert_eq!(room.show.films(), [next, Film { photo: 31, ..next }]);
+        room.pictures.light(34);
+        room.pictures.light(31);
+        room.pass(0.04);
+        assert_eq!(room.show.photo(), Some(34));
+        // It gets louder as it comes, and its frame stands still.
+        room.pass(0.3);
+        let film = room.show.films()[0];
+        assert!(film.plays && (0.05..0.5).contains(&film.loud), "{film:?}");
+        assert!((film.at - 0.3).abs() < 0.05, "{film:?}");
+        room.pass(1.7);
+        let film = room.show.films()[0];
+        assert!(film.loud == 1.0 && (film.at - 2.0).abs() < 0.05, "{film:?}");
+        let shot = room.show.scene[0].shot(screen());
+        assert!(shot.from == shot.to && room.show.moving);
+        // A pause is one for the video, too.
+        room.show.play(false);
+        room.pass(1.0);
+        let paused = room.show.films()[0];
+        assert!(!paused.plays && paused.loud == 0.0);
+        room.pass(1.0);
+        assert!(room.show.films()[0] == paused && !room.show.moving);
+        room.show.play(true);
+        let left = wait_for(&mut room, 31);
+        assert!((1.5..2.1).contains(&left), "{left}");
+        // Both are there for a moment, and nobody needs to hear the one that leaves.
+        room.pictures.light(45);
+        room.pass(1.0);
+        let loud: Vec<_> = room
+            .show
+            .films()
+            .iter()
+            .map(|f| (f.photo, f.loud))
+            .collect();
+        assert!(
+            matches!(loud[..2], [(31, new), (34, old)] if new > old),
+            "{loud:?}"
+        );
+        // A very short one can still be seen, and a long one doesn't take forever.
+        let stayed = 1.0 + wait_for(&mut room, 45);
+        assert!((stayed - 2.0).abs() < 0.06, "{stayed}");
+        let stayed = wait_for(&mut room, 2);
+        assert!((stayed - 9.0).abs() < 0.06, "{stayed}");
+    }
+
+    #[test]
+    fn a_video_that_is_not_there_has_time_until_it_is() {
+        let mut room = Room::new(vec![34, 1, 36], 1, choice(Effect::Fade));
+        room.pass(1.0);
+        // Somebody wants to see it now, so there's its picture.
+        room.show.go(1);
+        room.pass(2.0);
+        let film = room.show.films()[0];
+        assert!(
+            (film.photo, film.at, film.plays) == (36, 0.0, true),
+            "{film:?}"
+        );
+        room.pictures.light(36);
+        room.pass(2.0);
+        assert!((room.show.films()[0].at - 2.0).abs() < 0.05);
+        // Shown in another way, it still goes on.
+        room.show.choose(choice(Effect::Cube));
+        room.pass(0.5);
+        let films = room.show.films();
+        let film = films.iter().find(|film| film.photo == 36).unwrap();
+        assert!((film.at - 2.5).abs() < 0.05, "{films:?}");
+        // The next one never comes. That's a photo then, after a while.
+        room.pass(3.6);
+        assert_eq!(room.show.photo(), Some(36));
+        let waited = wait_for(&mut room, 34);
+        assert!((9.5..10.5).contains(&waited), "{waited}");
+        assert!((wait_for(&mut room, 1) - 3.0).abs() < 0.06);
+
+        // One that's known to be broken is a photo from the start.
+        let mut room = Room::new(vec![1, 34, 2], 0, choice(Effect::KenBurns));
+        room.pass(1.0);
+        room.show.stand_still(34);
+        assert!(room.show.films().is_empty());
+        wait_for(&mut room, 34);
+        let shot = room.show.scene[1].shot(screen());
+        assert_ne!(shot.from, shot.to);
+        assert!((wait_for(&mut room, 2) - 3.0).abs() < 0.06);
+    }
+
+    #[test]
+    fn a_show_of_broken_photos_ends() {
+        let mut room = Room::new(vec![13, 13], 0, choice(Effect::Fade));
+        room.pass(0.6);
+        assert!(room.show.is_hopeless() && room.show.photo().is_none());
+        let mut room = Room::new(vec![1, 2], 0, choice(Effect::Fade));
+        room.pass(1.0);
+        room.show.drop_photo();
+        room.pass(1.0);
+        assert!(!room.show.is_hopeless() && room.show.photo() == Some(2));
+        room.show.drop_photo();
+        assert!(room.show.is_hopeless());
+    }
+
+    #[test]
+    fn photos_stand_in_a_row() {
+        // In the middle, on both sides, below it on the floor, and in the corner.
+        const PLACES: [(usize, usize); 5] =
+            [(720, 400), (240, 400), (1200, 400), (720, 735), (10, 10)];
+        let mut room = Room::new((1..=12).collect(), 4, choice(Effect::CoverFlow));
+        room.pass(2.0);
+        assert_eq!(room.show.photo(), Some(5));
+        let [middle, left, right, floor, corner] = room.look(PLACES);
+        assert_eq!((middle, corner), ([90, 100, 0], [0; 3]));
+        // The others are there, too, in less light, and so is the floor.
+        let is_photo = |[red, green, _]: [u8; 3], photo: u8| {
+            let green = green as f32 / red as f32 * 90.0 / 20.0;
+            (30..80).contains(&red) && (green - photo as f32).abs() < 0.5
+        };
+        assert!(
+            is_photo(left, 4) && is_photo(right, 6),
+            "{left:?} {right:?}"
+        );
+        assert!(is_photo(floor, 5), "{floor:?}");
+        assert!(!room.show.moving);
+
+        // All of them move on together. In between, two share the middle.
+        room.show.go(1);
+        room.pass(0.24);
+        let [left, right] = room.look([(560, 400), (880, 400)]);
+        assert!(left[1] < 100 && right[1] > 100, "{left:?} {right:?}");
+        room.pass(1.0);
+        let [middle, left, ..] = room.look(PLACES);
+        assert_eq!(middle, [90, 120, 0]);
+        assert!(is_photo(left, 5), "{left:?}");
+
+        // Another effect starts in the dark, and then has the screen for itself.
+        room.show.choose(choice(Effect::Cube));
+        room.pass(0.02);
+        assert!(matches!(room.show.change, Some((Change::Black(_), ..))));
+        room.pass(0.2);
+        let dark = room.look(PLACES);
+        assert!(dark.iter().all(|[red, ..]| *red < 30), "{dark:?}");
+        room.pass(1.0);
+        let [middle, left, right, ..] = room.look(PLACES);
+        assert_eq!([middle, left, right], [[90, 120, 0]; 3]);
+        assert!(room.show.row.is_empty());
+
+        // Few photos are there up to three times. One that's broken isn't.
+        let mut room = Room::new(vec![1, 13, 2], 0, choice(Effect::CoverFlow));
+        room.pass(2.0);
+        let row = room.show.row.iter().map(|one| (one.place, one.slide.photo));
+        let mut row: Vec<_> = row.collect();
+        row.sort();
+        assert_eq!(row, [(-2, 1), (-1, 2), (0, 1), (1, 2), (2, 1)]);
+        let [middle, left, right, ..] = room.look(PLACES);
+        assert_eq!(middle, [90, 20, 0]);
+        assert!(
+            is_photo(left, 2) && is_photo(right, 2),
+            "{left:?} {right:?}"
+        );
+    }
+
+    #[test]
+    fn photos_turn_in_space() {
+        for effect in [Effect::Swing, Effect::Cube, Effect::Flip] {
+            let mut room = Room::new((1..=12).collect(), 4, choice(effect));
+            room.pass(2.0);
+            let places = [(300, 450), (1140, 450), (30, 450)];
+            let still = room.look(places);
+            assert_eq!(still[..2], [[90, 100, 0]; 2], "{effect:?}");
+            room.show.go(1);
+            room.pass(0.24);
+            // The last one is still there and has turned away from the right, or from
+            // the left if the next one is on the other side of it.
+            let turning = room.look(places);
+            assert_ne!(turning, still, "{effect:?}");
+            room.pass(1.0);
+            assert_eq!(room.look(places)[..2], [[90, 120, 0]; 2], "{effect:?}");
+            assert!(!room.show.moving);
+        }
+        // Both can be seen on a cube.
+        let mut room = Room::new((1..=12).collect(), 4, choice(Effect::Cube));
+        room.pass(2.0);
+        room.show.go(1);
+        room.pass(0.36);
+        let [left, right] = room.look([(400, 450), (1040, 450)]);
+        let share = |[red, green, _]: [u8; 3]| green as f32 / red as f32;
+        assert!((share(left) - 100.0 / 90.0).abs() < 0.05, "{left:?}");
+        assert!((share(right) - 120.0 / 90.0).abs() < 0.05, "{right:?}");
+    }
+}

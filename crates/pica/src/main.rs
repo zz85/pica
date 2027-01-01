@@ -1,0 +1,199 @@
+//! Pica, a photo browser and editor.
+//!
+//!   pica [folder] [--library <dir>] [--measure]
+//!
+//! Looks at a folder if given one. `--library` uses another library than your
+//! own. `--measure` scrolls, zooms and edits by itself, reports how smooth that
+//! was, and quits.
+//!
+//! Built with `--features shot`, `--shot <png> [--press "cmd-a right"] [--after 3]`
+//! waits some seconds, presses keys, saves a picture of the window and quits.
+//! `--measure` works without a screen then, and includes GPUI's work and the time
+//! the GPU takes for the photos.
+//! `click:x,y`, `double:x,y`, `move:x,y` and `drag:x,y>x,y` use the mouse.
+//! `--cloud amazon=<folder>` uses a folder in place of a cloud service. What's in
+//! there is described in `pica-cloud/src/pretend.rs`.
+
+mod albums;
+mod browse;
+mod clean;
+mod clipboard;
+mod clouds;
+mod collage;
+mod console;
+mod craft;
+mod crop;
+mod culling;
+mod dialog;
+mod drag;
+mod editing;
+mod films;
+mod gather;
+mod homes;
+mod info;
+mod keys;
+mod lock;
+mod making;
+mod map;
+mod measure;
+mod motion;
+mod movie;
+mod music;
+mod panel;
+mod people;
+mod photo_view;
+mod pictures;
+mod play;
+mod player;
+mod previews;
+mod reel;
+mod settings;
+mod shelf;
+#[cfg(feature = "shot")]
+mod shot;
+mod sidebar;
+mod sight;
+mod sign_in;
+mod slides;
+mod space;
+mod stage;
+mod stats;
+mod suggest;
+mod table;
+mod text;
+mod timeline;
+mod trash;
+mod tray;
+mod viewer;
+mod views;
+mod watch;
+mod webpage;
+mod why;
+mod window;
+mod years;
+
+use anyhow::{Context as _, Result, bail};
+use gpui::{
+    App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, WindowingRequest, point, prelude::*,
+    px, size,
+};
+use gpui_platform::application;
+use std::{path::PathBuf, time::Instant};
+use window::{Pica, Quit};
+
+/// Where the library is, from the user's home.
+const LIBRARY: &str = "Library/Application Support/Pica";
+/// How large the window is at first.
+const WINDOW: gpui::Size<gpui::Pixels> = size(px(1440.0), px(900.0));
+
+struct Options {
+    folder: Option<PathBuf>,
+    library: PathBuf,
+    measure: bool,
+    #[cfg(feature = "shot")]
+    shot: shot::Shot,
+}
+
+fn options(args: impl Iterator<Item = String>) -> Result<Options> {
+    let home = std::env::home_dir().context("no home folder")?;
+    let mut options = Options {
+        folder: None,
+        library: home.join(LIBRARY),
+        measure: false,
+        #[cfg(feature = "shot")]
+        shot: shot::Shot::default(),
+    };
+    let mut args = args;
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--measure" => options.measure = true,
+            "--library" => {
+                options.library = args.next().context("--library needs a folder")?.into()
+            }
+            #[cfg(feature = "shot")]
+            "--shot" | "--press" | "--after" | "--cloud" => {
+                let value = args.next().context("missing value")?;
+                options.shot.set(&arg, value)?;
+            }
+            _ if arg.starts_with('-') || options.folder.is_some() => {
+                bail!("usage: pica [folder] [--library <dir>] [--measure]")
+            }
+            folder => options.folder = Some(folder.into()),
+        }
+    }
+    Ok(options)
+}
+
+fn main() {
+    let started = Instant::now();
+    let options = options(std::env::args().skip(1)).unwrap_or_else(|error| {
+        eprintln!("{error:#}");
+        std::process::exit(2);
+    });
+    // Tests start the app many times, while the user does something else.
+    #[cfg(feature = "shot")]
+    let hidden = options.shot.is_wanted(options.measure);
+    #[cfg(not(feature = "shot"))]
+    let hidden = false;
+    let app = match hidden {
+        true => application().with_windowing(WindowingRequest::Headless),
+        false => application(),
+    };
+    app.run(move |cx: &mut App| {
+        cx.bind_keys(keys::keys());
+        cx.set_menus(keys::menus());
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+        let window = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, WINDOW, cx))),
+            window_min_size: Some(size(px(1000.0), px(560.0))),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Pica".into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(12.0), px(12.0))),
+            }),
+            focus: !hidden,
+            show: !hidden,
+            ..Default::default()
+        };
+        let opened = cx.open_window(window, move |window, cx| {
+            cx.new(|cx| {
+                let Options {
+                    folder,
+                    library,
+                    measure,
+                    #[cfg(feature = "shot")]
+                    shot,
+                } = options;
+                #[cfg(feature = "shot")]
+                let services = shot.services(measure);
+                #[cfg(not(feature = "shot"))]
+                let services = pica_library::services();
+                #[cfg(feature = "shot")]
+                shot.take(measure, window, cx);
+                let pica = Pica::new(&library, services, folder, measure, window, cx);
+                let pica = pica.unwrap_or_else(|error| {
+                    eprintln!("can't open {}: {error:#}", library.display());
+                    std::process::exit(1);
+                });
+                pica.stage.borrow_mut().watch.launched = Some(started);
+                pica
+            })
+        });
+        cx.spawn(async move |cx| {
+            if let Err(error) = opened.await {
+                eprintln!("can't open a window: {error:#}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
+        if !hidden {
+            cx.activate(true);
+        }
+    });
+}

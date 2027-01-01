@@ -1,0 +1,69 @@
+# Working on Pica
+
+Pica is a personal photo browser and editor for macOS, in Rust with wgpu and GPUI. Read `docs/REQUIREMENTS.md` for what it should do, `docs/DECISIONS.md` for how and why, and `docs/LESSONS.md` for what went wrong in v1.
+
+## Rules
+
+- **Never modify, move or delete an original photo** unless the user asks for exactly that. Only `crates/pica-library/src/trash.rs` moves them, and nothing deletes them.
+- **Done means exercised.** Tests run the code and check its results. Rendering tests read pixels back. Never test by searching source files.
+- **Keep every frame under 8.3 ms.** After touching the grid, run `grid-bench run` and compare it with `docs/DECISIONS.md`. The UI thread never waits for a disk, a decode or a lock held during either.
+- **A cloud library only changes when the user does something to it**, and nothing there is ever deleted for good: photos go to the service's own trash. `crates/pica-cloud` has no request that could do more. Tests use pretend services, never the user's account. Only the app itself calls `pica_library::services()`, which has the real ones.
+- **This repository is public.** Nothing from the user's own library goes in: no pictures, names, places, paths or exact numbers, also not in tests, documents or commit messages. Commits only have the address that's set for this repository.
+- **Sign-ins stay in the Keychain.** They're never logged or written to a file, and only go to the service's own addresses.
+- **One of each thing.** Extend the existing renderer, pipeline or store instead of adding a second. No settings for things the app can work out; what's left is in `crates/pica/src/settings.rs`.
+- **Photos never leave the Mac to be understood.** Models run here, and are only downloaded after the user says so, by `crates/pica-cloud/src/fetch.rs`. Tests use pretend models, which only know colors.
+- **Core code knows nothing about the UI.** Only `crates/pica` depends on GPUI.
+- **Record decisions** in `docs/DECISIONS.md`: date, status, context, decision, alternatives, consequences.
+
+## Commands
+
+```bash
+cargo test --release --workspace --features pica/shot   # with end-to-end tests
+cargo clippy --release --workspace --all-targets --features pica/shot
+cargo fmt --all
+
+# The app, with a library of its own so yours stays out of it. test-photos isn't in
+# the repository: any folder with a few dozen photos does
+cargo run --release --bin pica -- test-photos --library /tmp/pica-try
+
+# Builds with the feature "shot" would replace the app that the user runs, which is
+# target/release/pica. Before those, put them somewhere else, without building
+# everything twice, and run them from there
+export CARGO_TARGET_DIR=/tmp/pica-hidden CARGO_BUILD_BUILD_DIR=$PWD/target
+
+# See the interface without a screen: does something, then saves a picture.
+# Each step waits until the app is at rest; "wait:3" waits for 3 seconds.
+# Others are in crates/pica/src/shot.rs, such as clicks, drags, and what to answer
+# when the app asks for a folder.
+# Builds with this feature stay hidden and never take the focus. The user is
+# working on this Mac, so don't open windows to check something
+cargo run --release --features shot --bin pica -- test-photos --library /tmp/pica-try --shot /tmp/pica.png --press "right enter e"
+
+# With pretend cloud libraries, which are folders (see crates/pica-cloud/src/pretend.rs).
+# Runs with --shot never connect to real ones
+cargo run --release --features shot --bin pica -- --library /tmp/pica-try --cloud amazon=/tmp/some-folder --shot /tmp/pica.png
+
+# Speed. The first makes a library of 1,048,576 photos (5.4 GB); add a number for fewer.
+# With "timeline" or "map" at the end, the second only measures that
+cargo run --release --bin grid-bench -- build test-photos /tmp/pica-grid
+cargo run --release --bin grid-bench -- run /tmp/pica-grid
+cargo run --release --bin pica -- test-photos --library /tmp/pica-try --measure
+cargo run --release --bin library-bench -- import /tmp/pica-new test-photos
+cargo run --release --bin library-bench -- search /tmp/pica-try beach 2026
+
+# Real models: how fast and how good they are, and what the things in things.rs mean.
+# After changing their phrases, run "things". PICA_MODELS=/tmp/models has any run of
+# Pica use those, unless it pretends: a hidden one does if the folder has a file "pretend"
+cargo run --release -p pica-models --example models-bench -- speed /tmp/models test-photos
+cargo run --release -p pica-models --example models-bench -- things /tmp/models
+# How well people are told apart, with a folder of photos for each person, such as LFW
+cargo run --release --bin library-bench -- people /tmp/models /tmp/lfw
+
+cargo run --release -p pica-edit --example edit-bench -- speed test-photos/landscapes/landscape_01.jpg
+```
+
+Commits follow conventional commits (`feat:`, `fix:`, `perf:`, `docs:`).
+
+## Design
+
+Dark and quiet: background `#1a1a1a`, panels `#242424`, borders `#333333`, accent `#0084ff`, secondary text `#888888`. Transitions take 150-300 ms; sliders respond instantly. Every action has a shortcut. The full design notes aren't in this repository.

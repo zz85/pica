@@ -1,0 +1,78 @@
+//! The photo library: catalog, thumbnails, drives and import.
+//!
+//! Nothing here knows about the screen. [`Library`] does all its work on its
+//! own threads and says when something changed. Everything the UI calls on it
+//! returns at once, except where noted.
+
+mod cache;
+mod captions;
+pub mod catalog;
+mod changes;
+pub mod clips;
+mod closeup;
+mod cloud;
+pub mod dates;
+mod drafts;
+mod edits;
+pub mod events;
+mod export;
+mod faces;
+pub mod glance;
+mod glances;
+mod homes;
+mod ideas;
+mod import;
+mod library;
+pub mod log;
+mod lookout;
+pub mod marks;
+pub mod media;
+mod models;
+pub mod music;
+pub mod people;
+mod photo_set;
+pub mod places;
+pub mod priority;
+mod review;
+mod search;
+mod sharpen;
+mod sight;
+pub mod similar;
+mod slots;
+mod stacks;
+pub mod stats;
+pub mod subject;
+mod takeout;
+mod texts;
+pub mod thumbs;
+pub mod tiles;
+mod transfers;
+mod trash;
+mod versions;
+pub mod video;
+mod view;
+pub mod volumes;
+#[cfg(feature = "watch")]
+pub mod watch;
+mod why;
+
+pub use catalog::{Album, Before, Contents, Copy, Description};
+pub use changes::{Did, Done, OWN};
+pub use drafts::Draft;
+pub use export::{Collage, Copied, Format, Quality, Recipe, Says};
+pub use faces::{Guess, Portrait, Puzzle, Say, Who, around};
+pub use homes::Home;
+pub use ideas::{Given, Idea, Ideas, Share};
+pub use library::{Can, Door, Library, Progress, SignIn, Source, Status, Told, services};
+pub use marks::{Filter, Flag, Mark, Marks};
+pub use models::Readiness;
+pub use pica_cloud::{About, Change, Kind, Service};
+pub use pica_models::{Caption, Place, THINGS, files::Model};
+pub use review::{Fault, Faulty, Review, Scope, Search};
+pub use search::{Findings, Found};
+pub use thumbs::Thumbs;
+pub use tiles::TileStore;
+pub use transfers::Journey;
+pub use trash::{Rejects, Trashed};
+pub use view::{Among, EVERYTHING, Event, Folder, Month, Part, Show, Stack, View, thing_of};
+pub use why::{Verdict, Why};

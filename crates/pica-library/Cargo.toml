@@ -1,0 +1,116 @@
+[package]
+name = "pica-library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Reads videos back, for tests.
+watch = []
+
+[dependencies]
+anyhow.workspace = true
+blake3 = "1"
+intel_tex_2 = "0.5"
+jiff = "1"
+libc = "0.2"
+md-5 = "0.11"
+memchr = "2"
+memmap2 = "0.9"
+notify = "8"
+pica-cloud.workspace = true
+pica-edit.workspace = true
+pica-models.workspace = true
+rayon = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.11"
+tempfile = "3"
+wgpu.workspace = true
+zeroize = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = { version = "0.6", features = ["exception"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "AVAsset",
+    "AVAssetImageGenerator",
+    "AVAssetReader",
+    "AVAssetReaderOutput",
+    "AVAssetTrack",
+    "AVAssetWriter",
+    "AVAssetWriterInput",
+    "AVMediaFormat",
+    "AVMetadataIdentifiers",
+    "AVMetadataItem",
+    "AVPlayer",
+    "AVPlayerItem",
+    "AVPlayerItemOutput",
+    "AVPlayerItemTrack",
+    "AVVideoComposition",
+    "AVVideoSettings",
+    "block2",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-core-media",
+    "objc2-core-video",
+] }
+objc2-avf-audio = { version = "0.3", default-features = false, features = [
+    "std",
+    "AVAudioPlayer",
+    "AVAudioSettings",
+] }
+objc2-core-audio-types = { version = "0.3", default-features = false, features = [
+    "std",
+    "CoreAudioBaseTypes",
+] }
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-core-media = { version = "0.3", default-features = false, features = [
+    "std",
+    "CMBlockBuffer",
+    "CMFormatDescription",
+    "CMSampleBuffer",
+    "CMTime",
+    "objc2-core-audio-types",
+    "objc2-core-video",
+] }
+objc2-core-video = { version = "0.3", default-features = false, features = [
+    "std",
+    "CVBase",
+    "CVBuffer",
+    "CVImageBuffer",
+    "CVPixelBuffer",
+    "CVPixelBufferIOSurface",
+    "CVPixelBufferPool",
+    "CVReturn",
+    "objc2-io-surface",
+] }
+objc2-foundation = "0.3"
+objc2-image-io = "0.3"
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "std",
+    "CABase",
+    "objc2-core-foundation",
+] }
+objc2-vision = { version = "0.3", default-features = false, features = [
+    "std",
+    "VNCalculateImageAestheticsScoresRequest",
+    "VNDetectFaceCaptureQualityRequest",
+    "VNDetectFaceRectanglesRequest",
+    "VNGenerateAttentionBasedSaliencyImageRequest",
+    "VNGenerateImageFeaturePrintRequest",
+    "VNObservation",
+    "VNRequest",
+    "VNRequestHandler",
+    "VNTypes",
+    "objc2-core-foundation",
+] }
+
+[dev-dependencies]
+pica-library = { path = ".", features = ["watch"] }
+pica-cloud = { workspace = true, features = ["pretend"] }
+pica-models = { workspace = true, features = ["pretend"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

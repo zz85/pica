@@ -1,0 +1,195 @@
+//! Measures how fast photos are developed, and shows what edits do.
+//!
+//!   edit-bench speed <photo>
+//!   edit-bench sheet <photo> <png>    every look, and every slider at both ends
+
+use anyhow::{Context, Result, bail};
+use image::{RgbaImage, imageops};
+use pica_edit::{Developer, Edit, Gpu, Group, Pixels, Place, Slider, auto, looks};
+use std::time::Instant;
+
+fn main() -> Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let open = |path: &str| -> Result<Pixels> {
+        let picture = image::open(path).with_context(|| format!("opening {path}"))?;
+        let picture = picture.to_rgba8();
+        Ok(Pixels {
+            width: picture.width(),
+            height: picture.height(),
+            rgba: picture.into_raw(),
+        })
+    };
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["speed", photo] => speed(&open(photo)?),
+        ["sheet", photo, to] => sheet(&open(photo)?, to),
+        _ => bail!("usage: edit-bench speed <photo> | sheet <photo> <png>"),
+    }
+}
+
+fn report(name: &str, mut times: Vec<f64>) {
+    times.sort_unstable_by(f64::total_cmp);
+    let at = |part: f64| times[((times.len() - 1) as f64 * part) as usize];
+    println!(
+        "{name:<34} median {:6.2} ms   99% {:6.2} ms   worst {:6.2} ms",
+        at(0.5),
+        at(0.99),
+        at(1.0)
+    );
+}
+
+/// Everything at once, so that no part of the shader is skipped.
+fn heavy(step: usize) -> Edit {
+    let mut edit = Edit {
+        look: Some(looks::film()[0].1.look(0.8)),
+        ..Default::default()
+    };
+    for (i, slider) in Slider::all().enumerate() {
+        let (_, high) = slider.range();
+        edit.adjust
+            .set(slider, high * (0.2 + 0.1 * ((i + step) as f32).sin()));
+    }
+    edit.frame.angle = 3.0;
+    edit
+}
+
+fn speed(photo: &Pixels) -> Result<()> {
+    let gpu = Gpu::new()?;
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let developer = Developer::new(&gpu, format);
+    let wait = || gpu.device.poll(wgpu::PollType::wait_indefinitely());
+    println!("{} x {} pixels", photo.width, photo.height);
+    let time = |count: usize, mut run: Box<dyn FnMut(usize) -> Result<()> + '_>| {
+        let mut times = Vec::new();
+        for i in 0..count {
+            let started = Instant::now();
+            run(i)?;
+            times.push(started.elapsed().as_secs_f64() * 1e3);
+        }
+        anyhow::Ok(times)
+    };
+    let mut original = developer.load(photo)?;
+    let loads = Box::new(|_| {
+        original = developer.load(photo)?;
+        wait()?;
+        Ok(())
+    });
+    report("load a photo", time(10, loads)?);
+
+    // The screen of a 14" MacBook Pro.
+    let screen = (3024, 1964);
+    let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: screen.0,
+            height: screen.1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let target = target.create_view(&Default::default());
+    let mut print = developer.print(&original);
+    let mut draw = |edit: &Edit, width: f32| {
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let height = width * photo.height as f32 / photo.width as f32;
+        let left = (screen.0 as f32 - width) / 2.0;
+        let top = (screen.1 as f32 - height) / 2.0;
+        let place = Place::new([left, top, width, height], screen);
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            developer.draw(&mut pass, &mut print, edit, place);
+        }
+        gpu.queue.submit([encoder.finish()]);
+    };
+    for (name, width) in [
+        ("fills the screen", 3024.0),
+        ("at twice its size", photo.width as f32 * 2.0),
+    ] {
+        let mut run = |edit: &Edit| {
+            draw(edit, width);
+            wait()?;
+            anyhow::Ok(())
+        };
+        let nothing = Edit::default();
+        let plain = time(200, Box::new(|_| run(&nothing)))?;
+        report(&format!("no edit, {name}"), plain);
+        let edits: Vec<Edit> = (0..300).map(heavy).collect();
+        let all = time(300, Box::new(|i| run(&edits[i])))?;
+        report(&format!("everything changes, {name}"), all);
+    }
+    let edits: Vec<Edit> = (0..300).map(heavy).collect();
+    let sent = time(
+        300,
+        Box::new(|i| {
+            draw(&edits[i], 3024.0);
+            // Only the part the UI thread does.
+            Ok(())
+        }),
+    )?;
+    wait()?;
+    report("the UI thread's share", sent);
+    let small = (512, 512 * photo.height / photo.width);
+    let thumbs = Box::new(|i: usize| developer.develop(&original, &edits[i], small).map(drop));
+    report("a thumbnail, read back", time(100, thumbs)?);
+    let exports = Box::new(|i: usize| {
+        let size = edits[i].frame.size((photo.width, photo.height));
+        developer.develop(&original, &edits[i], size).map(drop)
+    });
+    report("full size, read back", time(10, exports)?);
+    Ok(())
+}
+
+fn sheet(photo: &Pixels, to: &str) -> Result<()> {
+    const COLUMNS: usize = 8;
+    let developer = Developer::new(&Gpu::new()?, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let original = developer.load(photo)?;
+    let mut edits = vec![Edit::default()];
+    let mut better = Edit::default();
+    let size = (360, 360 * photo.height / photo.width);
+    auto::enhance(
+        &mut better,
+        &developer.develop(&original, &Edit::default(), size)?,
+    );
+    println!("auto: {}", better.to_json());
+    edits.push(better);
+    edits.resize(COLUMNS, Edit::default());
+    edits.extend(looks::film().iter().map(|(_, look)| Edit {
+        look: Some(look.look(1.0)),
+        ..Default::default()
+    }));
+    for slider in Slider::all().filter(|s| ![Group::Mixer, Group::Toning].contains(&s.group())) {
+        let (low, high) = slider.range();
+        for value in [low, high] {
+            let mut edit = Edit::default();
+            edit.adjust.set(slider, value);
+            edits.push(edit);
+        }
+    }
+    let rows = edits.len().div_ceil(COLUMNS) as u32;
+    let mut all = RgbaImage::new(size.0 * COLUMNS as u32, size.1 * rows);
+    for (i, edit) in edits.iter().enumerate() {
+        let picture = developer.develop(&original, edit, size)?;
+        let picture = RgbaImage::from_raw(size.0, size.1, picture.rgba).context("size")?;
+        let (x, y) = ((i % COLUMNS) as u32 * size.0, (i / COLUMNS) as u32 * size.1);
+        imageops::replace(&mut all, &picture, x as i64, y as i64);
+    }
+    all.save(to)?;
+    Ok(())
+}

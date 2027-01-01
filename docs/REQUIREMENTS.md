@@ -1,0 +1,92 @@
+# Pica v2 requirements
+
+Sources: what v1 was meant to be, its lists of bugs and ideas, and mockups.
+
+Priorities, in order: browsing and culling, then filters and curves, then AI and MCP.
+
+**The image is the hero. Everything else should fade away.** Built for one person on their own Mac.
+
+## Carried forward
+
+**Browse**
+- One continuous timeline with pinch zoom from years down to a single photo (v1 settled on 10 steps)
+- Photos come from folders, drives and cloud libraries: Amazon Photos, Google Photos, iCloud. Some are only looked at while sorting, others stay in the library; a whole disk can be scanned
+- Layouts: square grid, gallery of whole photos in rows, classic Picasa (uncropped prints on grey)
+- Events found by time and place, without sorting anything by hand
+- Newest or oldest first, the same in every arrangement
+- Hidden photos aren't mentioned unless the user wants that, and only shown after Touch ID or a password
+- From any photo to every place it is in: all photos, event, folder, cloud library, albums
+- A timeline like a map: closer shows more photos and finer dates, further away the best of each month or year. The photo below the mouse grows, and says more. The others make room for it, or stay where they are if that is turned off
+- Folder tree, albums, tray for collecting a selection, date scrubber, Picasa-style velocity scroller
+- Look through each cloud library by itself: its favorites, albums, people, places and things
+- Several accounts at one service, and one view of everything there is, wherever it is
+- Change it from here: favorites, hidden photos, albums, uploads, its trash. Always undoable, never deleted for good
+- One photo stays one photo wherever it is, also as a smaller version. See what's where, and what's in no cloud
+- Full-screen viewer with instant next/previous, a strip of photos below to scroll through, zoom by scrolling while editing, an overview to move around in, metadata. Photos in the cloud open in full, too
+- Videos between the photos, with their length on them. Open, they play with sound, and any moment is a click away. Live Photos move with a key or a click
+- Slideshows of an event, an album, the highlights or selected photos: fade, Ken Burns, or whatever suits each photo, and 3D effects such as cover flow. Videos play in them. Any of them can be saved as a video, for a wide screen, a square or a phone. Both can have music, from files of your own, or the sound of the videos in them
+
+**Cull and organise**
+- Stars, pick/reject, favourites, tags, all from the keyboard
+- Stacks of similar shots, compare side by side
+- Say what could go: extra copies, duplicates in another size, the weaker of similar shots, blurry photos, screenshots. It suggests; you decide, and what you keep never comes up again
+- Suggest albums: trips, special days, the best of each year, already narrowed down. Own albums need no cloud
+- Rejecting only marks a photo. A separate command moves the rejects to the Trash, after asking
+- Move files between folders; survive files moved outside the app
+
+**Find**
+- One search box over filename, folder, date, camera, place, tags, text inside photos, and content
+- Things in photos as albums, similar photos, and captions, all found out on the Mac
+- People by their faces, found on the Mac, too. The user gives them names and puts mistakes right, and names from cloud libraries count as well
+- Map with clustering, which tells nobody where the photos were taken
+
+**Edit (non-destructive)**
+- Crop, straighten, rotate; exposure, contrast, highlights, shadows, whites, blacks, white balance, vibrance, clarity
+- Curves (combined and per channel) over a live histogram, HSL, split toning, grain, vignette, fade
+- Film presets with hover preview and an intensity slider. The 24 from v1:
+  - Film: Portra 400, Portra 800, Ektar 100, Fuji Pro 400H, Cinestill 800T, Superia 400
+  - Black and white: Tri-X 400, HP5 Plus, Delta 3200, T-Max 100, Film Noir, Sepia Tone
+  - Cinematic: Teal & Orange, Blockbuster, Muted Cinema, Vintage Cinema, Matrix, Blade Runner
+  - Creative: Cross Process, Lomo, Faded Glory, Infrared, Dreamy, Punch
+- Fill Light and one-click auto-enhance, as in Picasa
+- One change to many photos at once, each keeping its own crop
+- Unlimited undo, before/after, copy and paste settings, batch export
+- Collages of up to 100 photos as new pictures: mosaic, one large, a frame around one, grid, pile or contact sheet. On any page, with a title, borders, captions, and a color or a photo as background. Each is kept, to go on with it later
+
+**Import**
+- Folders on the laptop and on removable drives, mostly downloaded from Amazon Photos
+- Browse cloud libraries directly, and download only what's wanted
+- Read a Google Takeout with all it says about the photos
+- Everything except full-size viewing and export works with the drive unplugged
+- JPEG and HEIC first; RAW is rare
+- Watched folders, pause and resume, visible errors, never redo finished work
+
+**See how it's doing**
+- Statistics from real use: how much was looked at and loaded, what came from the cloud at which size, and how long it all took
+- A small console with what's happening right now
+
+## Targets
+
+| | v1 target | v2 target |
+|---|---|---|
+| Library size | 100K (notes also say 10M) | 1M designed and tested, 100K typical |
+| Scroll and zoom | 60 fps | 120 fps (8.3 ms), never a grey box |
+| Slider to pixels | 16 ms | 8 ms |
+| Search | 100 ms | 30 ms |
+| Launch to first photos | 2 s | 0.5 s |
+| Memory at 100K | 500 MB | 500 MB |
+| Browsable after adding 100K photos | 10 min for the full index | 2 min; sharp thumbnails fill in behind |
+
+## Dropped from v1
+- HTTP server mode, and the rule that every feature works in two modes
+- Windows and Linux for now. The stack keeps them possible
+- Settings for thumbnail backend, storage location, and worker counts. The app should pick.
+
+## Out of scope
+Cloud sync, sharing, multi-user, mobile, video editing. Videos still show and play, between the photos of their time, and Live Photos move.
+
+## Later: AI and MCP
+- Culling help: closed eyes
+- Search by text in photos, QR codes
+- An MCP server for searching, organising and editing
+- Runs on the Mac by default

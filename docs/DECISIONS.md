@@ -1,0 +1,1324 @@
+# Pica v2 decisions
+
+Newest direction first. "Decided" means built or confirmed; "Proposed" still needs a look when we get there.
+
+## [Technical] Rust, wgpu and GPUI
+
+**Date**: 2026-12-28
+**Status**: Decided, working
+**Context**: v1's web view sat between the photos and the GPU and missed every latency target.
+**Decision**: One Rust process. GPUI 0.3 draws panels, menus and text. Photos are drawn by our own wgpu 31 renderer in a native view that GPUI composites underneath its content.
+**Rationale**: GPUI has no hook for custom shaders, but its `NativeView` gives us a layer of our own. That also leaves room for HDR and wide gamut there, whatever GPUI does.
+**Alternatives Considered**:
+- Everything in GPUI: its image elements can't draw 90K photos in a frame
+- GPUI's `surface` element: accepts video frames only
+- Swift and Metal: also skips the web view, but ties everything to Apple
+**Consequences**:
+- (+) UI and photo rendering can't slow each other's design down
+- (-) `NativeView` works only on macOS for now, so Linux and Windows would need another way in
+- (-) Needs Rust 1.100, pinned in `rust-toolchain.toml`
+
+## [Performance] The grid
+
+**Date**: 2026-12-28
+**Status**: Decided, measured
+**Context**: v1 had seven grids and an atlas that thrashed. Could one renderer handle a million photos?
+**Decision**:
+- Visible photos are always one contiguous run, so a photo's texture slot is `position % capacity`. No eviction, no lookup table.
+- Three tile sizes (16, 32, 64 px) in one memory-mapped file, in BC7, which the GPU reads without decoding. 5.4 KB per photo.
+- The 16 px tiles stay in memory (26 MB per 100K photos) and always cover the screen. Larger tiles and sharp thumbnails load in the background and replace them.
+- Zooming cross-fades two column layouts that agree on the photo under the cursor.
+**Measured**: 1,048,576 photos at 3024x1964 on an M4 Pro, tiles not cached. Last run 2026-12-31.
+- 93,000 photos on screen while flicking: 0.8 ms per frame
+- 99th percentile at or below 7.2 ms in all 21 scenarios, which include the gallery. The budget at 120 fps is 8.3 ms, and no frame was late: the worst took 7.9 ms. With other programs busy, five earlier runs had 6.9-8.2 ms, and up to 0.5% late frames in three scenarios.
+- That counts what happens between frames, too: another list, or another arrangement of a million photos
+- Everything on screen is sharp 12-86 ms after a jump
+- The timeline has scenarios of its own, see below
+- In a live window, before the editor was added: 118-120 fps, with 0.6-1.7% of frames late and one unexplained 36 ms frame
+**Alternatives Considered**:
+- ASTC tiles through ImageIO: same size, but 0.4 ms to encode against 0.06 ms for BC7, and no use on most Windows and Linux GPUs
+- Least-recently-used atlas, as in v1: more code, and thrashes when full
+**Consequences**:
+- (+) A filtered or sorted view is just another list of positions
+- (-) Layouts must keep photos in reading order. Justified and classic Picasa do
+
+**Changed since**
+- Tiles grow by segments of 16K photos, and space from removed photos is given back to the disk. A photo's number is its place in the file, so nothing moves when others come and go.
+- Sharp thumbnails are found by photo instead of by position. They stay when photos are added around them, so the picture doesn't flicker during an import.
+- Stars, picks, rejects and edits are drawn on photos by the same shader, from one byte per photo
+- The squares have no section headers, but a dated strip beside them. The gallery has headings. They take up space between photos without being in the list, so there's still a single run of photos.
+- The grid also draws text, see the gallery below
+
+**Known gaps**
+- Late frames in the window come from GPUI's frame timing, not from drawing. Give the grid its own thread, synced to the display.
+- Memory passes the 500 MB target while something moves. With 100K photos in a 2880x1800 window it's 311 MB when nothing does, about 530 MB while scrolling and 610-650 MB while photos are open and edited. 200 MB of the last two is the graphics driver's own. It's there with an empty library too, a tiny test program got most of it as well, and macOS takes it back when drawing stops. Tiles and sharp thumbnails take 128 MB, and the window itself 100-120 MB.
+- Smoothness of a live window during an import isn't measured. Drawing during one is.
+
+## [Technical] Words are searched in memory
+
+**Date**: 2026-12-31
+**Status**: Decided, working
+**Context**: A search took 310 ms in a library of more than 200,000 photos, where the target is 30 ms. Most of that went into reading from SQLite which photos there are to see, and a fifth into looking through their names.
+**Decision**: Names of files, captions and cameras are in memory in lowercase, 9 MB for that library, each kind in one piece. A word is looked for in all of it at once. They're read before the first search, which takes 40 ms and begins when the field is clicked. SQLite says when something in the catalog has changed, and then the next search reads them again. Which photos can be seen was in the columns already, now also for each cloud library by itself.
+
+So photos show **while the user types**, by name, place, date and who's on them. `Enter` adds the rest: what's in photos, and what services know. `Esc` goes back to where they were, and after `Enter` it does so, too, rather than to all photos.
+
+| In that library | Before | Now |
+|---|---|---|
+| A word | 310 ms | 1.5 ms |
+| A year | 310 ms | 4 ms |
+| `img`, which is in half of them | 330 ms | 14 ms |
+| Three words, with what's in photos | 430 ms | 24 ms |
+| A single letter, which is in most of them | | 44 ms |
+
+Opening one cloud library is faster as well, as that asked SQLite the same.
+
+**Alternatives Considered**:
+- SQLite's trigram index: has to be kept up to date with every change, takes more room than the names themselves, and finds nothing for one or two letters
+- Looking through the names in SQLite: 20 ms for each word, and that again for cameras
+- Asking services while the user types: a request to Amazon for each letter
+
+**Consequences**:
+- (-) While a library is being read for the first time, the catalog changes all the time, so each search takes 40 ms more
+
+## [Technical] SQLite on disk, columns in memory
+
+**Date**: 2026-12-28
+**Status**: Decided, working
+**Context**: SQLite, DuckDB or Parquet for the catalog?
+**Decision**: SQLite is the only source of truth. At launch the fields the grid needs load into plain arrays: so far the date, whether the photo is in the library, where its thumbnail is, and its stars and flags. Sorting and filtering use the arrays and produce the list of photos the grid draws. [Searching](#technical-words-are-searched-in-memory) uses arrays, too.
+**Rationale**: At 1M photos SQLite was 64x faster than DuckDB for one lookup and 28x for one save, which is most of what the app does. DuckDB is far better at scans, but the arrays beat it there too (0.44 ms against 1.0 ms).
+**Alternatives Considered**:
+- DuckDB as the main store: slower at the common operations, and no second process can write while the app has it open, which would get in the way of an MCP server
+- Parquet: can't update one photo in place. Good as an export format
+**Consequences**:
+- (+) One file to back up
+- (-) Arrays and database must change together, so all writes go through one place
+
+## [Feature] Looking at photos, and keeping them
+
+**Date**: 2026-12-28
+**Status**: Decided, working
+**Context**: Photos come from Amazon Photos and sit on the laptop or a removable drive. Some folders are only opened to sort through them, others stay for good, and sometimes it's a whole disk.
+**Decision**:
+- Opening a folder or drive only looks at it. **Keep** makes it part of the library. **Close** forgets it, apart from edits, stars and flags.
+- A photo is a picture, identified by its content. A file is one copy of it. So the same picture on the laptop, a drive and Amazon is one photo.
+- A file is a volume ID plus a path on that volume, so a drive is recognised wherever it mounts
+- An unplugged drive is offline, not deleted. Files only count as missing when their drive is present.
+- The catalog and all thumbnails stay on the laptop. With the drive unplugged you can still browse and edit; only a full-size view and export need the original.
+- Photos are sorted by the clock on the wall where they were taken, so an evening abroad stays an evening
+**Alternatives Considered**:
+- Paths as identity, as in v1. Unplugging a drive would look like deleting everything on it.
+- A separate "import" step that copies files: one more thing to decide, and it doubles the space
+**Consequences**:
+- (+) Moves, duplicates and backups all work the same way
+- (+) Looking at a whole disk doesn't fill the library with screenshots and icons
+- (-) 512 px is the sharpest an offline photo gets, unless we also keep larger previews for picked photos
+
+## [Feature] One photo, many places
+
+**Date**: 2026-12-29
+**Status**: Decided, working. Tested with pretend cloud libraries
+**Context**: A photo can be on the laptop, a drive, Amazon Photos, Google Photos and iCloud at once, sometimes as a smaller version. Marking or editing it in one place should count everywhere, and it should be easy to see what's where.
+**Decision**: Two kinds of link, because they aren't equally certain.
+- **The same bytes are one photo** with several files. A file in the cloud is matched by the checksum the service gives. `digest` has one row per kind of checksum, so the next service can bring its own.
+- **The same shot in other bytes stays a photo of its own**, and `twin` says that they belong together. They share stars, flags and edits, and only the best is shown: most pixels first, then the one on a drive.
+- Twins are found among photos of the same second, if one is in a cloud library that the other isn't in: by name and shape, or by what they look like. If something else would fit as well, neither is linked.
+- What the user says always wins: "Not the Same" in the card about a photo (`I`), or `⌘L` for the selected ones. It's never guessed again.
+- Among rejected photos all versions are shown. They're about to go to the Trash, so nobody should have to trust a guess.
+- Every cloud library is a volume with an owner, like a drive with a name. So two accounts at one service don't get mixed up.
+**Measured**: By looks, 98.3% of the photos in a real library are recognised in a smaller version, and 0.4% of neighbours in the same second would be taken for one. A smaller version differs by up to 2.5 of 255 levels.
+**Alternatives Considered**:
+- Merging versions into one photo. A wrong guess couldn't be taken back, and which file opens would be a matter of luck.
+- One table of links between services: with four places that's six kinds of link, and none of them would know about a fifth
+- Perceptual hashes: they confuse shots of a burst, which are exactly the photos that sit close together
+**Consequences**:
+- (+) `W` answers "what is in no cloud?", "what is only in the cloud?" and "what is at Amazon, but not at Google?"
+- (+) Another service needs no change to the catalog
+- (-) A smaller version without a time isn't found. Link it with `⌘L`.
+
+## [Feature] Every cloud library can be looked through by itself
+
+**Date**: 2026-12-29
+**Status**: Decided, working. On real accounts, signing in and reading the list work at Amazon and Google
+**Context**: Services know more than which photos there are: favorites, albums, people, places, things. And no two let others in the same way.
+**Decision**:
+- A service is a trait in `pica-cloud`: list, groups, members, search, pictures, downloads. What can be changed is in [the next decision](#feature-cloud-libraries-can-be-changed-and-changed-back).
+- In the sidebar, each cloud library has its favorites, albums, people, places, things and hidden photos. The library has them, too, for all clouds together.
+- Albums appear like events, one photo each. Hidden photos stay out of the timeline until somebody opens them.
+- Search looks through names, folders, albums, people, cameras, towns and dates, and then asks the service, if that can search. What only the service thinks fits comes after the rest.
+- **Nobody waits for a service to see what a search finds here** (2026-12-31). Until then, nothing showed before Amazon had answered, which took 5 to 10 s on a real account. Now what's known here is [there at once](#technical-words-are-searched-in-memory), and the service's answers follow below it, page by page. Nothing on screen moves, and the heading says who is still looking. Going elsewhere ends it, and coming back goes on with it. The statistics have a line for each of the two.
+- What was listed stays visible without a connection. Trouble is shown next to the library's name.
+
+| Service | How | Why |
+|---|---|---|
+| Amazon Photos | Directly, as the desktop app does it | It gives checksums and originals. The code comes from an earlier project |
+| Google Photos | [As its Android app does it](#technical-google-photos-as-the-android-app-sees-it), or from a Google Takeout: open the folder, and what's in the JSON files becomes a library | Since March 2025 the official API only shows what an app has uploaded itself |
+| iCloud Photos | Not yet. PhotoKit, once Pica is an app bundle. `osxphotos` shows that people and labels can be read from the database of the Photos app | No password: the Mac is signed in already. PhotoKit asks the user for permission, so it can't be tested without them |
+
+**The sign-in** at Amazon is the one of its desktop app, from the Keychain. macOS asks before Pica gets it. Pica keeps a copy with its other sign-ins (see below), sends it to Amazon's sign-in service only, and writes it nowhere else. That replaces the `photo-takeout` program, which kept Pica away from it, but had to be installed and only knew photos, not albums or people.
+**Alternatives Considered**:
+- Keeping `photo-takeout` as a separate program. Every service would have needed one.
+- Google's Picker API. It's official and works with all photos, but only hands over those the user picks by hand in a browser. The MCP servers for Google Photos use it, and Google's own command line (`gwscli`) leaves out Photos.
+- `icloudpd`, `rclone`, `kei` and `skykeep` for iCloud: they work, but sign in as the user with their Apple password and a code, which has to be repeated. `skykeep` is under the GPL.
+- `icloud-s3` isn't about photos: it hides other files in pictures, in shared albums
+**Consequences**:
+- (+) A Takeout says what is in Google Photos even after the folder has gone
+- (-) It's as old as the export. A new one brings what's new, but nothing says what was deleted. So a Takeout and the library itself are two libraries in the sidebar, and photos in both are still one photo.
+- (-) After an update of Pica, macOS asks for the Keychain once more, because the build isn't signed. It's once for all sign-ins together
+**Measured**: A real listing took 1.6 s to record, about 40,000 photos a second. The notes of 12,000 photos in a Takeout add less than a second to an import.
+
+## [Feature] Cloud libraries can be changed, and changed back
+
+**Date**: 2026-12-30
+**Status**: Decided, working. Tested with pretend libraries, and against servers that behave like the real ones. No change has been tried on a real account yet
+**Context**: The project that this comes from can do more than look: favorites, hidden photos, albums, the trash, uploads. Until now Pica could change nothing at all.
+**Decision**: Everything its viewer can do is in Pica now, for any service.
+- **Only what the user does** changes anything, and each of it can be undone with `⌘Z`. An undone upload goes to the service's trash.
+- **Nothing is deleted for good.** The requests for that exist, but aren't in the code. The same goes for links that anyone can open.
+- **It's about one library**: the one on screen, or the only connected one. The trash works only while that library is on screen, so `⌫` in the timeline can't surprise anyone.
+- Uploads send the original, never an edit, and ask first. A photo that's only in one cloud goes to another by way of this Mac. A photo that's there already isn't sent, only taken out of the trash if it's in there.
+- The catalog changes once the service has agreed. If the list was being read meanwhile, it's read again.
+- `⌫` and `⇧⌫` for the trash, `F` `H` `B` for favorites, hiding and albums.
+
+| | Amazon Photos | Google Photos |
+|---|---|---|
+| Favorite, hide or archive, trash | Yes | Yes |
+| Make an album, add to it | Yes | Yes |
+| Take out of an album | Yes | No. Nobody has found out how the app does it, and a wrong guess could delete photos |
+| Upload a Live Photo | Only the still, and Pica says so | Both parts |
+| Download a Live Photo | Both parts | Both. If the clip isn't there, Pica says so |
+| People and things | Yes | No, only places |
+
+**Alternatives Considered**: a switch that allows changes. Undo and the trash protect better than a question that's always answered with yes.
+**Consequences**:
+- (+) Sorting out a library no longer needs the service's website
+- (-) Not brought over from that project, because its viewer doesn't have it either: renaming albums, naming people, signing in with a browser's cookies, archives of a whole library, and its MCP server. Its viewer's own tags are still missing here.
+
+## [Technical] Google Photos, as the Android app sees it
+
+**Date**: 2026-12-30
+**Status**: Decided, working. On a real account, the sign-in, the list and its pictures work. The rest is only tested against a made-up server
+**Context**: The user wants Google Photos next to Amazon's, not only a copy from a Takeout.
+**Decision**: `crates/pica-cloud/src/google` is a port to Rust of what xob0t found out about the app's requests: `gotohp` for signing in, uploads and Live Photos, `google_photos_mobile_client` for the list, albums and changes. Both are under the MIT license. The app itself (8.4.0) was used to check the names of the requests, and that time zones are in milliseconds. Where a video's length, size and original are, and the clip of a Live Photo, comes from the app, too.
+- **The sign-in** is that of a phone. The user signs in on Google's page and copies a cookie, which works once (since 2026-12-31, Pica takes it from the page itself, see "Google's sign-in page opens in Pica"). Pica trades it for a token that lasts, and that token can do more than photos. So it's only in the Keychain, only goes to two addresses of Google's sign-in, and is forgotten when the library is removed from Pica. Renewing it keeps the same phone.
+- **The list** comes in pages, and is kept in `google.sqlite3` in our own words. After that, Google only says what's new. If it broke off, it goes on from there, and if Google has forgotten where we were, it starts over without losing anything on the way. Photos show up while it comes in, once a second. Only the whole list says what's gone.
+- **Only the user's own photos** count: nothing from partners or shared albums, and nothing from the locked folder.
+- Originals are checked against the SHA-1 that Google gives, unless Google made them smaller.
+- **Uploads count towards the user's storage.** Both projects, and `gunshot`, can also claim to be an old Pixel, which gets unlimited storage. That takes something from Google under a false name, and could cost the user their account, so it isn't here.
+- The lists of details that the app asks for are data files. The account tokens someone had left in them are gone.
+**Alternatives Considered**:
+- `gunshot`: under the GPL, and Pica is under the MIT license. So nothing is copied from it. What it does beyond `gotohp` and concerns Pica, Live Photos in pairs, Pica has from `gotohp`.
+- Running `gotohp` as a program of its own: it only uploads
+- Reading the cookie from the browser: Pica would need access to all of them
+**Consequences**:
+- (+) Google Photos is as good as Amazon Photos in Pica, apart from the table above
+- (-) It isn't meant for others. Google can change it or refuse it at any time, and could object to the account. The Takeout stays as the safe way.
+- (-) The meaning of some fields is a guess, such as those of deleted albums. A wrong one shows up as an album that stays until the next full list.
+
+## [Fix] What Google says about a shot
+
+**Date**: 2026-12-31
+**Status**: Decided, working. Whether Google fills in the lens can only be seen on a real account
+**Context**: A comparison with the Android app showed that three numbers were read from the wrong fields: the focal length was taken for the aperture, the aperture for the exposure time, and that for the focal length. What real accounts have agrees with that: "apertures" that only make sense as focal lengths, and "exposure times" that are apertures.
+**Decision**: The fields are what the app takes them for, and the lens is read, too. What was stored is put right on the spot, because all three numbers are there, just in the wrong place. This happens once in the mirror and once in the catalog, for photos that are only at Google. Where another copy may have filled in some of them, they're cleared, and Google fills them in again. The list is asked for once more from the start, for the lenses.
+
+The focal length is shown next to the aperture, and the lens in the info panel. Phones begin the name of a lens with their own, which is left out.
+**Alternatives Considered**: Only asking for the list again. The catalog keeps the first value it gets for a photo, so the wrong ones would have stayed.
+**Left out**, because they need tries on a real account first: taking a photo out of an album, searching at Google, and people and things it has found. Uploading a Live Photo whose still is there already doesn't tell whether the clip is, too.
+
+## [Feature] Several accounts at Google
+
+**Date**: 2026-12-30
+**Status**: Decided, working. Tested with pretend accounts, not yet with two real ones
+**Context**: One person can have several Google accounts, with other photos in each.
+**Decision**: Each account is a library of its own, next to the others.
+- There are eight ways into Google, called doors, and each has room for one sign-in in the Keychain. They're made when the app starts, so nothing else had to change: whatever knew one service knows a door now. The catalog notes which door opens which library.
+- **Another Google Account…** is in the sidebar as soon as there's one. `⇧⌘G` does the same, or renews a sign-in that has ended.
+- The same account can't be connected twice. If its first sign-in has stopped working, the new one takes over.
+- With several, each library says whose it is. With one, there's nothing to tell apart.
+- A photo that's in two accounts is one photo, as it is between services.
+**Alternatives Considered**:
+- One sign-in that switches between accounts. Only one library could be up to date.
+- Several accounts at Amazon, too. Its sign-in comes from the desktop app, which has only one.
+**Consequences**:
+- (-) Changes from the timeline need a single connected library. With several, open the one it's about first
+
+## [Feature] Google's sign-in page opens in Pica
+
+**Date**: 2026-12-31
+**Status**: Decided. Works with a pretend page, and Google's own page loads. Not tried with a real account yet: only that shows whether Google lets one sign in there
+**Context**: Connecting Google Photos took a browser's developer tools: find a cookie, copy it, paste it. The user wants to sign in inside Pica.
+**Decision**: A click on **Google Photos** opens Google's page in a sheet over the window (`crates/pica/src/webpage.rs`). It's the page from before, `accounts.google.com/EmbeddedSetup`, in macOS's own WebKit. Once the cookie is there, the sheet closes, and the code that took the pasted one goes on with it.
+- **Google asks for the password, not Pica.** Nothing is put into the page, and nothing is read from it. Pica knows its address, which is always shown, and looks for that one cookie twice a second. WebKit's own notice of new cookies came for the first one only.
+- **Only Google's sign-in opens there**: `accounts.google.` in any country, over HTTPS, and `accounts.youtube.com`, which it passes by. Links to help open in the browser. Accounts that sign in with their company or school can't do it there.
+- **Nothing stays.** Its cookies and pages are only in memory, and each time starts from nothing. The token goes to the Keychain as before.
+- **Every request says what it is, and always the same**:
+  - The page: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)`. That's what WebKit says by itself, so it's never out of date.
+  - Trading the cookie, getting access, and everything about photos: the names of one phone, as since the first sign-in. They're in `google/phone.rs` now and nowhere else, and a test checks what each address is told. The phone's number stays the same when a sign-in is renewed.
+- **The browser stays as the other way.** **Use My Browser…** shows the steps from before. If Google turns the account away, or asks for a passkey or security key, a line in the sheet says so. Pica can only tell that from the address.
+
+**What Google says about it**: It [may stop sign-ins](https://support.google.com/accounts/answer/7675428) from browsers that are "embedded in a different application", and [announced in 2020](https://developers.googleblog.com/en/guidance-to-developers-affected-by-our-effort-to-block-less-secure-browsers-and-applications/) to block all of them. There, it also asks browsers to say clearly what they are, and not to use the name of another. This page is made to be embedded, but in Android's settings. So it may refuse, and then Pica doesn't try to look like something else.
+**Alternatives Considered**:
+- Adding Safari's version to what the view says. It's the same engine, but then it says exactly what Safari says. If Google only lets it in like that, that's getting around its block, and up to the user.
+- `ASWebAuthenticationSession`, which signs in with the user's own browser, passkeys included: an app only gets the address that the page ends at. This one doesn't end at an address for Pica, and the cookie stays in the browser.
+- Google's official interface: since 31 March 2025, it only shows photos that the app itself has uploaded, or some that the user picks each time.
+- [Blood Browser](https://github.com/context-dot-dev/blood-browser) (MIT, 26 MB): a browser for scraping and automation, without a window for people. It says itself that it's not audited and not for secrets, that sites that block robots will block it, and it has no real passkeys.
+- Chrome with an empty profile, controlled by Pica: needs Chrome, and Google blocks browsers that are controlled by software.
+**Consequences**:
+- (+) One click, and the sign-in on Google's page. No developer tools
+- (+) No other browser engine: WebKit is part of macOS, and the app gets 80 KB larger
+- (-) Passkeys and security keys don't work in there. macOS only lets browsers that Apple has approved use them for any site
+- (-) An app that shows a sign-in page could read along. Pica doesn't, but the user has to trust it, more than with their browser
+- (-) Google can refuse it any day, as it can the rest
+
+## [Technical] One item in the Keychain for every sign-in
+
+**Date**: 2026-12-31
+**Status**: Decided, working. Tried with the real Keychain and an item that was only there for that. The user's own sign-ins move over the first time that each is needed
+**Context**: The Keychain opens an item without asking only to the build that saved it. Each sign-in had an item of its own, so after every update macOS asked as often as there were accounts.
+**Decision**: All of them are in one item called "Sign-ins". macOS asks once after an update, and Pica saves the item again, so it doesn't ask that build any more.
+
+- **Moving in**: an item from before is read once more, which asks for the last time, gets into the new one, and is only then deleted
+- **Which accounts there are** stands in the item's comment. macOS tells that without asking, and it says "Google Photos 2", not whose that is.
+- **Nothing gets lost**: if the user says no, nothing is changed or deleted, neither the one that was needed nor the others
+- Signing out takes one of them out, and the last one takes the item with it
+
+**Alternatives Considered**:
+- Signing Pica with a certificate, so that macOS knows every build: needs a paid account at Apple, or a certificate that the user has to make and trust
+- Letting every program read the item: then any of them could
+
+**Consequences**:
+- (+) One question, however many accounts there are
+- (-) An older Pica doesn't find the sign-ins any more and asks to connect again
+
+## [Feature] All photos at once
+
+**Date**: 2026-12-30
+**Status**: Decided, working
+**Context**: Folders and cloud libraries that are only looked at could be seen one at a time. To see them together, each had to be kept in the library first.
+**Decision**: **All Photos**, above the library, has everything: the library, folders that are only looked at, and every cloud library. Each shot is there once, in its best version. What's hidden or in the trash of a service isn't. Favorites, albums, people and search work across all of it. `⌘0` goes there, `⌘1` to the library.
+- The app starts with whichever of the two was used last. As long as nothing is kept, that's everything.
+**Alternatives Considered**: Keeping every source as soon as it's connected. Then a drive that's only being sorted would stay in the library.
+**Consequences**: (-) Photos that are only in the cloud get their preview when they're scrolled to, so the first look at each is less sharp
+
+## [Performance] Photos in the cloud open in full
+
+**Date**: 2026-12-30
+**Status**: Decided, working. Sizes above the preview haven't been fetched from the real services yet
+**Context**: An open photo was the 600 px preview of the grid, unless it had been downloaded. That's no way to look at photos.
+**Decision**: Once a photo is open, Pica asks for one as large as the window, and for every pixel when it's zoomed in further. Google makes any size up to 16,383 px. Amazon has 2048 px ready, and makes larger ones from the original.
+- They stay in memory, up to 256 MB, and on the disk (see below)
+- Large ones load two at a time, and thumbnails don't wait for them. **Loading…** shows up if it takes longer than a moment.
+- Google gives the size from before a photo was turned upright. When its picture has the other shape, Pica turns the size around. That was wrong for one in five of the photos looked at, so previews from before are fetched once more.
+**Alternatives Considered**: Downloading the original whenever a photo is opened. It's several times as large, and would have to be put somewhere.
+**Consequences**: (-) Without a connection, the preview is all there is of photos that nobody has opened
+
+## [Performance] Opened photos stay on the disk
+
+**Date**: 2026-12-31
+**Status**: Decided, working
+**Context**: Going back to a photo in the cloud on another day fetched it again, and without a connection there was only its preview.
+**Decision**: Large pictures of photos in the cloud are kept in the folder `closeups` of the library, up to 2 GB. When that's full, those that nobody has looked at for the longest time go.
+
+- **One file for each**, with the time it was last used as its date. There's no list to keep up to date, and any of them can be deleted at any time.
+- **A larger one will do** if another size is asked for. Without a connection, a smaller one is still better than the preview.
+- **It never fills the disk**: 2 GB always stay free, even if everything in the folder has to go for that. Time Machine leaves it out.
+- **What's private isn't kept**: nothing that's hidden or in the trash of a service. Hiding a photo deletes what was kept of it, and closing a cloud library deletes all of its pictures.
+- Anything new that a service says about a photo has it fetched again
+- The statistics tell how often a photo came from the disk, and how much is there
+
+**Alternatives Considered**:
+- One large file, like the one for thumbnails: those stay for good, but here something goes all the time
+- The folder for caches of macOS: it can be emptied at any moment, and a library in another place would leave part of itself behind
+- A setting for its size: 2 GB are one to three thousand photos, and the disk says when it has to be less
+
+**Consequences**:
+- (+) Photos that were opened before are there without a connection
+- (-) Marking a favorite counts as something new, so that photo is fetched once more
+
+## [Fix] A folder is a drive only while it is one
+
+**Date**: 2026-12-31
+**Status**: Decided, working
+**Context**: Exporting sometimes said that the original wasn't on a drive that's plugged in, although it was on the Mac's own disk. When a drive is pulled out, macOS lists its folder for a moment longer, and says it's the disk that the folder is on. Pica took that for the Mac's own disk in a new place, and found nothing there until it looked again.
+**Decision**: A folder counts as a drive if it's on another device than the folder it's in, before and after asking for its ID. One without an ID is asked again before Pica goes by its name, because some only have it a moment later.
+**Measured**: with a drive coming and going all the time, one of 400 lists was wrong. Now, none of 1.5 million is.
+
+## [Performance] Import in two passes
+
+**Date**: 2026-12-28
+**Status**: Decided, working
+**Context**: Full HEIC decoding tops out near 25 photos per second however many cores are used, so 100K HEICs take over an hour. Embedded previews read at about 2,900 per second.
+**Decision**: Pass one reads metadata and the embedded preview and makes tiles, so the library is browsable. Pass two makes 512 px thumbnails, visible photos first. Progress is stored per photo, so pausing, quitting or pulling the drive loses nothing. RAW files use their embedded JPEG.
+**Alternatives Considered**: One full pass, as in v1.
+**Consequences**:
+- (+) 100K photos browsable in minutes
+- (-) Photos without an embedded preview go straight to the slow pass
+
+## [Technical] What an edit is
+
+**Date**: 2026-12-29
+**Status**: Decided, working
+**Context**: Filters and curves are a big part of v2. Edits must never touch a file, and have to be easy to copy to hundreds of photos and undo.
+**Decision**:
+- An edit is plain values: 44 sliders, four curves, a look, and a frame (turns, mirror, angle, crop). Only what differs from the default is stored, as JSON in the catalog.
+- A look is a preset with a strength. It sits below your own adjustments, so changing it never overwrites them. The 24 from v1 come with Pica; you can save your own.
+- Auto sets ordinary sliders, so you can see and change what it did
+- One undo history for the whole app. A change to many photos is one step.
+- With several photos selected, a change goes to all of them or only to the open one. Only what you touched is changed. Crops never spread by themselves.
+- Edits belong to the photo, not the file. They survive moves, and wait in the catalog when a folder is closed.
+**Alternatives Considered**:
+- A list of steps that is replayed: the order starts to matter, and copying a part of it is hard to explain
+- A file next to each original, as a backup: writes into your folders. The catalog is one file and easy to back up. MCP or an export can write them later.
+**Consequences**:
+- (+) Comparing, copying, storing and undoing are trivial
+- (-) Local adjustments (brushes, gradients) will need a list after all
+
+## [Performance] One shader for screen, thumbnails and export
+
+**Date**: 2026-12-29
+**Status**: Decided, measured
+**Context**: v1 had three renderers in 8-bit sRGB, and they disagreed.
+**Decision**:
+- One draw call does everything: resampling with crop and angle, light, curves, color, grain and vignette. It works in linear Display P3 with floating point.
+- Everything that treats channels one by one is folded into a table of 1024 entries, and the color mixer into a table by hue. Any number of curves costs the same.
+- Shadows, highlights and clarity need to know the brightness around a pixel. A guided filter works that out once per photo, at 384 px, without halos at edges.
+- Edited thumbnails are made from the original's thumbnail, so they take under a millisecond and don't need the drive
+**Measured**: 4032x2688 photo at 3024x1964 on an M4 Pro
+- Changing everything on every frame: 1.2 ms, 99th percentile 1.5 ms. At 200%: 0.9 and 1.7 ms.
+- Loading a photo onto the GPU: 9 ms, off the UI thread. A thumbnail: 0.4 ms. Full size: 7.4 ms.
+- Decoding, off the UI thread: 45 ms for a 12 MP HEIC, 62 ms for a 12 MP JPEG, 102-234 ms for a 48 MP JPEG
+**Alternatives Considered**: A chain of passes, one per tool. Easier to extend, but each pass reads and writes the whole picture.
+**Consequences**:
+- (+) What you see is what you export. A test compares them.
+- (-) Sharpening and noise reduction need neighbouring pixels and will be a pass of their own
+- (-) Pictures are still decoded to 8 bits, and RAW is edited from its embedded JPEG. Strong changes to dark areas can show steps.
+- (-) The looks were converted by calculation. They need a check by eye.
+
+## [Technical] The grid and an open photo share one surface
+
+**Date**: 2026-12-29
+**Status**: Decided. Drawing is measured; smoothness on a real screen isn't yet
+**Context**: Opening a photo should feel like moving closer to it, not like changing pages.
+**Decision**: One native view fills the window and GPUI draws its panels above it. The grid, the photo and the filmstrip are areas of its surface. A photo grows out of its place in the grid, and nothing is resized when that happens.
+- Photos load as thumbnail, then as large as the window, then in full once you zoom past that. Neighbours load ahead.
+- The previous photo stays until the next one has something to show, so there is never an empty frame
+**Measured**: the whole window at 2880x1800, including GPUI and waiting for the GPU. Median and 99th percentile in ms: scrolling 2.3 and 3.3, opening photos 2.5 and 4.4, next photo 3.8 and 4.9, dragging a slider 2.2 and 2.7, zooming a photo 3.8 and 8.2.
+**Alternatives Considered**: A second native view for the photo. Two surfaces can't be animated together.
+**Consequences**:
+- (+) The grid's renderer also draws the filmstrip
+- (-) macOS lets a window be dragged by a native view, and sends nothing while the button is down. The whole view has to be covered by an element of GPUI's that takes the mouse. Without it, the strip of years only reacted when the button was let go.
+- (-) Two early runs had one slow frame while going through photos, of 46 and 67 ms. In two later ones the slowest took 13 ms. The cause isn't known.
+
+## [Feature] Scrolling zooms an open photo
+
+**Date**: 2026-12-30
+**Status**: Decided, working
+**Context**: Zooming took a pinch, or a scroll with `⌘` held. Scrolling only moved the photo.
+**Decision**: Scrolling up and down zooms at the mouse, also while editing. Sideways moves the photo, or goes to the next one if all of it is in view. `⇧` with it only moves, and so does dragging. *Since 2026-12-31, only while editing, unless the user prefers it: see the next decision.*
+- A gesture keeps the direction it starts with, and so does the movement after the fingers are lifted. Hands are never quite straight, and a zoom shouldn't turn the page.
+- While a photo is only partly in view, an overview in the corner has all of it, with a frame around what's seen. Dragging the frame or clicking somewhere goes there.
+- The overview is drawn by the same shader, with the edit on it.
+**Measured**: Zooming a photo with the overview takes 0.9 ms for each frame, and never more than 1.6 ms.
+**Alternatives Considered**: Zooming by scrolling only while editing. The same movement would do two things to the same photo.
+
+## [Feature] Scrolling goes through open photos
+
+**Date**: 2026-12-31
+**Status**: Decided, working
+**Context**: The user wants to scroll through photos while one is open. Up and down zoomed there, and a swipe only went to the next one.
+**Decision**: While a photo is looked at, scrolling up and down goes through photos, one for each 60 points, and goes on after the fingers are lifted. While editing or comparing, it zooms.
+- A strip of photos is below every open photo, not only while editing. Scrolling over it goes twice as fast. `V` hides it (`S` at first), which leaves more room for the photo.
+- A photo that's zoomed in moves instead of leaving. `⌘` with scrolling zooms anywhere, and so does pinching.
+- Each notch of a wheel is at least one photo, because slow ones only report a tenth of a line.
+- The strip's photos come once the open one has come to rest, because the grid draws them and is still fading before that.
+- "Scroll through open photos" is a setting. Whether to zoom or go on is a matter of taste, and both were asked for.
+**Measured**: With the strip, going to the next photo takes 0.8 ms for each frame without a screen, and never more than 1.5 ms.
+**Alternatives Considered**:
+- Only the strip, with zooming everywhere else: people scroll where they look, which is the photo
+- Going on with a long swipe sideways: a flick would often go past two or three
+**Consequences**:
+- (-) The same movement does different things while editing and while looking
+- (-) After closing a photo, the grid loads its thumbnails again, which takes less time than it needs to fade in
+
+## [Feature] Videos are photos that move
+
+**Date**: 2026-12-31
+**Status**: Decided, working for files on disks and drives, and for made-up cloud libraries. Real accounts haven't been tried, and neither have speakers, because tests stay silent
+**Context**: Videos were skipped without a word, so a folder showed only half of a trip. The moving half of a Live Photo was left behind when its photo went to the Trash.
+**Decision**: A video is listed between the photos of its time, with its length on it. It can be marked, put in albums, searched for ("videos", or "videos 2025") and moved to the Trash like any photo. **Videos** in the sidebar has only those. Open, it shows a button that plays it, and so does `Space`.
+
+- **One picture stands for it**, from a second after its start: many begin black or shaken. Thumbnails and collages show that one.
+- **It doesn't play by itself**. Going through photos with the arrows would be a noisy affair.
+- **Controls** are a pause, a slider and sound. They leave after two seconds without the mouse. `⌥←` and `⌥→` go 5 seconds back and on, `M` turns sound off for all videos until Pica quits.
+- **When it was filmed** is what the clock showed there, as for photos. iPhones note that. Most others only note the world's time, so a date in the file's name wins over it, and otherwise it's this Mac's time zone.
+- **Clean Up only points at extra copies of videos**, which take the most room, and stacks leave them out. One picture doesn't say whether a video is any good.
+- **Live Photos are one photo**. Both halves carry the same mark, or have the same name next to each other. The moving half isn't listed, but goes to the Trash with the photo and comes back with it. It stays if another copy of the photo needs it. `L`, or a click on **Live** in the corner, has it move once. That works for what iPhones make, for photos of Pixels and Galaxies that have the movie in the same file, and in both cloud libraries. What was done to the photo is done to its moving part as well: it's the same shader, and edits that need to see all of a picture first take the photo's word for it.
+- **No edits yet**. The buttons are dimmed, and a batch leaves videos out. Exporting one copies the file.
+- **In Amazon Photos and Google Photos**, the service makes the picture that stands for a video, and says how long it is. Playing it gets the original first, into a folder that's emptied when Pica starts. A line shows how much is there, and going on to another photo stops it. Up to 1 GB of them stay until Pica quits, so that going back to one is quick, but nothing that's hidden.
+
+**How it plays**: macOS decodes it, and the GPU reads the picture right where the decoder left it. It's drawn by the same shader as any photo, so zooming, the strip and everything around it stay as they are. Converting its colors takes up to 6 ms for a 4K video, so a thread of its own does that and hands the picture over. The UI thread only says for each frame that it would like one.
+
+**Measured**: while a 4K video plays, half of all frames take 3.8 ms and 95% at most 6.5 ms. Before pictures had their own thread, 95% took up to 13 ms, and 42% were late. Removing a copy by the CPU alone didn't change that.
+
+**Alternatives Considered**:
+- A layer of Core Animation above the window, as other apps have: smooth without any work, but it can't be zoomed with the photo, covers the controls, and can't be seen by tests
+- GPUI's own element for video: only takes the decoder's format, and is drawn apart from the photo it replaces
+- The smaller versions of videos that the services make for their own players: they'd start sooner, but how to ask for them isn't known here
+- FFmpeg: plays more kinds of files, but is large, and a lot of work to keep safe
+
+**Consequences**:
+- (+) Folders and cloud libraries are complete. After an update, videos in the library's folders appear with the next scan. Amazon's list had them all along, and Google's is asked for once more from the start
+- (-) What macOS can't play isn't listed, such as MKV
+- (-) Pictures are at most 2560 points long, or as large as the window
+- (-) A long video in the cloud takes a while to start. Playing it while it comes would need a go at how each service gives out parts of a file
+- (-) Live Photos are stills in a slideshow
+- (-) Whether a photo is a Live Photo is only known once it's open. Saying so in the grid would mean looking at each file, or a new column for each library
+
+## [Feature] Culling from the keyboard
+
+**Date**: 2026-12-29
+**Status**: Decided, working
+**Context**: Going through hundreds of photos has to be fast, and similar shots are the hard part.
+**Decision**:
+- `P` picks, `X` rejects, `U` takes that back, `1`-`5` give stars. With one photo, picking or rejecting goes on to the next, because that ends looking at it. Stars don't.
+- The same keys with option show only photos like that. A photo that no longer fits leaves, and the next one takes its place. Undo brings it back and goes there.
+- `C` puts photos beside each other and zooms them together. With one photo selected, it finds the similar shots around it by itself. Rejecting one lets the others grow, until the best is left.
+- Marks are one byte per photo in memory that can be read without a lock, and a table in the catalog
+- Rejecting only marks a photo. See the next decision for what can happen to it then.
+**How similar shots are found**: Each thumbnail is reduced to 32x32 pixels and compared at small offsets, going outward from the photo while shots are less than a minute apart. In 434 real photos, that connects 80% of those taken within two seconds of each other, and 0.7% of those from different days. A search takes well under 0.1 s and stores nothing.
+**Alternatives Considered**:
+- Perceptual hashes: smaller, but a moving camera or subject changes them too much
+- Collapsing bursts into stacks in the grid: done since then, see below
+**Consequences**:
+- (+) Everything can be undone, in the same history as edits
+- (-) Pressing `P` in the grid moves the selection, which isn't what every other app does
+
+## [Feature] Rejected photos can go to the Trash
+
+**Date**: 2026-12-29
+**Status**: Decided, working
+**Context**: Rejecting a photo should stay harmless, but there has to be a way to get rid of the rejects.
+**Decision**: Nothing moves by itself. "Move Rejected to Trash" (`⌘⇧⌫`) shows what's rejected in the open source, says how many files and how much space that is, and asks. `⌘Z` puts the files back.
+- Exactly the files that were asked about go. One that changed or isn't rejected any more since then stays.
+- Only copies inside the open source go, or inside kept folders when the library is open. The question says when a photo has another copy, or isn't on a drive that's plugged in.
+- A file that can't go to the Trash stays where it is. There is no code that deletes a photo.
+- Putting a file back never replaces another one
+- This never touches cloud libraries. They have a trash of their own (`⌫`)
+- The photo stays in the catalog with its edits and marks, because it's marked. If the file ever comes back, so do they.
+**Alternatives Considered**:
+- Moving rejects right away, or when a source is closed: too easy to do without noticing
+- A Trash of its own inside Pica: the Mac has one, and drives have theirs
+**Consequences**:
+- (+) `crates/pica-library/src/trash.rs` is the only place that moves originals, so it's the only one to check
+- (-) Undo works until Pica quits. After that, files have to be taken out of the Trash in Finder.
+- (-) Thumbnails of photos in the Trash are kept, about 60 KB each
+- The clip that belongs to a Live Photo goes with it, since 2026-12-31
+
+## [Feature] Settings are for taste only
+
+**Date**: 2026-12-29
+**Status**: Decided, working
+**Context**: v1 had settings for thumbnail storage and worker counts. Those are the app's job. How it feels to use is the user's.
+**Decision**: `⌘,` opens one small pane of switches. They apply right away, and there's nothing to confirm.
+- **Open photos ready to edit**: opening a photo from the grid brings the adjustments along. Escape then goes back to the grid in one step instead of two. Comparing photos doesn't bring them, because it needs the room.
+- **Show all looks together**: every kind in one list. The amount moves above them and stays there, so looks don't move under the mouse.
+- **Unfold every section**: all sections of the panel are unfolded at launch. Each can still be folded.
+- **Stack similar shots**: see below. The only one that's on at first. Under it is how long a stack may last.
+
+Choices are kept by name in the catalog's `setting` table, and in memory for the UI thread.
+**Alternatives Considered**: macOS preferences. A library could then behave differently on another Mac, and tests would change the user's own.
+**Consequences**: (-) With all looks shown, the sliders start below the edge of a small window until the Look section is folded
+
+## [Feature] The gallery shows whole photos
+
+**Date**: 2026-12-29
+**Status**: Decided, measured
+**Context**: Squares are good for finding a photo, but cut off most of a panorama. Google Photos shows whole photos in rows that fill the width.
+**Decision**: `V` goes from the grid to the gallery to the events and back. The gallery is another way for the same renderer to arrange the same list, so scrolling, zooming, selecting and marking work the same.
+- Rows are about as high as the zoom says, and never less than 0.7 or more than 1.45 times that. Where they break is worked out for a whole event at once, so that no row sticks out. A panorama that's too wide for that gets a lower row of its own.
+- Each event has a heading. A click selects its photos, two open it.
+- When photos get smaller than 76 points, the gallery turns into squares. Below that, shapes only look untidy.
+- A sharp thumbnail is cut into square pieces, which go where the squares go. Until it's loaded, the square one is shown and mirrored at its edges.
+- Headings, captions and counts are drawn by the grid in the same frame as the photos. As GPUI elements above it, they could lag behind by a frame while scrolling.
+**Measured**: Arranging a million photos takes 2-5 ms on the UI thread. That's once per list and zoom step.
+**Alternatives Considered**:
+- Masonry columns: photos of one moment end up far apart, and there's no reading order for the arrow keys and for culling
+- Breaking rows one after another, as most galleries do: leaves uneven rows
+- Tiles that aren't square: more on disk for every photo, and the ring of textures only works with one shape
+**Consequences**:
+- (+) Changing the arrangement keeps the photo in the middle where it is, with a cross-fade
+- (-) The mirrored edges can be seen for a moment after a jump
+
+## [Feature] A timeline that works like a map
+
+**Date**: 2026-12-31
+**Status**: Decided, working. How scrolling and throwing it feel under a real hand hasn't been tried, because tests stay hidden
+**Context**: The grid is dense, and says little about when things happened. A quiet year and one with four trips look the same. Photos should be laid out along time, with more of them the closer one looks, and those below the mouse should come forward.
+**Decision**: `V` has a fourth arrangement. Time goes from one side to the other, and the photos of a month, a week or an hour are piled up on it, so busy times stand out like towers.
+
+- **Piles**: each is one step of the calendar, from 20 years down to a second. The step is the finest one whose piles are wide enough, so zooming splits piles instead of shrinking photos. That's 46 points when years are in view, and up to 120 when it's an hour, so photos get larger on the way. If piles have more photos than they could show then, it's only half as much.
+- **Height**: grows with the square root of the number of photos. A trip with 500 then doesn't turn everything else into a single row. Piles that can't show all of their photos say how many there are.
+- **The best are shown**, and the very best are on the ground: picks and stars first, then edits, event covers, looks, and how many similar shots there are. Notes and blurry ones come last. Going closer only ever adds photos, and none of them pass each other on the way.
+- **Zooming holds on to a photo**: the one below the mouse, or for keys the selected one. A pile can be a year wide, so zooming at the exact spot of the mouse would lose it.
+- **The lens**: once everything is at rest, the photo below the mouse grows to 190 points and its whole shape, and says when and where it was taken. The others make room, and dates bend along. It stays still while the mouse moves within that photo.
+- **Names of events** are below the dates, the largest first, as long as there's room. A click on one, or on the number of a pile, goes there. The strip at the bottom shows all the time there is and can be dragged. Where there's nothing, it says what comes before and after.
+- **Strays**: a few photos from long before or after all others would take most of the room. In a real library, one in two thousand is from years before the others, and those would get nearly half of it. Some cameras also have no clock. If at most one in a thousand is like that, and leaving them out saves a fifth of the time, they're a button beside the strip. Going to one of them in any way brings them back.
+- **One renderer**: the same shader, tiles, sharp pictures and text as the grid. Only here can photos from anywhere in the list be next to each other, so tiles have places that are given out, instead of a photo's place in the list.
+
+**Measured**: 1,048,576 photos at 3024x1964 on an M4 Pro. In all 14 scenarios most frames take at most 1.4 ms, the 99th percentile is at or below 3.3 ms and the worst frame took 4.6 ms. That includes zooming from years to seconds, jumping somewhere else in every frame, and an import. Everything on screen is sharp 10-41 ms after a jump.
+
+**Alternatives Considered**:
+- A single row of photos: a day with 200 photos and a year with none have the same look, or most of the screen stays empty
+- Equal heights, which is the grid again, turned on its side
+- A lens that follows the exact spot of the mouse, and one that fades quickly. With the first, the photo slid out from below the mouse. With the second, those that made room shrank to two thirds and left holes
+- Photos in a pile by time: they'd have to change places all the time while zooming
+
+**Consequences**:
+- (+) Trips, gaps and busy years can be seen at once, and any day in ten years is three scrolls away
+- (-) Within a pile, photos aren't in the order they were taken until it's close enough
+- (-) A trip with an unusual number of photos isn't as high as it should be next to others, because the highest piles all end where the room does
+
+## [Feature] A timeline without gaps
+
+**Date**: 2026-12-31
+**Status**: Decided, working
+**Context**: Most of the time, nobody takes photos. A timeline that's true to time is mostly empty, and trips are small towers far from each other.
+**Decision**: `Y`, or a click on "With gaps" in the toolbar, leaves out the time between photos. Only parts of time with photos have a pile, all of them are equally wide, and what's in between moves them apart a bit: a fifth of a pile each time the gap is twice as long, up to a whole one. The height still says how many photos there are. Pica remembers it.
+
+- **Everything else stays**: steps, sizes, zooming, the lens and the dates are the same. The same photo stays in the middle, and all others move to their new places.
+- **All of it in view** shows as much as there's room for: three days in six years are fifteen photos in their hours, instead of three piles.
+- **The strip at the bottom stays true to time**, and so says where the gaps are. The line below the piles is broken there, too.
+- **Strays** take no more room than any other photo, so they're always there.
+
+**Measured**: 262,144 photos at 3024x1964. 1.6 ms at the 99th percentile and 3.1 ms at worst while zooming from everything to seconds and back, about the same as with gaps.
+**Alternatives Considered**:
+- Time that's stretched by how many photos there are: piles would then all be equally high, and a busy day looks like a quiet month
+- Piles with the same number of photos: that's the grid again, and they'd begin and end at odd times
+- Making it the usual way: when things happened is what a timeline is for
+
+**Consequences**:
+- (+) There's never an empty screen
+- (-) When a step gives way to the next, piles from a quiet time stay one while those of a busy one become several. So the rest moves aside, which takes a fifth of a second
+
+## [Feature] Everything goes the same way round
+
+**Date**: 2026-12-31
+**Status**: Decided, working
+**Context**: The timeline had the oldest photos on the left, while every other list began with the newest. Going from the grid to the timeline turned everything around, and the newest photos were at the far end.
+**Decision**: There is one order, for the grid, gallery, events, albums and timeline. The first photo of the list is at the top, or on the left of the timeline. It begins with the newest. `O`, or a click on "Newest first" in the toolbar, turns all of it around, and Pica remembers that.
+
+- What was found, Clean Up, people and places keep their own order: the best match or the most photos first.
+- Slideshows still tell each event from beginning to end. Only the order of the events changes.
+- An event has the same picture and name either way.
+
+**Alternatives Considered**:
+- Turning around only the timeline: the arrow keys and the place on screen would then go against the grid
+- Sorting by name, size or rating as well: nothing asked for it, and filters already show the best
+
+**Consequences**:
+- (+) Changing the arrangement keeps the direction
+- (-) The other way than most drawings of time, until it's turned around
+
+## [Fix] A photo comes back from the Trash, or nothing does
+
+**Date**: 2026-12-31
+**Status**: Decided, working
+**Context**: A test failed about once in 20 runs. If two programs move files with the same name to the Trash at the same moment, macOS can say the wrong name for one of them. Putting it back then failed, or brought back the other file.
+**Decision**: Pica keeps the file open while it moves, and checks that what's in the Trash is that file. If it isn't, the open file tells where it went. Before anything is put back, its size and date have to be those of the photo.
+**Consequences**:
+- (+) `⌘Z` can't bring back somebody else's file
+- (-) If macOS refuses to move one of two such files, it stays where it is, and has to be moved again
+
+## [Feature] A photo comes forward by itself
+
+**Date**: 2026-12-31
+**Status**: Decided, working
+**Context**: With the lens, everything around the mouse moves while it goes over the timeline. That can be too much.
+**Decision**: "Bend the timeline around the mouse" in the settings can be turned off. The photo below the mouse then springs out of its pile to 240 points, in its whole shape, and nothing else moves. After a third of a second, up to four photos from the same ten minutes look out from behind it: later ones on one side, earlier ones on the other, in the direction of the timeline.
+
+- Going from one photo to the next, both are there for a moment. The new one is in front.
+- Photos that come forward stay in their pile as well, so there are no holes.
+- The lens stays the usual way. It hides nothing, while this covers what's next to the photo.
+
+**Measured**: 262,144 photos. 0.4 ms per frame and 2.0 ms the worst while the mouse goes across, about the same as with the lens.
+**Alternatives Considered**:
+- Photos of the same stack behind it: most photos have no stack, and those that do look alike
+- Turning them like cards in a hand: harder to see what's on them
+
+## [Feature] From a photo to everywhere it is
+
+**Date**: 2026-12-31
+**Status**: Decided, working
+**Context**: Photos turn up in a search, an album or a suggestion. The next question is often what was around them.
+**Decision**: Next to the name of a photo, there are links to the cloud library, folder and albums that it's in. A click shows it there, selected in the middle of its surroundings. `J`, "Show In…" or a click with the right button lists every place, also all photos, its event, people, places, things, and Finder, for a number, the arrow keys or a click.
+
+- The links are below the photos, above an open one and on its card. The bars have room for three, and then the number of others, which opens the list.
+- **There's a way back**: `Esc` leads from there to where the user came from, such as what a search has found, with the same photo selected. That works for one after the other, until they go somewhere else.
+
+- A folder shows what's right in it, as a list of its own. Opening it as a source would add one to the sidebar each time.
+- Other versions of the photo count as well: if only a smaller one is in an album, that's the one shown there.
+- What's hidden or in the trash of a service is found there, not among its photos.
+- The place that's on screen already isn't offered, and a filter that would hide the photo is turned off.
+
+**Alternatives Considered**:
+- Links only on the card, or only the list: the card is closed most of the time, and nobody presses a key that they don't know. In use, a photo from a search had no visible way to its album
+- A list of everything visited, as in a web browser, with keys for back and forward: albums and events have a way out already, and two of them would lead to different places
+- Opening the photo on the website of its service: another program, where nothing of Pica works
+
+**Consequences**:
+- (+) Works the same for photos from everywhere
+- (-) Google tells what's in an album only once somebody opens it, so new albums can be missing until then
+
+## [Feature] Hidden photos stay hidden
+
+**Date**: 2026-12-31
+**Status**: Decided, working. What macOS asks hasn't been tried, because tests stay hidden: they use an answer of their own
+**Context**: What's hidden in Amazon Photos or archived in Google Photos was one click away, with a count beside it, and showed in albums, too.
+**Decision**: Nothing says that there are hidden photos until "Offer hidden photos" is turned on in the settings. Then there's a row in the sidebar that says "Locked". A click on it, or `⇧H`, has macOS ask who is there: Touch ID, a watch, or the password of the Mac.
+
+- They're locked again a minute after somebody last looked at them, after three minutes in which nobody touches the Mac, when that setting is turned off, and when Pica quits. A slideshow of them isn't interrupted.
+- As long as they're locked, neither the info panel nor "Show In" mentions them.
+- They're not in albums, people, places and things either, whether they're locked or not. A copy on a drive that isn't hidden still is.
+- Hiding photos with `H` works as before.
+
+**Alternatives Considered**:
+- A password of Pica's own: one more to remember, and to store well. macOS has all of that already
+- Blurring them until a click: tells everyone that they're there
+- Encrypting their thumbnails: those are in the same place as all others, in a folder that only the user can read. Someone who can read that can open the cloud library as well
+
+**Consequences**:
+- (+) Nobody comes across them by accident, also with someone looking over the shoulder
+- (-) The photos of an album can be fewer than the service says
+
+## [Feature] Events are found, not made
+
+**Date**: 2026-12-29
+**Status**: Decided. Tested with made-up trips and on a library where no photo has a location
+**Context**: What happened is the natural way to remember photos, but nobody wants to sort them into albums.
+**Decision**: Pica splits the timeline by when and where photos were taken. The events view shows one photo of each, with its name and days.
+- A pause of 5 hours starts something new, and so does one of 3 hours over night
+- Home is the town with photos on the most days of a year. What was taken more than 80 km away from it becomes one trip, unless there are more than 3.5 days between photos.
+- Without locations, 3 to 30 days in a row with at least 20 photos each belong together
+- Fewer than 8 photos aren't an event. They are collected by month.
+- A trip is named after its town, region or country. Anything else gets the name of its folder, if that holds most of it and not much else. The rest are called by their date.
+- Its picture is the best photo by picks and stars, or else the largest stack, or else the one in the middle
+- Nothing is stored. Events are worked out with every new list, so the rules can change at any time.
+**Places** come from GeoNames: 3 MB with every town of more than 1,000 people, built into the app. Locations never leave the Mac.
+**Alternatives Considered**:
+- Apple's geocoder: more exact, but sends every location to Apple and takes one at a time
+- Clustering with a model that's fitted to the library: a photo added today could split an event from years ago
+**Consequences**:
+- (+) Works right away for folders that are only looked at
+- (-) They can't be named, merged or split by hand yet
+- (-) Photos in the cloud only have a location if the service tells
+
+## [Feature] A map of its own
+
+**Date**: 2026-12-31
+**Status**: Decided, working
+**Context**: Most photos from phones say where they were taken. A map is the quickest way to "that place in the hills, whenever that was".
+**Decision**: The map is a fifth way to look at whatever is shown: the library, an album, an event, what was found. It's drawn by Pica from data that comes with it.
+
+- **Nobody is asked.** Maps from a service come in tiles, and asking for those tells it where the user has been. Outlines, borders, lakes, cities and main roads are from Natural Earth, which is in the public domain; towns are those that already name events. That's 2.4 MB in the app, for the whole world. There are no streets: `⇧M` opens the place of a photo in Apple's Maps for that, because the user asked.
+- **One photo stands for its neighborhood.** Photos closer than a tile's width are shown as the best of them, by the same measure as on the timeline, with their number. Going closer has them fall apart, going away joins them, and what's below the mouse grows and says where that is, how many photos there are and from when.
+- **All levels are made at once**, on another thread: 27 steps from close by to far away. At each, whatever gets too close to something with more photos joins it. So a frame only looks up what's in view.
+- A click selects all photos of a place, for stars, albums or a slideshow. Two clicks open them as a list of their own that's called after the town, and one step back leads to the map as it was. A single photo opens at once.
+- Going closer aims at the photo below the mouse, not at the point: its tile covers far more than its place.
+- The world goes around. It's shown from the middle of what's there, so a trip across the Pacific stays in one piece.
+- It says how many photos aren't on it, because they don't say where they were taken. If another version of a photo knows, that counts.
+- **Show In…** has the map in its list.
+
+**Drawing it**: outlines are cut into triangles once, by another thread, in four levels of detail; each frame draws those near what's in view. Positions are too fine for the numbers GPUs use, so the middle of the view is sent in two parts. Edges of areas are covered by thin, smooth lines, which costs less than drawing everything four times.
+**Measured**: 0.4 to 0.7 ms per frame with 262,144 photos at 3024 x 1964, 2.4 ms the worst, also while photos are being added. It's there 0.4 s after it's opened for the first time.
+
+**Alternatives Considered**:
+- Tiles from Apple, Google or OpenStreetMap: streets, but every look at the map tells them where the photos are from
+- Apple's MapKit view inside the window: the same, and it's another renderer that doesn't mix with ours
+- Clusters by squares of a grid: quick, but photos of one place are split wherever a line happens to go through
+
+**Consequences**:
+- (+) Works on a plane
+- (-) Close up, there's little to see but towns and main roads
+- (-) Where a photo was taken can't be changed yet. That would be an edit that has to go into exports and to the services, too
+
+## [Feature] Similar shots become stacks
+
+**Date**: 2026-12-29
+**Status**: Decided, working
+**Context**: Bursts and retries fill the grid with the same picture.
+**Decision**: Shots that are alike and were taken right after each other appear as one photo with a number. That's on by default; `⇧S` turns it off.
+- They are found the way `C` finds similar shots. How alike two photos are is saved, so each pair is compared once.
+- The best one is on top: picks before the rest, then stars, then edited ones. Of several that are as good, it's the last.
+- `S` or a click on the number unfolds a stack. `C` compares all of it.
+- An open photo says so as well, since 2026-12-31: see "Stacks can be seen and unfolded while editing".
+- From its first shot to its last, a stack takes no longer than the setting says: 5 seconds for bursts only, 30 seconds, 2 minutes at first, or 10 minutes. A longer row of similar shots is cut at its longest pause, over and over, until every part is short enough. Changing the setting compares nothing again.
+- What's done to a folded stack is done to the photo on top. Selecting everything and rejecting it can't touch a photo that isn't shown.
+- After rejecting the one on top, the next best takes its place and is selected. Only after the last does `X` go on to another photo.
+**Measured**: The first time, it takes 1.2 s per 1,000 photos that have others within a minute of them, in the background. Those that are alone cost nothing.
+**Alternatives Considered**: Stacks made by hand. They could come later, on top of these.
+**Consequences**:
+- (+) A burst can be culled without leaving the grid
+- (-) The number of photos in the grid is smaller than the count in the toolbar
+
+## [Feature] Stacks can be seen and unfolded while editing
+
+**Date**: 2026-12-31
+**Status**: Decided, working
+**Context**: The user couldn't see while editing which photos are stacks. The strip had no numbers, an unfolded stack was only marked on its first photo, and `S` hid the strip instead of unfolding.
+**Decision**: Stacks look and work the same wherever photos are.
+- The strip has the grid's numbers, and a click on one unfolds or folds that stack. The open photo stays open. It also got the lengths of videos.
+- A blue line is above all shots of an unfolded stack, in the strip and in the grid, so it's clear where it ends. Each of them can fold it.
+- An open photo that has similar shots says how many in its corner, with **Unfold** or **Fold**. That also works without the strip.
+- `S` and `⇧S` do the same as in the grid. The strip is shown or hidden with `V` now, which changes the view in the grid as well.
+- Folding while one of the others is open goes to the best of them, which is what stands for the stack.
+**Measured**: With 262,144 photos, the grid takes as long for a frame as before: 4.0 ms at the 99th percentile while flicking through medium squares, and 6.9 ms while jumping through the whole library with every frame.
+**Alternatives Considered**:
+- Another key for stacks in an open photo: the same thing would have two keys, and one key two meanings.
+- A button in the toolbar: it's full, and far from the photos it's about.
+- A frame around all shots: too close to what says that they're selected.
+**Consequences**:
+- (+) No need to leave editing to get at the other shots
+- (-) Who was used to `S` for the strip unfolds a stack now. Without similar shots, it says so instead
+
+## [Feature] Clean Up points at what could go
+
+**Date**: 2026-12-30
+**Status**: Decided, working. Checked by counts on a real library and on pictures of test photos
+**Context**: A large library is full of duplicates, near misses and old screenshots, and nobody wants to look for them.
+**Decision**: `⇧X` goes through what's on screen and has five lists. Pica only suggests: what could go gets an orange mark, and nothing is rejected, moved or changed until the user says so. What was kept with `K` is never suggested again.
+
+| List | What's in it | What stays |
+|---|---|---|
+| Copies | The same bytes twice on one drive | The one in the better folder: not "Backup", "Copy" or "Downloads" |
+| Duplicates | The same picture in another size or quality | The largest |
+| Similar | Shots of a stack that show the same thing | The best, and every shot with something else on it |
+| Blurry | Out of focus, shaken, black or white | - |
+| Screenshots | Screens, receipts and the like, by year | - |
+
+- **Never suggested**: photos with a pick, stars, an edit, a favorite in the cloud or a place in an album, and what the user has kept
+- **A larger picture never goes for a smaller one**, whatever the user likes about the smaller one. Then both stay.
+- **In another place, a duplicate is a backup.** Only what's in the same place twice counts.
+- **What only looks the same isn't a duplicate**: another moment by the camera's clock (time zones aside), the next number of a series, the RAW next to its JPEG, another page of the same app. Dates in file names count too: a few seconds apart are two shots, a day apart is the same picture saved again.
+- **Copies are the only files that go without being rejected**, because the photo stays. They go to the Trash after a question, and each is compared byte by byte with the one that stays right before that.
+- **One group after another**: `⇧X` selects the next group, and rejects what's marked in it when pressed again. `P`, `X`, `K` and `C` work on single photos. `⌘⇧X` rejects everything in the list. `⌘Z` undoes each.
+- The list doesn't change while something on it is selected. An answer that's older than the user's last decision is thrown away.
+
+**How a photo is judged**: Apple's Vision says how good it looks, how people came out, whether it's a note and what's on it. Pica measures sharpness itself, as the finest detail in the sharpest part, so a blurred background does no harm. All of it comes from the preview, runs on this Mac on three threads, and is kept as about 100 bytes of numbers. Who is on a photo isn't one of them.
+**How duplicates are found**: a hash of 64 bits from the brightness of the thumbnail. Two of the same picture differ in 6 at most, so one of four parts of 16 bits differs in one at most. Looking those up finds all candidates without comparing everything with everything. Then the two thumbnails are compared closely.
+**Photos nobody has looked at**: those in the cloud have no preview until they've been on screen. Pica fetches up to 500 by itself. For more, it says how many are left and asks, and offers to begin with those that have a likely duplicate by date and shape.
+**Measured**: a real library of more than 200,000 photos. Looking at those with a preview took 79 s, once, at about 100 a second. After that, everything is worked out again in 0.24 s.
+**Alternatives Considered**:
+- Rejecting by itself what's certain: a suggestion that's wrong once costs more trust than a key costs time
+- One score from 0 to 100 for each photo: says nothing about why
+- Vision's own number for blur: it doesn't have one, and its score for looks likes a soft photo of a nice view
+- Comparing what's in different places: every photo with a backup would be a duplicate
+**Consequences**:
+- (+) Rejects still go to the Trash the same way as before
+- (-) What Vision calls good is general taste. Of similar shots, it's right about sharp faces and light, not about which smile matters.
+- (-) Closed eyes only count as part of how well a face came out
+
+## [Feature] What could go says why
+
+**Date**: 2026-12-31
+**Status**: Decided, working. Checked on pictures of test photos
+**Context**: The user couldn't tell why a photo was suggested. The list's name said it in general, and so did a grey line at the bottom, until something was selected. The photos themselves only had an orange mark, and those in Blurry and Screenshots not even that. Nothing said why one of two duplicates was the one to keep, and an open photo said nothing at all.
+**Decision**: The reason is on every photo, in the grid and on an open one.
+- In the grid, it's the one that counted most, in a word or two: Smaller, Less sharp, Too dark, Screenshot, Extra copy. What stays says so and why, such as "Stays · largest". Headings of duplicates begin with "Same picture twice".
+- An open photo has all of them in a sentence, and the name of the one it was compared with: "Same picture as IMG_1.jpg, but smaller: 0.5 MP instead of 12.2 MP". `C`, or a click on that, shows them next to each other, each with its reason.
+- **A reason is what decided, and nothing else.** The library notes it while it compares, as `Why`, so it can't say something else than what was done. Of duplicates, that's the first difference in the order of what makes one worth more. Of similar shots, it's each part of the score that is clearly lower, the largest first, or what the user thinks of the other one. If there's no difference, it says that one is enough.
+- Pica can't tell shaken from out of focus, or why Vision rates a photo lower, so it doesn't pretend to.
+- `C` on an open photo took similar ones from around the same time there, too. A duplicate that was saved later got compared with a photo that has nothing to do with it. Now it's always the group.
+
+| Reason | What it's based on |
+|---|---|
+| Smaller, Smaller file | Pixels, or bytes if there are as many pixels |
+| You like another | The other one is a pick, has stars or an edit, is a favorite in the cloud or in an album |
+| One too many | Nothing that counts is different, or the other one is somewhere else, too |
+| No camera data, Not HEIC | The other one has what a camera wrote into it, or is in a phone's own format |
+| Looks worse, Faces worse | Vision's ratings of photos and of faces |
+| Less sharp, Blurry | The finest detail in the sharpest part |
+| Too dark, Empty | The brightest part is darker than 15%, or light and dark are closer than 12% |
+| Screenshot, Note | Its name, or the size of a screen without a camera. Vision takes it for a page or a receipt |
+| Extra copy | The same file again. It goes from a folder that's called like one for copies, or is further down |
+
+**Measured**: With a reason on each of 262,144 photos, a frame takes as long as without: 3.3 ms at the 99th percentile while flicking through medium squares, and 3.4 ms in a gallery of small photos.
+**Alternatives Considered**:
+- The reason only while the mouse is on a photo: nobody would know that it's there
+- A number for each photo: says nothing about why, and looks more exact than it is
+- More lists, one for each reason: most photos have several
+**Consequences**:
+- (+) A suggestion that's wrong can be seen to be wrong
+- (-) Photos narrower than 80 points have no room for words, and only the mark is left
+- (-) A few more pixels are enough to stay, even if the smaller one is sharper. That was so before, but now it can be seen
+
+## [Feature] Duplicates are looked for by their time first
+
+**Date**: 2026-12-31
+**Status**: Decided, working
+**Context**: Clean Up began to look at every photo when it was opened for the first time. That keeps a Mac busy for a minute per 6,000 photos, although most duplicates give themselves away: a copy in another size or quality keeps the time that the camera wrote into it.
+**Decision**: At first, only photos that a camera took in the same second, in the same shape and in the same place, are looked at and compared. The page says so, and **Look at Everything** (`L`) goes through all the others: copies that have lost their time, similar shots, blurry photos and notes.
+- What has the same time is still compared picture by picture before it's called a duplicate. A clock that stands still, with more than 40 photos in a second, says nothing.
+- Extra copies of the same file need no look at all, so they are there right away
+- If no more than 500 photos are left, that takes seconds, and Pica goes on without a question. So this only matters the first time, or after a lot has been added.
+- Everything found out is kept. After asking once, the rest of what's added is looked at in the background until Pica quits. It no longer goes on by itself the next time it's started.
+- Previews from the cloud are fetched for those with the same time first, up to 500 without a question
+- Suggested albums still look at everything, because they need to know which shots are good
+**Alternatives Considered**: Hashes of all pictures first and Vision only for those that match. The hash alone is much faster, but still has to read every thumbnail, and finds little that the time doesn't.
+**Consequences**:
+- (+) Opening Clean Up costs next to nothing
+- (-) Copies from chat apps, which have no time, are only found after asking
+
+## [Feature] Albums are suggested, and Pica has its own
+
+**Date**: 2026-12-30
+**Status**: Decided, working
+**Context**: Trips and special days deserve an album, but choosing 40 photos from 600 is what keeps one from making it.
+**Decision**: `⇧B` shows albums there could be: trips, events with a name, busy days, and the best of each year. Each is narrowed down to its good shots already. `Tab` switches between those, one of each thing, and all of them, `B` saves it under any name, `⌫` says no for good.
+- **What belongs together** comes from the events. One needs 40 photos, or 20 if it has a name or takes several days, and at least 12 good ones.
+- **The best**: from the best to the worst, each keeps others of the same thing within 20 minutes out. A larger event gets more photos, about four times the square root, and never more than 80. Every day of a trip has its share, and so does every week of a year. What the user has picked or given stars always comes first. Rejected and blurry photos and notes are left out.
+- **The best of a year** needs previews of most of its photos, and is left out if one trip makes up most of it. It would be the same album twice.
+- It isn't suggested if half of it is in one album already
+- There are 48 at most, the largest and those with a name first
+- **Pica's own albums** need no cloud. They are in the catalog, can hold photos from anywhere, and stay out of every service. `B` offers them next to the albums of a cloud library.
+  - An own album gets another name with `⇧N`, where it's open or selected on the page of albums. There, `⌫` removes it. Its photos stay where they are, and both can be undone.
+  - A removed album only moves aside in the catalog, with its photos, until Pica starts again. So undoing brings back the same album, whatever happened to its photos meanwhile, and older steps that are about it still fit.
+
+**Measured**: ideas from more than 200,000 photos in 0.23 s
+**Alternatives Considered**:
+- Making the albums right away: the sidebar would fill up with what nobody asked for
+- Grouping by what's on the photos, such as all beaches: that's what [things](#feature-pica-knows-whats-in-photos) are for
+**Consequences**:
+- (+) A saved album plays as a slideshow, like any other
+- (-) In a library that's mostly in the cloud, choices are poor until previews are there. The page says how many are missing, and gets them if asked.
+- (-) Albums of a cloud library can't be renamed or removed from Pica
+
+## [Feature] Auto Picks
+
+**Date**: 2026-12-31
+**Status**: Decided, working
+**Context**: The user wants picks without going through every photo. Suggested albums already know which photos of an event are the best, but only for events that could be an album.
+**Decision**: `⌘⇧P`, or Auto Picks in the sidebar, shows the best of what's on screen: an album, an event, a folder, what a filter leaves, or the selected photos. It's the page of a suggested album, with another button. Nothing is marked until **Pick These** or the same key again, and `⌘Z` takes all of it back at once.
+- **How many**: about four times the square root, as in an album, but with no limit. "One of Each" has one of every thing instead, for keeping everything that isn't the same twice. `Tab` goes from one to the next.
+- What the user has picked already always stays among them, and rejects never are. Rejecting one there brings up the next best of the same thing.
+- A photo that stands for a stack is chosen from all shots of that stack, also if it's selected
+- Other photos aren't rejected. Not being the best is no reason to go, and Clean Up is there for that.
+- It looks at photos nobody has looked at yet, and fetches up to 500 previews, as Clean Up does. The page gets better until that's done, but never while something is selected.
+
+**Measured**: choosing from 262,144 photos takes 1.0 s, on another thread
+**Alternatives Considered**:
+- Picking right away: the user would have to look for what was marked, to check it
+- A slider for how many: two numbers with a reason say more than any number between
+**Consequences**:
+- (-) What looks good is general taste, as in suggested albums. Stars and picks of the user's own count more.
+
+## [Feature] Pica knows what's in photos
+
+**Date**: 2026-12-31
+**Status**: Decided, working. Tried with the real models on test photos. Downloading them from inside the app has only been tested with a pretend server
+**Context**: Most photos have no words at all. The user wants categories to browse and captions to search, both without doing anything for it.
+**Decision**: Two models, both on this Mac. Neither is there at first: the page of things and the bottom of a search offer them, with their size, where they come from and what they do.
+
+| | What it does | Model | Download | Time per photo |
+|---|---|---|---|---|
+| Things | Turns each photo into 768 numbers. Finds things, photos that fit words, and similar ones | SigLIP 2 (base, 224 px) | 690 MB | 25 ms |
+| Captions | One sentence and five words | LFM3-VL-2B, 4 bits | 1.5 GB | 1.4-2.0 s |
+
+- **Things** (`G`): 47 of them, from dogs to sunsets, as albums next to those of the clouds. All photos with a thumbnail are looked at once, the newest first, in the background.
+- **A thing must fit a photo well, and at least 0.8 times as well as the best one does.** Without the second part, every landscape was a mountain and a forest, too.
+- **Search** ends with a part "By what's in them": any words, the best photos first. Years, months and places in the same search narrow it down.
+- **More Like This** (`N`) has what looks similar, at any time and place
+- **Captions** are written for the photos somebody looks at, and for those selected when `D` is pressed. Nobody waits for a whole library at 2 s each. They're in the info card and in search.
+- **Kept numbers**: 776 bytes per photo in one mapped file, `sight`. Things are worked out from those, so a better list of things needs no second look at any photo.
+- **Hidden photos** aren't in any of it, the same as everywhere else
+
+**The models** run in ONNX Runtime on the plain CPU, on four threads with little priority, and leave the memory after 90 s without work.
+- They come from Hugging Face, at a fixed version, over HTTPS. Each file has to have the size and SHA-256 that Pica knows. A download that was cut off goes on where it stopped.
+- The request says nothing about the user or their photos, and no photo ever leaves the Mac
+- `PICA_MODELS` names a folder with models that are there already
+
+**Measured** on an M4 Pro
+- 1,048,576 photos: any search or similar photo takes 5 ms, the first one 44 ms. Finding all things takes 4 ms, and working them out again after an update 60 ms.
+- Things on 2,000 labelled photos of COCO: 87% are right, and half of what's clearly visible is found. Without the 0.8, it's 85% and 53%.
+- Words: asked for one photo of 500 by a caption of it, it comes first in 75% and among the first five in 95%. Of 2,500: 58% and 81%.
+- Similar photos: 61% of the first ten show the same main thing. They're compared after taking away what all photos have in common, which 512 ordinary photos say.
+- Reading words takes 0.7 s for the first search and 11 ms after that
+
+**Alternatives Considered**:
+- Core ML and the Neural Engine: 20-115 s to load, more than 1 GB of cache, and wrong numbers on the Neural Engine
+- SigLIP 2 with 4 or 8 bits for photos: slower on a CPU, and the smallest gave wrong numbers
+- Apple's Vision for categories: already there, but its 1,300 names know nothing about words in a search
+- A caption for every photo, and only searching those: a week of work for 300,000 photos, and it only finds what the sentence happens to mention
+- Numbers in SQLite: every search would read a million rows, where a mapped file only has to be compared
+- An index for nearest neighbours: 5 ms need none
+
+**Consequences**:
+- (+) Works on photos in the cloud, too, once they have a thumbnail
+- (+) Another model needs a few lines in `files.rs`, and faces can use the same way in
+- (-) Captions can be wrong. They stay in Pica's catalog: neither files nor cloud libraries get them
+- (-) The list of things is Pica's. The user can't add to it, but can search for anything
+- (-) LFM3-VL may only be used for free by those who earn less than $10M a year with it
+
+## [Feature] Pica knows who's in photos
+
+**Date**: 2026-12-31
+**Status**: Decided, working. Tried with the real model on public test pictures. Downloading it from inside the app has only been tested with a pretend server
+**Context**: Cloud libraries know people, but only for photos that are there, and each has its own. The user asked for InsightFace, or another good and fast model.
+**Decision**: The page of people (`⇧P`) offers InsightFace's buffalo_l, 190 MB. Once it's there, Pica looks for faces in all photos that have a thumbnail, the newest first, in the background. It puts everyone's photos together, and the user says who they are.
+
+- **Two steps**: one model finds faces, the other turns each into 512 numbers. They go into one mapped file, `faces`. Where faces are, whose they are and what people are called is in the catalog.
+- **Two groups become one if their faces are alike on average**, starting with those that are most alike. If one similar pair were enough, a single face between two people would make them one.
+- **Three photos make a person**, or a name does. Until then, a face is only in the info card, so strangers in the background don't fill the page.
+- **Blurred or tiny faces** can join somebody who's known, but never start anyone new
+- **Names** (`⇧N`): the question shows who it could be, the most alike first. The same name for two people makes them one, and does the same with somebody of that name in a cloud library. Two people with names never become one by themselves.
+- **What the user says always holds**, however alike faces are: who somebody is, that a photo isn't of them, or that they shouldn't be shown. Photos taken out of somebody become somebody else if there are three of them. All of it can be undone.
+- **On cards**, the part around the face is shown, and not the middle of the photo
+- **Search** knows names, also together with what's in photos: "Ada on a beach"
+- **Hidden photos** aren't in any of it. The original photo is looked at, not the edited one.
+
+It runs the same way as the other models: on the plain CPU with little priority, from Hugging Face at a fixed version, checked by SHA-256, and only after a click. Neither photos nor what's known about faces leave the Mac, and cloud libraries aren't told any names.
+
+**Measured** on an M4 Pro
+- Telling whether two photos show the same person (6,000 pairs of LFW): right in 99.85%. With faces only 32 pixels wide it's the same, and at 22 pixels 99.5%, so thumbnails are enough.
+- All 13,233 photos of LFW at once: 99.56% of the faces shown are with the right person. Of everyone who is there three times or more, 99.13% of the faces are in one group.
+- 48 ms for an everyday photo (2,500 of COCO), and about 0.1 s to load the model
+- Comparing everyone: 0.1 s for 13,000 faces, 9.6 s for 105,000, in the background. New faces are only compared with the others once.
+
+**Alternatives Considered**:
+- SFace: Apache 2.0 and small, but wrong in 21 pairs of 6,000 instead of 9
+- AuraFace: may be used commercially, but wrong in 36 pairs
+- Apple's Vision: finds faces, but has no way to tell whose they are
+- Only using people from the clouds: photos on the Mac would have none, and somebody in two libraries stays two people
+- A list of groups the user has to confirm one by one: that's work, and most groups are right anyway
+
+**Consequences**:
+- (+) Works on photos in the cloud, too, once they have a thumbnail
+- (-) The model is only for research that isn't commercial. Pica says so before downloading it. It would have to be replaced if Pica ever became a product, and AuraFace would fit in its place.
+- (-) The test pictures are press photos of adults. How well it does with children over the years, or with faces from the side, is still to be seen. Somebody who becomes two people is one again once both have the same name.
+- (-) Faces narrower than 20 pixels on the thumbnail are left out
+- (-) Files and cloud libraries don't get the names
+
+## [Feature] Export
+
+**Date**: 2026-12-29
+**Status**: Decided, working
+**Context**: Edited photos have to leave Pica somehow.
+**Decision**: Export writes new files in Display P3 to a folder: JPEG, HEIC or PNG, in full size or with a limited longest side, in one of three qualities. Or the original itself, without edits. It never replaces a file; a number is added to the name. An untouched JPEG is copied as it is, unless it's to be smaller or to say less. All choices are remembered.
+The new file says all that the original does, or all but the place, or nothing. "The place" is the position and also the town and country in words, which some cameras and programs add.
+A photo that's only in the cloud is exported from its original, too. That's fetched into a folder that goes away afterwards, as for an upload to another cloud library, so it doesn't join the library as a download does.
+**Alternatives Considered**: Saving over the original with a backup, as Picasa did. That breaks the first rule of this project. For photos in the cloud, using the picture that's on screen: it's a JPEG that the service has made, not the file that was uploaded.
+**Consequences**: (-) Photos whose drive is unplugged can't be exported until it's back, unless a cloud library has them, too. Those only in the cloud need a connection.
+
+## [Feature] Copied photos are files
+
+**Date**: 2026-12-31
+**Status**: Decided, working
+**Context**: A photo should get into a chat or a document without a detour through a folder. Cmd-`C` only copied edits.
+**Decision**: Cmd-`C` puts photos on the clipboard as JPEGs in full size, with their edits, and still remembers the edits for Cmd-`V` in Pica. Each is a file, as from Finder, so it can be pasted into a folder, too. For a single one, the picture itself comes along, for apps that take no files. **Copy** in the export dialog does the same in the chosen format, size and detail.
+The files are made in the folder `copied` in the library, in the background, and stay until the next copy, also after quitting. If something else is copied before they're ready, that stays on the clipboard. More than 200 photos aren't copied.
+**Alternatives Considered**: Handing out the original file when there are no edits. Whatever another app does to it would happen to the original. Files that are only made when they're pasted: other apps wait for that, and get nothing once Pica has quit. A key of its own: everybody knows Cmd-`C`.
+**Consequences**: (-) The last copied photos take up space until others are copied. In a hidden build, they go on a clipboard of their own, never the user's.
+
+## [Technical] Tests use the real app
+
+**Date**: 2026-12-29
+**Status**: Decided, working
+**Context**: v1 had 92 stories marked as done and hardly any test that ran the code.
+**Decision**: A build with `--features shot` runs the app from a script of keys, clicks and drags, without needing a screen, and saves a picture of the window. End-to-end tests use it and check pixels and what the library remembers. `--measure` uses the app by itself and times it.
+**Alternatives Considered**: Recording the screen. macOS asks for permission, and nothing is drawn while the screen is off.
+**Consequences**:
+- (+) Also shows what the app looks like, so changes to the interface can be reviewed
+- (+) Clicks and drags go to the view that AppKit finds under the mouse, so they take the same way as the user's. Before, they were handed to GPUI, and the tests didn't notice that dragging the strip of years didn't work.
+- (+) All of it is hidden: no window, no icon in the Dock, and the focus stays where it is. Tests start the app about 190 times, so anything else makes the Mac unusable while they run.
+- (+) No test can reach the user's accounts: `Library::open` has no services, and only the app itself calls `services()`. Before, a test that opened a library again after a pretend service had been there went on with the real one of the same name, and macOS asked for the user's sign-ins.
+- (-) Frame rate and gaps between frames only mean something on a real screen
+
+## [Technical] Builds and tests have to be quick
+
+**Date**: 2026-12-31
+**Status**: Decided, working
+**Context**: Trying a change took minutes. The end-to-end tests alone ran for 202 seconds, and each small change took 10 to 23 seconds to build.
+**Decision**:
+- **Hidden runs go on when the app is at rest** instead of after a fixed time: nothing moves, loads or is being looked up for 0.1 seconds after a step, and for 0.3 seconds before the picture. `wait:3` is for what only happens after a while. If something doesn't come to rest within 20 seconds, the test fails.
+- **Release builds are incremental.** Building again takes about 5 seconds, and the programs are as fast as before.
+
+**Measured** on an M4 Pro, in seconds:
+
+| | Before | Now | Forge |
+|---|---|---|---|
+| End-to-end tests | 202 | 41 | not tried |
+| App, after a change in `pica` | 9.5 | 5.3 | 2.5 |
+| App, after a change in `pica-library` | 15.5 | 4.8 | 3.7-4.9 |
+| All tests, after a change in `pica-library` | 23 | 6 | 7.6-8.6 |
+| Loading a JPEG, in milliseconds | 4.7 | 4.2 | 6.5 |
+
+**Alternatives Considered**: [Forge](https://github.com/0xtlt/forge) 0.3.0, which replaces Cargo and the code generator of the compiler. It builds Pica, and all tests but the end-to-end ones, which weren't tried, pass. With its default settings it was slower than Cargo. With its best ones it saves up to 3 seconds more, but it's seven weeks old, needs a newer Rust and a second folder of several gigabytes, and loads photos more slowly. Worth another look when it's older.
+
+**Consequences**:
+- (+) A change is built and tested end to end in less than a minute
+- (+) Tests are more reliable on a busy Mac, because they wait for as long as it takes
+- (-) Anything new that works in the background has to be part of `Pica::is_busy`, or tests won't wait for it
+
+## [Performance] Statistics from real use
+
+**Date**: 2026-12-30
+**Status**: Decided, working
+**Context**: The benchmarks tell how fast Pica is with made-up photos. How it does with real ones, over a real connection, nobody knew.
+**Decision**: Pica times what it does and shows it with `T`: since the launch, today, over 30 days, or ever.
+- It covers what the user waits for, frames, everything that's loaded, what comes from each service, and the work in the background.
+- What comes from the cloud is counted by size: previews of 600 px, pictures as large as the window, every pixel for zooming in, and original files. Only a download is the file that was uploaded. The others are JPEGs that the service makes.
+- Times go into buckets, four for each doubling. Percentiles are off by a tenth at most, days can be added up, and a million times take as much room as ten.
+- They're counted in memory. Once a minute and on quitting, what's new is added to a small table in the catalog, one row per day, service and bucket.
+- All times are drawn on one scale from 0.1 ms to 100 s, so anything can be compared with anything.
+- Nothing leaves the Mac.
+
+**Alternatives Considered**:
+- DuckDB: made for scanning millions of rows, and there are a few hundred a day here. It would be a second database and a large library in C++. Those who want to ask more can open `catalog.db` with it.
+- A row for every event: exact, but scrolling alone makes 120 a second
+- Averages: hide the slow ones, which are the ones that matter
+
+**Consequences**:
+- (+) It shows what to speed up next, and whether that worked
+- (-) What took how long can't be told for one photo afterwards. That's what the console is for.
+
+## [Feature] A small console
+
+**Date**: 2026-12-30
+**Status**: Decided, working
+**Context**: The statistics say how much and how fast. What happens right now, and why something takes so long, was nowhere to be seen.
+**Decision**: `` ` `` opens a console below the photos. It has a line for each picture that's fetched, with its size, bytes and time, and for downloads, uploads, lists, what's opened from the disk or from memory, slow frames and everything that goes wrong. Above them are the totals by size, how many are loading and how fast.
+- It keeps the last 2,000 lines in memory and writes none of them to the disk. They can be narrowed down to the cloud or to problems, and copied.
+- Lines have names of photos, albums and folders, but no links, IDs or sign-ins.
+- Photos make room for it instead of being covered. It looks for new lines five times a second, and only builds the rows that can be seen.
+- A frame that only shows new lines never gets a line itself, or it could go on forever.
+
+**Alternatives Considered**: A log file. It would have to be cleaned up, and would keep names of photos that are long gone.
+**Consequences**: (-) Requests are told as a whole. When a service asks to slow down and Pica tries again, that only shows as a long time.
+
+## [Feature] Slideshows
+
+**Date**: 2026-12-30
+**Status**: Decided, working. Taking over the whole screen hasn't been tried, because tests stay hidden
+**Context**: Photos should be nice to watch, too: an event, an album, the best ones or a few that were selected.
+**Decision**: Cmd-`Enter` or ▶ plays what's on screen: the selected photos if there are several, or else all of the event, album or library. From the card of an event or album, it plays that one and goes back to the cards afterwards.
+
+- **Order**: an event or album from its first photo to its last. A whole library starts with the newest event, and each event is in the order it happened. It goes on until it's stopped. Rejected photos are left out. The controls can switch to highlights, which are photos with a pick or stars, and to any order.
+- **Automatic** decides for each photo. One that fits the screen well enough fills it and slowly moves in or out. A panorama goes by from one side to the other and stays longer. Anything else is shown whole. Photos of the same moment follow quickly, those of one occasion dissolve, and between occasions it gets dark. The other effects do the same to every photo: Ken Burns, fade, slide and cut.
+- **Around what matters**: Apple's Vision finds faces, or else what people look at first, on the thumbnail and in about 11 ms. Zooms go towards that, panoramas end there, and a photo whose faces wouldn't fit is shown whole. It runs on this Mac, and nothing it finds is kept.
+- **Movement never stops** while a photo is on screen, also not while it comes or goes. Growing by the same factor all the time looks even; growing by the same number of pixels doesn't.
+- **One renderer**: slides are drawn like open photos, with their edits. The shader can now add only a part of a photo's light, so two of them dissolve without another picture in between, also where they don't cover the same part of the screen.
+- **Nothing is late**: the next two photos are loaded ahead. If one isn't sharp after 10 seconds, it comes anyway. One that can't be opened is skipped.
+- **Idle when still**: without movement there are no new frames until the next change.
+- It covers the screen without going to another desktop, while it's dark anyway. Controls and pointer leave after 2.5 seconds, and the display stays on while it plays.
+
+**Measured**: 0.9 ms per frame while photos move and dissolve, 4.3 ms the worst, at 2880 x 1800.
+**Also found**: photos were read in two ways, depending on whether they're shown larger or smaller than they are. A slow zoom showed the switch as a jump in sharpness. Now one turns into the other bit by bit.
+
+**Alternatives Considered**:
+- A random effect for each photo: most effects suit most photos badly
+- The middle of each photo: cuts off heads, and zooms in on nothing
+- A full screen of its own as macOS makes it: slides over to another desktop first, which takes longer than the first photo
+
+**Consequences**:
+- (+) Pauses, edits, picks and stars work while it plays
+- (-) Highlights don't count favorites in the cloud yet. Those can be played from **Favorites**.
+
+## [Feature] Videos play in slideshows
+
+**Date**: 2026-12-31
+**Status**: Decided, working. On speakers it hasn't been tried, because tests stay silent
+**Context**: Videos were stills between photos, on screen and in saved slideshows, although half of a trip may be in them.
+**Decision**: A video starts when it's its turn, and plays with every effect, also on a cube or in a row.
+
+- **It stays for as long as it is**, but at least two seconds, and at most as long as three photos. Nobody wants to sit through ten minutes of one in the middle of a slideshow. If it's shorter than that, its last picture stays.
+- **It's shown whole and doesn't move itself**, whatever the effect would do with a photo. There's enough going on in it.
+- **It's opened early**, like photos are loaded early: the next two are ready, or on their way from the cloud. The photo before it stays up to 10 seconds longer for that. After that, or if it can't be played, its still has to do. If somebody goes there by hand, the still comes at once, and its time begins with its first picture.
+- **Either the videos are heard or the music**, and never both. Their sound comes and goes together with the picture. Turning off the sound of videos with `M` while one is open also counts here.
+- **In a saved slideshow** nothing is skipped: time stands still until the video is there. Its pictures are then read one after the other, each at its time, so that takes as long as it takes and not as long as watching it.
+
+**What to know about macOS**:
+- Asking a player where it is can take 10 to 24 ms just after it started. The slideshow knows where it should be, so it doesn't ask.
+- Whoever writes a video gets stuck if there isn't sound for a second more than there are pictures. What's heard with videos isn't known that early, so their sound is handed over as if it was recorded live. That has no such rule, and nothing gets lost.
+
+**Measured**: with a 4K video in it, half of all frames take 0.9 ms and 99% at most 2.0 ms. Starting to play one takes 2 to 7 ms, once. In tests, one frame now and then came up to 20 ms late at that moment.
+
+**Alternatives Considered**:
+- All of each video: one long one would stop the show
+- Music that gets quieter while somebody speaks: nice, but wind and traffic are more common than words
+- Sound worked out a second ahead: would need to know what the slideshow is going to do before it does
+
+**Consequences**:
+- (-) Live Photos are still stills there
+- (-) The beginning of a long video may not be its best part
+
+## [Feature] Slideshows in space
+
+**Date**: 2026-12-31
+**Status**: Decided, working
+**Context**: The user wants 3D effects as well, such as cover flow.
+**Decision**: Four more effects for slideshows, next to the others and with the same keys:
+
+- **Cover Flow**: photos stand in a row on a shiny floor, with the one that's up in front, and all of them move on together. In a show of few photos, each is there up to three times, so that the row has no end.
+- **Cube**: photos are on its sides. It's as wide and deep as the two photos, so they meet at an edge, whatever their shapes.
+- **Flip**: the next photo is on the back of the last
+- **3D Slide**: one swings away to the side while the next one swings in
+- **How far a photo is from its turn says where it is**, and nothing else does. Going on before a change is over starts from there, so nothing jumps.
+- **One renderer**: the shader that draws every photo now takes how it's turned in space and how far away it is. A photo that lies flat is drawn as before, to the pixel. One that's turned is read by the GPU's own filter for that, because a pixel there covers more of the photo one way than the other. In the first moments it changes from one to the other, or it would get softer all at once.
+- From a row to any other effect, it gets dark in between
+- **Automatic** doesn't use them. They're for fun, and draw attention to themselves instead of to the photo.
+
+**Measured**: 0.8 ms per frame for cover flow, with eleven photos, and 4.2 ms the worst, at 2880 x 1800
+**Alternatives Considered**:
+- A 3D engine, or layers of Core Animation: photos would have to be developed into pictures first, and videos of a slideshow couldn't be made the same way
+- Edges smoothed by drawing everything four times: the shader knows how far each pixel is from an edge, also when it's turned
+**Consequences**:
+- (-) Photos on a cube or in a row don't move by themselves, as they do with Ken Burns
+
+## [Feature] Slideshows as videos
+
+**Date**: 2026-12-31
+**Status**: Decided, working. The dialog that asks for a folder hasn't been tried, because tests stay hidden
+**Context**: Others should see a slideshow, too, on a phone, a TV or in a chat.
+**Decision**: **Save Video…** in the controls of a slideshow, or `V`, saves what plays there: the same photos in the same order, with the same effect and time for each. `⇧⌘↩` does that without playing it first. It asks for the shape, which is wide, square or tall, for 1080p or 4K, and for a folder, and says how long the video is going to be.
+
+- **The same slideshow**: the code that plays photos on screen also draws every picture of the video, with their edits. Only time is different: it stands still while a photo loads, so each one is there and sharp when it's due. Each comes once, from black to black.
+- **60 pictures a second**, like a screen, because slow zooms stutter with fewer. While nothing moves, the last picture is used again instead of being drawn.
+- **Compressed by quality**, not to a certain size. What stands still takes next to no room, and leaves show no blocks. That's done by the part of the chip that's made for it: as H.264 up to 1080p, which plays anywhere, and as HEVC above that, which H.264 has no room for. The user isn't asked about any of this.
+- **Colors** are those that every screen can show, converted from Display P3 by macOS. The file says that it has the curve of sRGB, as recordings of the screen do: apps that look at that show the photos as they are, and so do those that don't.
+- **In the background**: it has a connection to the graphics card of its own, and the sidebar says how far it is. Closing the slideshow or going elsewhere doesn't matter. The Mac doesn't go to sleep before it's done.
+- **Nothing half done stays**: until it's complete, the file is called "(unfinished)", so that nobody wonders what it is if the Mac loses power. If it's stopped or fails, the file is removed. Quitting asks first. A video never replaces another file, and it stops before the disk is full.
+- Photos that can't be opened are left out, and of some there's only a small version while their drive is away. Pica says how many.
+- One at a time
+
+**Measured** on an M4 Pro: 1080p takes about a quarter of the time that watching it would, and 4K about half. A slideshow of 62 photos, 3:10 long, has 238 MB in 1080p and 166 MB in 4K. While one is made in 4K, no frame of the app takes longer than 6.1 ms.
+
+**Alternatives Considered**:
+- Recording the screen: takes as long as watching it, has whatever else is on there, and photos that weren't ready
+- ffmpeg: another program to install, for what macOS has
+- Handing over pictures without copying them, from one graphics interface to the other: compressing is what takes the time, so that wouldn't make it faster
+- Fewer pictures while nothing moves: some apps for cutting videos can't cope with that
+- Display P3: more colors on Apple's screens, but pale ones in apps and on TVs that don't know it
+
+**Consequences**:
+- (-) No titles or dates on the photos
+
+## [Feature] Music for slideshows
+
+**Date**: 2026-12-31
+**Status**: Decided, working. Sound in videos is tested. On speakers it hasn't been tried, because tests stay silent, and neither has the dialog that asks for songs
+**Context**: A slideshow without music is only half as nice, and so is its video.
+**Decision**: **Music…** in the controls of a slideshow asks for songs or folders of them. They play one after the other, and then from the first again. `M` turns music off and on, `⇧M` chooses other songs. A video has the same music as the slideshow, and can be told otherwise when it's saved.
+
+- **Files of the user's own**: anything that macOS can play and that isn't protected from copying. Pica remembers where they are, and doesn't copy or change them. What isn't music is named, and doesn't replace what was chosen before.
+- **A pause fades out**, and so does the end. Music doesn't wait for photos or the other way around: a slideshow is as long as its photos take.
+- **In a video**, the last three seconds fade, so that it's silent when the last photo is gone. Less if the last photo isn't up that long. That's AAC with 192 kbit/s, which plays anywhere.
+- Songs are opened before a video is started. If one is gone, that's said at once and not after ten minutes.
+- On screen they're played by macOS, on a thread of their own. Nothing in the app waits for it.
+
+**Alternatives Considered**:
+- Music that comes with Pica: somebody else's, and everybody knows it after the third slideshow
+- Songs from Apple Music: protected from copying, so a video couldn't have them
+- Photos that change with the beat: nice for some songs, restless for most. Maybe later.
+
+**Consequences**:
+- (-) The same songs for every slideshow, until others are chosen
+
+## [Feature] Collages
+
+**Date**: 2026-12-31
+**Status**: Decided, working. The dialog that asks for a folder hasn't been tried, because tests stay hidden
+**Context**: Picasa could make one picture of several, for a print or to send around.
+**Decision**: `⇧C` makes a collage of the selected photos, up to 100. The page takes the place of the grid, and its photos can be dragged. Everything can be undone.
+
+- **It can be found**: there's **Collage…** in the sidebar, above an open photo and next to selected photos. Nobody found it when it was only the last of these.
+- **Photos are chosen anywhere**: with fewer than two selected, a click adds a photo or takes it out, and that lasts while the user goes from one album, event or library to another. Other keys do nothing to photos meanwhile. The same way, a collage gets more photos later, and what was done to it stays.
+- **Mosaic** comes first, because it shows whole photos. The page is cut in two, and each part again, until there's one for each photo. Cut in a given way, photos fit together without a gap at one shape of page only. So Pica tries tens of thousands of ways and keeps the one that comes closest to the page that's wanted, with photos of about the same size. The little that's left over is trimmed from all of them.
+- **Feature** is the same with one large photo, wherever it fits best. **Frame** has it in the middle, like Picasa's Frame Mosaic: strips of others are cut off on all four sides, in up to three rings, and what's searched for is how many go where. With fewer than 9 photos, a strip would have photos larger than the one in the middle, so that's a Feature then.
+- **Grid** has even rows, and crops photos for it. **Contact Sheet** has whole photos in as many columns as make them the largest, with their names below.
+- **Pile** has them turned like prints on a table, with none of them hidden. A click on one shows its edge. Its corner turns and resizes it around its middle, and keys do that in steps. It can go above or below the others.
+- **Around photos** there's nothing, a white edge, or a Polaroid's with room for words: the date, the place or the name of the file. Pica draws words, shadows and edges with the photo, so they turn with it. A layout has what suits it until the user wants something else.
+- **The background** is one of a few colors, one picked from a photo, or a photo itself. That one leaves the others, and nothing can be done to it until there's a color again.
+- **The page** is a print, a screen, or whatever is typed: `1920x1080` and `3000` are pixels, up to 12,000, and `8x10` is only a shape.
+- **What matters stays in view**: where a photo is trimmed, faces, or else what people look at first, decide which side goes. It's the same check that slideshows use.
+- **The page suits the photos** at first: two wide ones go on a tall page. After that, it's what was used last.
+- **One renderer**: the same shader draws photos on screen, in a slideshow and on a collage, with their edits, and now also turned and with round corners. The file is drawn the same way, from the originals, one after another.
+- **The file** is a new JPEG with a longest side of 3000 to 8192 pixels, depending on how large the photos are, unless a size was typed. `Enter` saves it in `Pictures/Pica/Collages` without asking, and Save To… anywhere else. A library that was opened with `--library` has a folder of its own for them. It never replaces another file, and only says where or when photos were taken if that stands below them.
+- **It's never finished**: what was changed about a collage is kept, in a moment while it's open and when it's closed or Pica is quit, saved as a picture or not. **Collages** in the sidebar, or `⇧⌘C`, has all of them, and a click goes on with one as it was. Looking at one isn't enough to keep it, so there's no list of accidents. `⌫` takes one off that list, and Cmd-`Z` puts it back until the page is closed. Photos on a kept collage stay known when their folder isn't looked at any more, like those with edits. A collage with a hidden photo is only listed while hidden photos are unlocked.
+- **How it's kept**: the catalog has everything about it in one column, which only the app can read, and which photos are on it in a table of its own. If another version of Pica can't read that, it starts again with the same photos. The small pictures on the page are files next to the catalog, made from thumbnails, and made again if they're missing.
+
+**Measured**: finding a mosaic takes 2 ms for 6 photos and about 30 ms for 30 to 100, in the background, and a frame of 100 photos 70 ms. 100 captions take 4 ms to draw, so no frame draws more than 24. Of 36 mosaics each, half have at least 97% of every photo. With 5 photos or fewer there's sometimes less to choose from, and up to a third of one is lost. Frames with 62 photos take 4 to 5 ms, and a few up to 12.6 ms while pictures are still loading.
+
+**Alternatives Considered**:
+- Templates for each number of photos: they crop, because they don't know the photos
+- Rows of equal height, as in the gallery: hardly ever end where the page does
+- Four strips around the middle for any number of photos: with 7, the one in the middle was smaller than the others, and with 100 they were too thin to see anything
+- Picasa's wheel in the middle of a photo, to turn and resize it: it hides what it's about
+- Keeping only those that were saved as a picture: what's lost by closing one too early is exactly what nobody saved
+- A file for each, next to the picture, as Picasa had them: they'd get lost or copied without their photos, and the catalog is where Pica keeps everything else
+- What can be undone is kept, too: after days, nobody knows what the last step was
+
+**Consequences**:
+- (+) Photos in the cloud work, too. Their originals are downloaded when it's saved
+- (-) Photos can't be moved or zoomed within their part
+- (-) Only photos that know where they were taken have a place to write below them
+
+## [Feature] A tray for photos from anywhere
+
+**Date**: 2026-12-31
+**Status**: Decided, working
+**Context**: A selection ends with the page it's on. Photos for a collage or an album come from different days, folders and services, and looking for them takes a while.
+**Decision**: `Q` puts the selected or open photos in the tray, and takes them out if all of them are there. So does **Tray** next to what else can be done with them. It's a row of pictures below the grid, only while there's something in it, with buttons for a slideshow, a collage, an album, files, and for emptying it.
+- **It stays** until the user takes photos out, also after a restart. Using them for something leaves them there, because the same photos often become an album and a collage. `⌘Z` takes back every change.
+- **`⇧Q` shows all of it** in the grid, where everything works as in an album. `⌫` there only takes photos out of the tray, also those from a cloud library, which go to its trash anywhere else.
+- A click on a picture goes to that photo, and the cross takes it out. If there isn't room for all, it shows the last ones, and how many more there are.
+- `⇧C` makes a collage of what's in the tray if nothing is selected
+- **Hidden photos and those in a trash** aren't shown, and can't be put there. One that's hidden later is back once it isn't any more.
+- Photos in the tray stay known when their folder isn't looked at any more, like those with edits
+- The tray isn't an album: it's kept with the settings in the catalog, and is nowhere in a cloud library
+
+**Alternatives Considered**:
+- A selection that stays from page to page: nobody sees what's still selected, and the next key does something to it
+- Emptying it once it was used: whatever comes next would start all over again
+- Always showing it: most of the time, that's an empty row in the way of photos
+**Consequences**:
+- (-) There's only one. Those who want two make albums
+
+## [Technical] GitHub builds the app with every push
+
+**Date**: 2026-12-31
+**Status**: Decided. Its steps work on a fresh copy of the repository here, and on GitHub they start with the first push
+**Context**: The user wants a build of every branch and tag without making it themselves.
+**Decision**: `.github/workflows/build.yml` builds `Pica.app` on GitHub's Macs with Apple silicon, and keeps it for 14 days, or 90 for a tag.
+- Changes to documents alone don't start it, and the next push to a branch stops the build before it. Tags are always built.
+- `scripts/bundle.sh` makes the app out of a build, here as well as there.
+- It can only read the code, has no secrets, and uses other people's steps at fixed commits. Pull requests don't start it. That matters in a public repository.
+- No tests run there. They need a screen's worth of graphics and take minutes on a much faster Mac, so they stay here, before a push.
+**Measured**: 1.5 minutes on an M4 Pro, 10.5 minutes of work for all its cores together. The app is 73 MB, and 27 MB as a zip.
+**Alternatives Considered**:
+- Releases for tags: these are for others to download, which takes a signature that macOS trusts first.
+- A runner on the user's own Mac: costs nothing, but gets in the way of work, and isn't safe with a public repository.
+**Consequences**:
+- (+) Every commit that changes something can be tried without building it
+- (+) It costs nothing, because the repository is public. In a private one, each minute on a Mac costs ten times as much as on Linux
+- (-) Without a signature that lasts, macOS asks for the Keychain again with every build
+
+## [Technical] Everything is a command
+
+**Date**: 2026-12-28
+**Status**: Proposed
+**Context**: MCP and AI-assisted culling are on the roadmap.
+**Decision**: Search, rate, tag, stack, edit and export are typed commands on a core library with no UI. Buttons, shortcuts, tests, undo and a later MCP server all call the same ones. The MCP server will be local only, and can't delete originals.
+**Alternatives Considered**: Adding an API afterwards, which is how v1 ended up with 110 commands and 102 mirrored routes.
+**Consequences**:
+- (+) MCP is a thin layer when we get to it
+- (-) UI code can't take shortcuts into the database
+
+## Build order
+
+1. **Grid**: done, apart from the gaps above
+2. **Real library**: done. Catalog, drives, two-pass import, timeline with dates, Amazon Photos, Google Photos, several accounts, Google Takeout, versions across services, changes in the cloud, all photos at once. Still to do: a try of the changes on real accounts, iCloud
+3. **Editor**: done. Sliders, curves, mixer, looks, crop, batches, export. Moved ahead of culling, because it uses the viewer too
+4. **Culling**: mostly done. Stars, pick and reject, filters, comparing similar shots, stacks, rejects to the Trash, duplicates and other photos that could go
+5. **Ways to look**: gallery, events, the timeline, the map and suggested albums are done. Still to do: naming events, noting where photos were taken that don't say
+6. **AI and MCP**: suggestions by sharpness, looks and faces are done. Search by content, things, captions and people are done, too. Still to do: closed eyes; text in photos; MCP server

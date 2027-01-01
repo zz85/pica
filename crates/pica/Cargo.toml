@@ -1,0 +1,44 @@
+[package]
+name = "pica"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Adds `--shot`, which saves a picture of the window, and `--cloud`. Cloud libraries
+# and models are only pretend then.
+shot = ["dep:pica-cloud", "dep:pica-models", "gpui/test-support", "gpui_platform/test-support"]
+
+[[test]]
+name = "window"
+required-features = ["shot"]
+
+[dependencies]
+anyhow.workspace = true
+futures = "0.3"
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["font-kit"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+pica-cloud = { workspace = true, features = ["pretend"], optional = true }
+pica-edit.workspace = true
+pica-grid.workspace = true
+pica-library.workspace = true
+pica-models = { workspace = true, features = ["pretend"], optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wgpu.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSCursor", "NSEvent", "NSGraphicsContext", "NSPasteboard", "NSPasteboardItem", "NSScreen", "NSView", "NSResponder", "NSWindow", "objc2-quartz-core"] }
+objc2-core-graphics = { version = "0.3", features = ["CGEventSource", "CGEventTypes"] }
+objc2-foundation = "0.3"
+objc2-local-authentication = { version = "0.3", features = ["LAContext", "block2"] }
+objc2-quartz-core = { version = "0.3", features = ["CALayer", "CAMetalLayer"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "bitflags", "objc2-app-kit", "objc2-core-foundation", "WKFrameInfo", "WKHTTPCookieStore", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKPreferences", "WKSnapshotConfiguration", "WKUIDelegate", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKWindowFeatures"] }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+pica-library = { workspace = true, features = ["watch"] }
+tempfile = "3"

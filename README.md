@@ -1,0 +1,134 @@
+# Pica
+
+A fast photo browser and editor for large libraries on a Mac, built with Rust, wgpu and GPUI.
+
+- **Browse** folders, drives, Amazon Photos and Google Photos in one place, from a single photo to 90,000 on screen
+- **Know** where each photo is. The same one in several places, or in a smaller version, is shown once
+- **Look** at them as squares, as whole photos in rows, or by event, which Pica finds by time and place
+- **Travel** along a timeline that works like a map: from the best photos of each year down to every single minute
+- **See where** photos were taken, on a map that comes with Pica and asks nobody
+- **Search** by anything that's in a photo, like "boat at sunset", see all dogs or beaches at once, and find more like this one. It all happens on your Mac
+- **Cull** from the keyboard: picks, rejects, stars, similar shots in stacks or side by side
+- **Clean up**: Pica points at duplicates, similar shots, blurry photos and old screenshots. You decide what goes
+- **Collect**: albums for trips, special days and the best of each year are suggested, already narrowed down to the good shots
+- **Edit** without touching the original: light, color, curves, film looks, crop, on one photo or hundreds
+- **Watch** videos right where they are, between the photos of that day, and have Live Photos move
+- **Play** an event, an album, the highlights or what's selected, videos included, with effects that suit each photo
+- **Combine** several photos in one: a mosaic, one large photo with others around it, a grid, or prints on a table
+- **Export** finished photos as new JPEG, HEIC or PNG files, with or without what they say about where they were taken, or copy them for any other app
+- **Measure** it: how much was looked at, what came from the cloud at which size, and how long everything took
+
+Pica only ever reads your original files.
+
+## Run it
+
+```bash
+cargo run --release --bin pica                    # your library
+cargo run --release --bin pica -- ~/Pictures/Trip # look at a folder
+```
+
+GitHub builds the app with every push to a branch or tag. It's on the run's page under **Actions**, as a zip with `Pica.app`, for Macs with Apple silicon and macOS 15 or later. It isn't signed by a developer that Apple knows, so macOS doesn't open it after a download until you run `xattr -dr com.apple.quarantine Pica.app`. `scripts/bundle.sh target/release/pica dist` makes the same app here.
+
+You can also drop a folder on the window. Looking at one leaves no trace unless you edit or mark something, or press **Keep in Library**. The library is in `~/Library/Application Support/Pica`; `--library <dir>` uses another.
+
+**All Photos** has everything at once: your library, folders you only look at, and every cloud library, with each photo in it once.
+
+Cloud libraries appear in the sidebar with their albums, people, places and favorites. You can mark favorites there, hide photos, fill albums, upload, and move photos to the service's trash and back. Cmd-`Z` undoes each of these. Pica can't delete anything there for good.
+
+- **Amazon Photos**: install its desktop app and sign in there, then click **Amazon Photos** in Pica. macOS asks whether Pica may use that sign-in.
+- **Google Photos**: click **Google Photos** in Pica and sign in on Google's page, which opens there. Pica doesn't see your password. Passkeys and security keys don't work in there; for those, or if Google refuses, click **Use My Browser…** and follow the steps. Google has no official way in, so Pica talks to it like its Android app does, and Google can end that any day. Uploads count towards your storage. For more accounts, click **Another Google Account…**.
+- **Google Photos, without signing in**: order an export at [Google Takeout](https://takeout.google.com), unpack it, and open the folder in Pica.
+
+**What's in photos**: Pica can find things, similar photos and anything you describe, and write captions. That needs two models, which it only downloads after you click **Set Up…**: 690 MB from the page of things (`G`), and 1.5 GB more for captions (`D`). Photos never leave your Mac for it.
+
+**Who's in photos**: the page of people (`⇧P`) offers a third model, 190 MB. Pica then finds faces and puts everyone's photos together. It doesn't know who they are: give them names with `⇧N`, and search for those. What it knows about faces stays on your Mac, too.
+
+## Keys
+
+| | |
+|---|---|
+| Scroll, pinch, arrows | In the grid: move and zoom |
+| Scroll on an open photo | Go through photos, also over the strip of photos below it, which `V` shows or hides. While editing, up and down zooms, and always with `⌘`. The settings can make it always zoom |
+| Pinch a photo | Zoom. Then scrolling, dragging and the overview in the corner move it |
+| Cmd-`0`, Cmd-`1` | All photos, or only your library |
+| `Enter` or `Space` | Open a photo, or go back |
+| Cmd-`F` or `/` | Search names, albums, people, places, cameras, dates and captions. Photos show while you type, `Enter` adds those with that in them, and `Esc` goes back to where you were |
+| `G`, `N`, `D` | In the grid: things in photos, more like this one, describe the selected ones in words |
+| `⇧P`, `⇧N` | People, and what somebody is called. The same name for two of them makes them one. `N` does it, too, on their page. `⇧N` also renames one of Pica's own albums |
+| `I` | All about a photo: where it is, and its other versions |
+| `⇧H` | Hidden photos, once they're turned on in the settings. macOS asks who you are |
+| `J`, right click | Show a photo where it is: with all photos, its event, its folder, its cloud library, an album, in Finder. The blue names next to a photo's own go to its cloud library, folder and albums with a click, and `Esc` comes back |
+| `W` | Show only photos in some places, or in no cloud |
+| Cmd-`L` | The selected photos are the same shot |
+| `V` | Grid, gallery, events, timeline or map. Click an event's heading to select it, twice to open it |
+| `O` | Newest or oldest photos first |
+| On the timeline | Scroll up or down to zoom, sideways or drag to move. `Y` leaves out the time between photos, or shows it again. Click an event's name or the number on a pile to go there. `Z` shows all of it, and then goes back. Arrows go through the photos, `Home` and `End` to the first and last |
+| On the map | Scroll up or down to zoom, drag to move. A click selects all photos of a place, two clicks or `Enter` open them, and `Esc` leads back. `Z` shows all of it, and then goes back. Arrows go from place to place |
+| `S`, `⇧S` | Unfold or fold a stack of similar shots, stacks on or off. The same while a photo is open or edited, where a click on a number in the strip or on **Unfold** in the corner does it, too. A blue line is above all shots of an unfolded stack |
+| `P` `X` `U` | Pick, reject, undecided |
+| `1`-`5`, `0` | Stars, none |
+| Option with those keys, or `E` | Show only photos like that. Option-`0` shows all |
+| `C` | Compare the selected photos, or similar shots |
+| `⇧X` | Clean Up: what could go of the photos on screen. Each says why, such as Blurry, Smaller or Extra copy, and what stays instead says why, too. Open one for all of it, and `C` shows it next to what it was compared with. There, `⇧X` selects the next group, and then rejects what's marked in it |
+| `K`, Cmd-`⇧X` | In Clean Up: these stay and are never suggested again, or reject all that's suggested |
+| Cmd-`⇧P` | Auto Picks: the best of the photos on screen, or of those that are selected. There, it picks them |
+| `⇧B` | Suggested albums. `B` saves one, `⌫` says no to it |
+| `L` | In Clean Up: look at everything, and not only at photos taken at the same time |
+| `Tab` | The next list in Clean Up. In a suggested album or Auto Picks: the best photos, one of each thing, or all of them |
+| `E` | Adjustments |
+| `A` | Auto |
+| `R`, `[` `]`, `M` | Crop, rotate, mirror |
+| `\`, `\|`, `Y` | Original, split, side by side |
+| `Z` | In a photo: actual pixels |
+| On a video | `Space` plays or pauses it, `⌥←` `⌥→` go 5 seconds back or on, `M` turns sound off or on. `Enter` or `Esc` goes back. **Videos** in the sidebar shows only those |
+| `L` | On a Live Photo: have it move. So does **Live** in its corner |
+| Cmd-`C` | Copy photos, with their edits, for any other app |
+| Cmd-`V`, Cmd-Shift-`V` | In Pica: paste the edits of the copied photo on others, or some of them |
+| Cmd-`Z`, Cmd-Shift-`Z` | Undo, redo |
+| Cmd-`S` | Save as a look |
+| Cmd-Shift-`E` | Export, or copy in the same format and size |
+| `Q`, `⇧Q` | Put photos in the tray, from anywhere, or take them out. Everything in it, as if it was an album. It's below the photos while there's something in it, and makes a collage, an album, files or a slideshow of them |
+| `⇧C` | Collage of the selected photos. If none are selected, of those in the tray. With fewer than two, click those it should have: in any album, event or library. `Enter` makes it. **Collage…** in the sidebar and above an open photo do the same |
+| `⇧⌘C` | Collages that were made, to go on with them. They're kept by themselves, and are in the sidebar, too. `Enter` or a click opens one, `N` starts another, `⌫` removes one, Cmd-`Z` puts it back, and `J` shows the folder it was saved in |
+| In a collage | `S` shuffles, `V` is the next layout, `P` and `X` choose the page and turn it, `N` its size, `B` its color, `I` picks that from a photo, `T` writes a title, arrows change space and corners, `O` and `D` what's around photos, `W` what's below them, `A` adds others. `Enter` saves it as a new JPEG, `⇧` Cmd-`S` in another folder, `J` shows those that were saved, `Esc` ends it |
+| With a photo on a collage | Drag it to swap or move it. Click it, or point at it: `⌫` takes it out, `G` makes it the background, `L` the large one. On a pile, its corner turns and resizes it, as do `[` `]` and `-` `=`, and `F` and `⇧F` put it above or below the others |
+| Cmd-`Enter` | Slideshow: of the selected photos, or else all on screen |
+| In a slideshow | `Space` pauses, arrows go on and back or change the time for each photo, `E` changes the effect, from fades to a cube and Cover Flow, `S` shuffles, `F` full screen, `V` saves it as a video, `M` turns music on or off, `⇧M` chooses songs or a folder of them, `Enter` opens the photo, `Esc` ends it. Picks and stars work, too |
+| Cmd-Shift-`Enter` | Save a slideshow as a video without playing it: of the selected photos, or else all on screen. While one is being saved, stops it, after asking |
+| Cmd-`,` | Settings, such as how long a stack of similar shots may last |
+| `T`, `` ` `` | Statistics, and a console that tells what's happening |
+| `B` | Add to an album, in Pica or in the cloud. `Tab` chooses which |
+| `F`, `H` | In the cloud: favorite, hide |
+| `⌫`, `⇧⌫` | Out of the album. On the page of albums: removes one of Pica's own, but not its photos. In the cloud: into the trash, back out of it. With people: the selected photos aren't of this person, or don't show somebody |
+| Cmd-`U` | Upload to a cloud library, after asking |
+| `⇧M` | Open the place in Maps |
+| Cmd-Shift-`⌫` | Move rejected photos to the Trash, or extra copies while Clean Up shows those, after asking |
+
+The menus have the rest.
+
+## Check it
+
+```bash
+cargo test --release --workspace --features pica/shot
+```
+
+`--features pica/shot` adds end-to-end tests that use the real app and look at pictures of its window. [AGENTS.md](AGENTS.md) lists the benchmarks.
+
+## Layout
+
+- `crates/pica-library`: catalog, thumbnails, drives, import, versions, search, export, videos
+- `crates/pica-cloud`: talks to cloud libraries
+- `crates/pica-models`: knows what and who is in photos, and describes them
+- `crates/pica-edit`: what an edit is, and the shader that applies it
+- `crates/pica-grid`: draws up to a million photos
+- `crates/pica`: the app. Only this one knows about GPUI
+- `docs`: [requirements](docs/REQUIREMENTS.md), [decisions](docs/DECISIONS.md), and [lessons from v1](docs/LESSONS.md)
+- `spikes`: measurements behind the decisions
+
+## Credits
+
+Names of places come from [GeoNames](https://www.geonames.org), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). `crates/pica-library/data/pack-places.py` shortens their list for Pica.
+
+How to talk to Google Photos comes from [gotohp](https://github.com/xob0t/gotohp) and [google_photos_mobile_client](https://github.com/xob0t/google_photos_mobile_client) by xob0t, under the [MIT license](crates/pica-cloud/src/google/LICENSE-xob0t).
+
+What's in photos is known by [SigLIP 2](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX) by Google, under the Apache License 2.0, and captions are written by [LFM3-VL-2B](https://huggingface.co/onnx-community/LFM3-VL-2B-ONNX) by Liquid AI, under the LFM Open License 1.0. Faces are found and told apart by [InsightFace](https://github.com/deepinsight/insightface)'s buffalo_l, in the form that [Immich](https://huggingface.co/immich-app/buffalo_l) uses. Its makers only allow research with it that isn't commercial. None of the three is part of Pica. What ordinary photos have in common was measured on [COCO](https://cocodataset.org), and how well people are told apart on [Labeled Faces in the Wild](https://people.cs.umass.edu/~elm/papers/lfw.pdf).

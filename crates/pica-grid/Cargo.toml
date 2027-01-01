@@ -1,0 +1,19 @@
+[package]
+name = "pica-grid"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+bytemuck.workspace = true
+earcut = "0.4.13"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-core-text = "0.3"
+pica-edit.workspace = true
+pica-library.workspace = true
+rayon = "1"
+wgpu.workspace = true
+zune-jpeg = "0.5"

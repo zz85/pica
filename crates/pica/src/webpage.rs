@@ -1,0 +1,677 @@
+//! Google's own page for signing in, in a sheet over Pica's window.
+//!
+//! Google asks for the password, and WebKit shows that page in a process of its
+//! own. Pica adds nothing to the page and doesn't look into it. What it knows is
+//! the address, which is always on screen, and the one cookie that a sign-in ends
+//! with. Everything else is forgotten when the sheet closes, because nothing of it
+//! is ever on the disk.
+//!
+//! The view says what it is: WebKit on macOS. Google doesn't want anything to
+//! sign in under the name of another browser, and may turn away this one. Then
+//! the user's own browser is the way.
+
+use block2::{DynBlock, RcBlock};
+use futures::channel::mpsc::UnboundedSender;
+use objc2::{
+    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    rc::Retained,
+    runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel},
+    sel,
+};
+use objc2_app_kit::{
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSApplication,
+    NSBackingStoreType, NSButton, NSColor, NSEvent, NSEventModifierFlags, NSFont, NSTextAlignment,
+    NSTextField, NSView, NSWindow, NSWindowStyleMask, NSWorkspace,
+};
+use objc2_foundation::{
+    NSArray, NSError, NSHTTPCookie, NSObject, NSPoint, NSRect, NSSize, NSString, NSURL,
+    NSURLRequest,
+};
+use objc2_web_kit::{
+    WKHTTPCookieStore, WKNavigation, WKNavigationAction, WKNavigationActionPolicy,
+    WKNavigationDelegate, WKNavigationType, WKUIDelegate, WKWebView, WKWebViewConfiguration,
+    WKWebsiteDataStore, WKWindowFeatures,
+};
+use std::{
+    cell::{Cell, OnceCell},
+    ptr::NonNull,
+};
+
+/// What a finished sign-in leaves behind.
+const COOKIE: &str = "oauth_token";
+const WIDTH: f64 = 460.0;
+const HEIGHT: f64 = 720.0;
+/// The address above the page, and what's said below it.
+const TOP: f64 = 36.0;
+const BOTTOM: f64 = 104.0;
+
+const ABOUT: &str = "Only Google sees your password. Pica gets a sign-in that could open your \
+     whole Google account. It uses that for photos only, and keeps it in this Mac's Keychain.";
+const REFUSED: &str = "Google doesn't let this account sign in here. Your browser can do it.";
+const NO_PASSKEYS: &str = "Passkeys and security keys don't work in here. Choose “Try another way”, \
+     or use your browser.";
+const ELSEWHERE: &str = "This account signs in on a page that isn't Google's. Use your browser \
+     for it.";
+
+/// What came of it.
+pub enum Outcome {
+    /// The value of the cookie.
+    SignedIn(String),
+    Cancelled,
+    /// The user would rather do it in a browser.
+    ByHand,
+}
+
+/// Where a link or a page leads.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Way {
+    Here,
+    /// To the user's browser.
+    Out,
+    Nowhere,
+}
+
+/// Whether it's Google's sign-in, which also passes by its addresses in other
+/// countries and YouTube's.
+fn is_sign_in(scheme: &str, host: &str) -> bool {
+    // Tests have a page of their own on this computer.
+    if cfg!(feature = "shot") && (scheme, host) == ("http", "127.0.0.1") {
+        return true;
+    }
+    let is_country = |end: &str| {
+        let end = end
+            .strip_prefix("co.")
+            .or(end.strip_prefix("com."))
+            .unwrap_or(end);
+        end == "com" || end.len() == 2 && end.bytes().all(|b| b.is_ascii_lowercase())
+    };
+    let google = host.strip_prefix("accounts.google.");
+    scheme == "https" && (host == "accounts.youtube.com" || google.is_some_and(is_country))
+}
+
+/// `whole` if it's about the whole page rather than a part of it, and `asked` if
+/// the user has clicked a link.
+fn way(scheme: &str, host: &str, whole: bool, asked: bool) -> Way {
+    let of_google = |name: &str| host == name || host.ends_with(&format!(".{name}"));
+    match scheme {
+        _ if is_sign_in(scheme, host) => Way::Here,
+        // Parts of the page, such as the question whether it's a person.
+        "about" if !whole => Way::Here,
+        "https" if !whole && ["google.com", "youtube.com"].into_iter().any(of_google) => Way::Here,
+        "https" if asked => Way::Out,
+        _ => Way::Nowhere,
+    }
+}
+
+/// Whether a cookie of a domain belongs to the page at this host.
+fn belongs(domain: &str, host: &str) -> bool {
+    let domain = domain.trim_start_matches('.');
+    host == domain || host.ends_with(&format!(".{domain}")) && domain.contains('.')
+}
+
+/// What the address says about how it's going. Nothing else is known.
+fn trouble(path: &str) -> Option<&'static str> {
+    if path.ends_with("/rejected") {
+        return Some(REFUSED);
+    }
+    let asks = |how: &str| path.contains(&format!("/challenge/{how}"));
+    (asks("pk") || asks("sk")).then_some(NO_PASSKEYS)
+}
+
+/// Scheme, host and path.
+fn parts(url: &NSURL) -> (String, String, String) {
+    let text = |part: Option<Retained<NSString>>| part.map(|s| s.to_string()).unwrap_or_default();
+    let lower = |part| text(part).to_ascii_lowercase();
+    (lower(url.scheme()), lower(url.host()), text(url.path()))
+}
+
+/// Whether a service's page for signing in can be shown here.
+pub fn can_show(address: &str) -> bool {
+    let url = NSURL::URLWithString(&NSString::from_str(address));
+    url.is_some_and(|url| {
+        let (scheme, host, _) = parts(&url);
+        is_sign_in(&scheme, &host)
+    })
+}
+
+struct Ivars {
+    tell: UnboundedSender<Outcome>,
+    /// It's told once.
+    is_over: Cell<bool>,
+    address: OnceCell<Retained<NSTextField>>,
+    words: OnceCell<Retained<NSTextField>>,
+}
+
+define_class!(
+    // SAFETY: NSObject can be subclassed, and there's no Drop.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "PicaSignInPage"]
+    #[ivars = Ivars]
+    struct Keeper;
+
+    unsafe impl NSObjectProtocol for Keeper {}
+
+    // SAFETY: these are as WebKit declares them.
+    unsafe impl WKNavigationDelegate for Keeper {
+        #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
+        fn decide(
+            &self,
+            _: &WKWebView,
+            action: &WKNavigationAction,
+            answer: &DynBlock<dyn Fn(WKNavigationActionPolicy)>,
+        ) {
+            answer.call((match self.follow(action) {
+                Way::Here => WKNavigationActionPolicy::Allow,
+                _ => WKNavigationActionPolicy::Cancel,
+            },));
+        }
+
+        #[unsafe(method(webView:didCommitNavigation:))]
+        fn arrived(&self, web: &WKWebView, _: Option<&WKNavigation>) {
+            // SAFETY: it's called on the main thread, as is all of this.
+            if let Some(url) = unsafe { web.URL() } {
+                let (_, host, path) = parts(&url);
+                self.say(trouble(&path).unwrap_or(ABOUT));
+                self.show_address(&host);
+            }
+        }
+
+        #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
+        fn failed(&self, _: &WKWebView, _: Option<&WKNavigation>, error: &NSError) {
+            // Stopping a page on its way to somewhere else counts as an error, too.
+            let is_stopped = error.code() == 102 || error.code() == -999;
+            if !is_stopped {
+                self.say(&format!("Can't open Google's page. {}", error.localizedDescription()));
+            }
+        }
+    }
+
+    // SAFETY: as above.
+    unsafe impl WKUIDelegate for Keeper {
+        #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
+        fn open_window(
+            &self,
+            _: &WKWebView,
+            _: &WKWebViewConfiguration,
+            _: &WKNavigationAction,
+            _: &WKWindowFeatures,
+        ) -> Option<Retained<WKWebView>> {
+            // Where it leads was decided before.
+            None
+        }
+    }
+
+    impl Keeper {
+        #[unsafe(method(cancelSignIn:))]
+        fn cancel(&self, _: Option<&AnyObject>) {
+            self.finish(Outcome::Cancelled);
+        }
+
+        #[unsafe(method(signInByHand:))]
+        fn by_hand(&self, _: Option<&AnyObject>) {
+            self.finish(Outcome::ByHand);
+        }
+    }
+);
+
+impl Keeper {
+    fn new(tell: UnboundedSender<Outcome>, mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(Ivars {
+            tell,
+            is_over: Cell::new(false),
+            address: OnceCell::new(),
+            words: OnceCell::new(),
+        });
+        // SAFETY: that's how every NSObject starts.
+        unsafe { msg_send![super(this), init] }
+    }
+
+    fn finish(&self, outcome: Outcome) {
+        if !self.ivars().is_over.replace(true) {
+            let _ = self.ivars().tell.unbounded_send(outcome);
+        }
+    }
+
+    fn say(&self, words: &str) {
+        if let Some(field) = self.ivars().words.get() {
+            field.setStringValue(&NSString::from_str(words));
+        }
+    }
+
+    fn show_address(&self, host: &str) {
+        if let Some(field) = self.ivars().address.get() {
+            field.setStringValue(&NSString::from_str(host));
+        }
+    }
+
+    fn follow(&self, action: &WKNavigationAction) -> Way {
+        // SAFETY: on the main thread, with an action that's there.
+        let (url, frame, kind) = unsafe {
+            let frame = action.targetFrame().map(|frame| frame.isMainFrame());
+            (action.request().URL(), frame, action.navigationType())
+        };
+        let Some(url) = url else {
+            return Way::Nowhere;
+        };
+        let (scheme, host, _) = parts(&url);
+        // Without a frame, it wants a window of its own.
+        let is_new = frame.is_none();
+        let asked = is_new || kind == WKNavigationType::LinkActivated;
+        let way = match way(&scheme, &host, frame.unwrap_or(true), asked) {
+            Way::Here if is_new => Way::Out,
+            way => way,
+        };
+        match way {
+            Way::Here => {}
+            Way::Out => open_in_browser(&url),
+            Way::Nowhere if frame == Some(true) => self.say(ELSEWHERE),
+            Way::Nowhere => {}
+        }
+        way
+    }
+}
+
+/// While the app works by itself, nothing opens on the user's screen.
+fn open_in_browser(url: &NSURL) {
+    if !cfg!(feature = "shot") {
+        NSWorkspace::sharedWorkspace().openURL(url);
+    }
+}
+
+define_class!(
+    // SAFETY: NSWindow can be subclassed, and there's no Drop.
+    #[unsafe(super(NSWindow))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "PicaSignInSheet"]
+    struct Sheet;
+
+    impl Sheet {
+        /// The menu has Pica's commands. Here, its keys are those of every text field.
+        #[unsafe(method(performKeyEquivalent:))]
+        fn key(&self, event: &NSEvent) -> bool {
+            self.takes(event)
+                // SAFETY: the same event for the same method.
+                || unsafe { msg_send![super(self), performKeyEquivalent: event] }
+        }
+    }
+);
+
+fn editing(typed: &str, shift: bool) -> Option<Sel> {
+    Some(match (typed, shift) {
+        ("x", false) => sel!(cut:),
+        ("c", false) => sel!(copy:),
+        ("v", _) => sel!(paste:),
+        ("a", false) => sel!(selectAll:),
+        ("z", false) => sel!(undo:),
+        ("z", true) => sel!(redo:),
+        _ => return None,
+    })
+}
+
+impl Sheet {
+    /// Whether a key was for a text field here, or for Pica behind it.
+    fn takes(&self, event: &NSEvent) -> bool {
+        let held = event.modifierFlags() & NSEventModifierFlags::DeviceIndependentFlagsMask;
+        let held = held & !NSEventModifierFlags::CapsLock;
+        let typed = event.charactersIgnoringModifiers();
+        let typed = typed
+            .map(|typed| typed.to_string().to_lowercase())
+            .unwrap_or_default();
+        if held.contains(NSEventModifierFlags::Command) {
+            let shift = held.contains(NSEventModifierFlags::Shift);
+            if let Some(action) = editing(&typed, shift) {
+                let app = NSApplication::sharedApplication(self.mtm());
+                let sender: &AnyObject = self;
+                // SAFETY: these take the sender and nothing else.
+                return unsafe { app.sendAction_to_from(action, None, Some(sender)) };
+            }
+            // To quit or hide the app is fine. Nothing else gets to what's behind.
+            let is_letter = typed.chars().all(char::is_alphanumeric) && !typed.is_empty();
+            if is_letter && !matches!(&*typed, "q" | "h") {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn new(size: NSSize, mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(());
+        let area = NSRect::new(NSPoint::ZERO, size);
+        // SAFETY: a window like any other. It isn't on a screen until it's told to.
+        let this: Retained<Self> = unsafe {
+            msg_send![
+                super(this),
+                initWithContentRect: area,
+                styleMask: NSWindowStyleMask::Titled,
+                backing: NSBackingStoreType::Buffered,
+                defer: true
+            ]
+        };
+        // SAFETY: it's kept as long as it's used, and AppKit mustn't free it, too.
+        unsafe { this.setReleasedWhenClosed(false) };
+        this.setPreventsApplicationTerminationWhenModal(false);
+        // SAFETY: the name is a constant set up by the framework.
+        let dark = NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua });
+        this.setAppearance(dark.as_deref());
+        this
+    }
+}
+
+/// The open page. It closes when this is dropped, which must not happen while
+/// the app is borrowed, as AppKit calls back.
+pub struct Page {
+    sheet: Retained<Sheet>,
+    over: Option<Retained<NSWindow>>,
+    web: Retained<WKWebView>,
+    store: Retained<WKHTTPCookieStore>,
+    keeper: Retained<Keeper>,
+}
+
+impl Page {
+    /// Opens it over a window, or out of sight if there's none.
+    pub fn open(
+        address: &str,
+        over: Option<Retained<NSWindow>>,
+        tell: UnboundedSender<Outcome>,
+    ) -> Option<Self> {
+        let mtm = MainThreadMarker::new()?;
+        let url = NSURL::URLWithString(&NSString::from_str(address))?;
+        let keeper = Keeper::new(tell, mtm);
+        // As high as there's room for.
+        let room = over
+            .as_ref()
+            .map_or(HEIGHT, |over| over.frame().size.height - 80.0);
+        let size = NSSize::new(WIDTH, room.clamp(480.0, HEIGHT));
+        let sheet = Sheet::new(size, mtm);
+
+        // SAFETY: all of it happens on the main thread, and what WebKit only refers
+        // to, the keeper, is in the same struct.
+        let (web, store) = unsafe {
+            let setup = WKWebViewConfiguration::new(mtm);
+            // Only in memory, and not shared with anything.
+            let data = WKWebsiteDataStore::nonPersistentDataStore(mtm);
+            setup.setWebsiteDataStore(&data);
+            setup
+                .preferences()
+                .setJavaScriptCanOpenWindowsAutomatically(false);
+            let area = NSRect::new(
+                NSPoint::new(0.0, BOTTOM),
+                NSSize::new(size.width, size.height - TOP - BOTTOM),
+            );
+            let web = WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), area, &setup);
+            web.setNavigationDelegate(Some(ProtocolObject::from_ref(&*keeper)));
+            web.setUIDelegate(Some(ProtocolObject::from_ref(&*keeper)));
+            web.setAllowsLinkPreview(false);
+            let store = data.httpCookieStore();
+            (web, store)
+        };
+        let content = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::ZERO, size));
+        let address = words("Opening Google's page…", mtm);
+        address.setAlignment(NSTextAlignment::Center);
+        address.setFont(Some(&NSFont::boldSystemFontOfSize(12.0)));
+        address.setFrame(NSRect::new(
+            NSPoint::new(16.0, size.height - TOP + 9.0),
+            NSSize::new(size.width - 32.0, 17.0),
+        ));
+        let about = words(ABOUT, mtm);
+        about.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        about.setFont(Some(&NSFont::systemFontOfSize(11.0)));
+        about.setFrame(NSRect::new(
+            NSPoint::new(16.0, 46.0),
+            NSSize::new(size.width - 32.0, 46.0),
+        ));
+        // SAFETY: the keeper has both methods, and they take the sender.
+        let button = |title: &str, action: Sel| unsafe {
+            let title = NSString::from_str(title);
+            NSButton::buttonWithTitle_target_action(&title, Some(&keeper), Some(action), mtm)
+        };
+        let browser = button("Use My Browser…", sel!(signInByHand:));
+        let cancel = button("Cancel", sel!(cancelSignIn:));
+        cancel.setKeyEquivalent(&NSString::from_str("\u{1b}"));
+        browser.setFrame(NSRect::new(
+            NSPoint::new(10.0, 8.0),
+            NSSize::new(150.0, 30.0),
+        ));
+        cancel.setFrame(NSRect::new(
+            NSPoint::new(size.width - 100.0, 8.0),
+            NSSize::new(90.0, 30.0),
+        ));
+        for view in [&***address, &***about, &***browser, &***cancel, &**web] {
+            content.addSubview(view);
+        }
+        let _ = keeper.ivars().address.set(address);
+        let _ = keeper.ivars().words.set(about);
+        sheet.setContentView(Some(&content));
+        sheet.makeFirstResponder(Some(&web));
+        // SAFETY: on the main thread.
+        unsafe { web.loadRequest(&NSURLRequest::requestWithURL(&url)) };
+        if let Some(over) = &over {
+            over.beginSheet_completionHandler(&sheet, None);
+        }
+        let page = Self {
+            sheet,
+            over,
+            web,
+            store,
+            keeper,
+        };
+        #[cfg(feature = "shot")]
+        look::opened(&page);
+        Some(page)
+    }
+}
+
+impl Page {
+    /// Ends this if the cookie is there. WebKit doesn't always say when it comes, and
+    /// the page goes on loading after that, so this has to be asked now and then.
+    pub fn look_for_token(&self) {
+        // SAFETY: on the main thread, as is all of this.
+        let url = unsafe { self.web.URL() };
+        let host = url.map(|url| parts(&url).1).unwrap_or_default();
+        let keeper = self.keeper.clone();
+        let found = RcBlock::new(move |all: NonNull<NSArray<NSHTTPCookie>>| {
+            // SAFETY: WebKit hands it over for as long as this takes.
+            let all = unsafe { all.as_ref() };
+            let mine = all.iter().find(|cookie| {
+                cookie.name().to_string() == COOKIE && belongs(&cookie.domain().to_string(), &host)
+            });
+            let value = mine.map(|cookie| cookie.value().to_string());
+            if let Some(value) = value.filter(|value| !value.is_empty()) {
+                keeper.finish(Outcome::SignedIn(value));
+            }
+        });
+        // SAFETY: the answer comes on the main thread, too.
+        unsafe { self.store.getAllCookies(&found) };
+    }
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        #[cfg(feature = "shot")]
+        look::closed();
+        // SAFETY: on the main thread, where it was made.
+        unsafe {
+            self.web.stopLoading();
+            self.web.setNavigationDelegate(None);
+            self.web.setUIDelegate(None);
+        }
+        if let Some(over) = &self.over {
+            over.endSheet(&self.sheet);
+        }
+        self.sheet.orderOut(None);
+        self.sheet.setContentView(None);
+    }
+}
+
+fn words(text: &str, mtm: MainThreadMarker) -> Retained<NSTextField> {
+    NSTextField::wrappingLabelWithString(&NSString::from_str(text), mtm)
+}
+
+/// For the app that works by itself: what a person would see and click. The sheet
+/// is never on a screen then.
+#[cfg(feature = "shot")]
+pub mod look {
+    use super::*;
+    use futures::channel::oneshot;
+    use image::{RgbaImage, imageops};
+    use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
+    use objc2_foundation::NSDictionary;
+    use std::cell::RefCell;
+
+    thread_local! {
+        static OPEN: RefCell<Option<(Retained<Sheet>, Retained<WKWebView>)>> =
+            const { RefCell::new(None) };
+    }
+
+    pub fn opened(page: &Page) {
+        OPEN.set(Some((page.sheet.clone(), page.web.clone())));
+    }
+
+    pub fn closed() {
+        OPEN.set(None);
+    }
+
+    fn open() -> Option<(Retained<Sheet>, Retained<WKWebView>)> {
+        OPEN.with_borrow(Clone::clone)
+    }
+
+    pub fn is_loading() -> bool {
+        // SAFETY: on the main thread, as it's only there.
+        open().is_some_and(|(_, web)| unsafe { web.isLoading() })
+    }
+
+    /// Clicks the button whose title begins like this.
+    pub fn press(title: &str) -> bool {
+        let content = open().and_then(|(sheet, _)| sheet.contentView());
+        let buttons = content.into_iter().flat_map(|content| content.subviews());
+        let mut buttons = buttons.filter_map(|view| view.downcast::<NSButton>().ok());
+        let button = buttons.find(|button| button.title().to_string().starts_with(title));
+        // SAFETY: it's one of ours, and there.
+        button
+            .map(|button| unsafe { button.performClick(None) })
+            .is_some()
+    }
+
+    fn read(picture: &NSBitmapImageRep) -> Option<RgbaImage> {
+        let none = NSDictionary::new();
+        // SAFETY: there are no options that could have a wrong type.
+        let png = unsafe {
+            picture.representationUsingType_properties(NSBitmapImageFileType::PNG, &none)
+        };
+        Some(image::load_from_memory(&png?.to_vec()).ok()?.to_rgba8())
+    }
+
+    /// The sheet with the page in it, this many pixels for each point.
+    pub async fn picture(scale: f32) -> Option<RgbaImage> {
+        let (sheet, web) = open()?;
+        let content = sheet.contentView()?;
+        let area = content.bounds();
+        let around = content.bitmapImageRepForCachingDisplayInRect(area)?;
+        content.cacheDisplayInRect_toBitmapImageRep(area, &around);
+        let (sender, receiver) = oneshot::channel();
+        let sender = Cell::new(Some(sender));
+        let done = RcBlock::new(move |image: *mut NSImage, _: *mut NSError| {
+            // SAFETY: WebKit hands it over for as long as this takes.
+            let data = unsafe { image.as_ref() }.and_then(|image| image.TIFFRepresentation());
+            let page = data.and_then(|data| NSBitmapImageRep::imageRepWithData(&data));
+            if let Some(sender) = sender.take() {
+                let _ = sender.send(page.and_then(|page| read(&page)));
+            }
+        });
+        // SAFETY: on the main thread.
+        unsafe { web.takeSnapshotWithConfiguration_completionHandler(None, &done) };
+        let page = receiver.await.ok()??;
+        let size = |points: f64| (points as f32 * scale).round() as u32;
+        let fit = |picture: &RgbaImage, width, height| {
+            let filter = imageops::FilterType::Triangle;
+            imageops::resize(picture, size(width), size(height), filter)
+        };
+        let mut all = RgbaImage::from_pixel(
+            size(area.size.width),
+            size(area.size.height),
+            [40, 40, 40, 255].into(),
+        );
+        let around = fit(&read(&around)?, area.size.width, area.size.height);
+        imageops::overlay(&mut all, &around, 0, 0);
+        let place = web.frame().size;
+        let page = fit(&page, place.width, place.height);
+        imageops::replace(&mut all, &page, 0, size(TOP).into());
+        Some(all)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_googles_sign_in_opens_here() {
+        let page = |address: &str| {
+            let (scheme, rest) = address.split_once("://").unwrap();
+            let host = rest.split('/').next().unwrap();
+            way(scheme, host, true, false)
+        };
+        for address in [
+            "https://accounts.google.com/EmbeddedSetup",
+            "https://accounts.google.de/accounts/SetSID",
+            "https://accounts.google.co.uk/accounts/SetSID",
+            "https://accounts.google.com.sg/accounts/SetSID",
+            "https://accounts.youtube.com/accounts/SetSID",
+        ] {
+            assert_eq!(page(address), Way::Here, "{address}");
+        }
+        for address in [
+            "http://accounts.google.com/EmbeddedSetup",
+            "https://accounts.google.com.example.org/EmbeddedSetup",
+            "https://accounts.google.evil.com/EmbeddedSetup",
+            "https://accounts.google./EmbeddedSetup",
+            "https://accounts-google.com/EmbeddedSetup",
+            "https://myaccount.google.com/",
+            "https://sso.example.org/saml",
+            "file:///etc/passwd",
+            "about://blank",
+        ] {
+            assert_eq!(page(address), Way::Nowhere, "{address}");
+        }
+        // Help opens in the browser, but only after a click.
+        assert_eq!(way("https", "support.google.com", true, true), Way::Out);
+        assert_eq!(way("mailto", "", true, true), Way::Nowhere);
+        // Parts of the page can come from elsewhere at Google.
+        assert_eq!(way("https", "www.google.com", false, false), Way::Here);
+        assert_eq!(way("about", "", false, false), Way::Here);
+        assert_eq!(way("https", "example.org", false, false), Way::Nowhere);
+
+        assert!(can_show("https://accounts.google.com/EmbeddedSetup"));
+        assert!(!can_show(
+            "https://accounts.google.com@example.org/EmbeddedSetup"
+        ));
+        assert!(!can_show("https://example.com/sign-in") && !can_show(""));
+    }
+
+    #[test]
+    fn a_cookie_counts_where_it_belongs() {
+        let host = "accounts.google.com";
+        assert!(belongs(host, host) && belongs(".google.com", host));
+        for other in [
+            "accounts.youtube.com",
+            "gle.com",
+            "com",
+            "",
+            "x.accounts.google.com",
+        ] {
+            assert!(!belongs(other, host), "{other}");
+        }
+    }
+
+    #[test]
+    fn the_address_tells_what_goes_wrong() {
+        assert_eq!(trouble("/v3/signin/rejected"), Some(REFUSED));
+        assert_eq!(
+            trouble("/v3/signin/challenge/pk/presend"),
+            Some(NO_PASSKEYS)
+        );
+        assert_eq!(trouble("/v3/signin/challenge/pwd"), None);
+        assert_eq!(trouble("/v3/signin/identifier"), None);
+    }
+}
