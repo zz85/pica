@@ -1,0 +1,159 @@
+# Tests Pica on Linux and Windows, and takes pictures of it there. Only on this branch,
+# until all of them pass.
+name: Tests
+
+on:
+  push:
+    branches: ["feat/linux-windows"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_DEBUG: 0
+  CARGO_TERM_COLOR: never
+  RUST_LOG: warn
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq --no-install-recommends \
+            libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev \
+            libheif1 libheif-plugin-libde265 \
+            mesa-vulkan-drivers xvfb weston python3-pil fonts-dejavu-core
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      - name: Build
+        run: |
+          cargo build --release --bin pica --features pica/shot > build.txt 2>&1 \
+            || { python3 .github/trial/said.py build build.txt; exit 1; }
+      - name: A screen that nobody sees, and photos
+        if: ${{ !cancelled() }}
+        run: |
+          python3 .github/trial/photos.py photos
+          Xvfb :9 -screen 0 1600x1000x24 -nolisten tcp &
+          echo "DISPLAY=:9" >> "$GITHUB_ENV"
+      - name: "Picture: photo"
+        if: ${{ !cancelled() }}
+        run: .github/trial/shot.sh photo "right enter"
+      - name: "Picture: edit"
+        if: ${{ !cancelled() }}
+        run: .github/trial/shot.sh edit "right enter e"
+      - name: "Picture: settings"
+        if: ${{ !cancelled() }}
+        run: .github/trial/shot.sh settings "cmd-,"
+      - name: "Picture: menu"
+        if: ${{ !cancelled() }}
+        run: .github/trial/shot.sh menu "f10"
+      # Draws no titles, like GNOME, so that the window has to do that itself.
+      - name: "Picture: wayland"
+        if: ${{ !cancelled() }}
+        run: |
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          weston --backend=x11 --socket=pica --width=1500 --height=950 --idle-time=0 \
+            > weston.txt 2>&1 &
+          sleep 3
+          tail -3 weston.txt
+          WAYLAND_DISPLAY=pica .github/trial/shot.sh wayland "now:"
+      - name: Window tests
+        if: ${{ !cancelled() }}
+        run: |
+          failed=0
+          timeout 1800 cargo test --release --no-fail-fast -p pica --features shot \
+            --bins --test window -- --test-threads 2 > window.txt 2>&1 || failed=1
+          python3 .github/trial/said.py window window.txt
+          exit $failed
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: |
+          failed=0
+          cargo test --release --no-fail-fast -p pica-library -p pica-edit -p pica-grid \
+            -p pica-cloud -p pica-models > tests.txt 2>&1 || failed=1
+          # A drive that comes and goes, which only an administrator can have.
+          cargo test --release -p pica-library --test library -- --ignored a_drive \
+            >> tests.txt 2>&1 || failed=1
+          python3 .github/trial/said.py tests tests.txt
+          exit $failed
+
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 100
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+      - name: Build
+        run: |
+          cargo build --release --bin pica --features pica/shot > build.txt 2>&1 \
+            || { python .github/trial/said.py build build.txt; exit 1; }
+      - name: A screen that's large enough, and photos
+        if: ${{ !cancelled() }}
+        run: |
+          python .github/trial/screen.py
+          python -m pip install --quiet --disable-pip-version-check pillow
+          python .github/trial/photos.py photos
+      - name: "Picture: photo"
+        if: ${{ !cancelled() }}
+        run: .github/trial/shot.sh photo "right enter"
+      - name: "Picture: edit"
+        if: ${{ !cancelled() }}
+        run: .github/trial/shot.sh edit "right enter e"
+      - name: "Picture: menu"
+        if: ${{ !cancelled() }}
+        run: .github/trial/shot.sh menu "f10"
+      - name: Window tests
+        if: ${{ !cancelled() }}
+        run: |
+          failed=0
+          timeout 1800 cargo test --release --no-fail-fast -p pica --features shot \
+            --bins --test window -- --test-threads 2 > window.txt 2>&1 || failed=1
+          python .github/trial/said.py window window.txt
+          exit $failed
+      - name: libheif
+        if: ${{ !cancelled() }}
+        run: |
+          # Without "core", it would come with x265, which is GPL.
+          "$VCPKG_INSTALLATION_ROOT/vcpkg" install "libheif[core,libde265]:x64-windows-release" \
+            > heif.txt 2>&1 || { python .github/trial/said.py libheif heif.txt; exit 1; }
+          ls "$VCPKG_INSTALLATION_ROOT/installed/x64-windows-release/bin"
+          cp "$VCPKG_INSTALLATION_ROOT"/installed/x64-windows-release/bin/*.dll target/release/
+          echo "::notice title=libheif::$(cd target/release && ls *.dll | tr '\n' ' ')"
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: |
+          failed=0
+          tests=(--release -p pica-library -p pica-edit -p pica-grid -p pica-cloud -p pica-models)
+          cargo test "${tests[@]}" --no-run > tests.txt 2>&1 || failed=1
+          # Pica looks for libheif next to itself.
+          find target/release -name 'library-*.exe' -o -name 'pica_library-*.exe' \
+            | while read -r test; do cp target/release/*.dll "$(dirname "$test")"; done
+          cargo test "${tests[@]}" --no-fail-fast >> tests.txt 2>&1 || failed=1
+          python .github/trial/said.py tests tests.txt
+          exit $failed
