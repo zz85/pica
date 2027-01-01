@@ -164,6 +164,24 @@ impl Viewer {
         change(&mut self.lens, at);
     }
 
+    /// Whether a place in the window is on the photo, and not beside it. Several
+    /// that are compared have nothing beside them.
+    pub fn is_on(&self, (x, y): (f64, f64), view: Area) -> bool {
+        if self.table.is_some() {
+            return true;
+        }
+        let own = self.own(view);
+        let left = if x < own.x { view.x } else { own.x };
+        let [across, down, width, height] = self.lens.place();
+        let photo = Area {
+            x: left + across,
+            y: own.y + down,
+            width,
+            height,
+        };
+        photo.contains(x, y)
+    }
+
     /// The lens of the photo that's open.
     pub fn lens(&self) -> &Lens {
         let spots = self.table.iter().flat_map(|table| &table.spots);

@@ -432,6 +432,7 @@ The focal length is shown next to the aperture, and the lens in the info panel. 
 - A strip of photos is below every open photo, not only while editing. Scrolling over it goes twice as fast. `V` hides it (`S` at first), which leaves more room for the photo.
 - A photo that's zoomed in moves instead of leaving. `⌘` with scrolling zooms anywhere, and so does pinching.
 - Each notch of a wheel is at least one photo, because slow ones only report a tenth of a line.
+- **Beside the photo**, scrolling any way goes through photos, also while editing, since 2027-01-01. The next photo can have another shape, so what a scroll does stays the same until the mouse moves. The user asked for zooming over the photo and the gallery everywhere else.
 - The strip's photos come once the open one has come to rest, because the grid draws them and is still fading before that.
 - "Scroll through open photos" is a setting. Whether to zoom or go on is a matter of taste, and both were asked for.
 **Measured**: With the strip, going to the next photo takes 0.8 ms for each frame without a screen, and never more than 1.5 ms.
@@ -439,7 +440,7 @@ The focal length is shown next to the aperture, and the lens in the info panel. 
 - Only the strip, with zooming everywhere else: people scroll where they look, which is the photo
 - Going on with a long swipe sideways: a flick would often go past two or three
 **Consequences**:
-- (-) The same movement does different things while editing and while looking
+- (-) Over the photo, the same movement does different things while editing and while looking
 - (-) After closing a photo, the grid loads its thumbnails again, which takes less time than it needs to fade in
 
 ## [Feature] Videos are photos that move

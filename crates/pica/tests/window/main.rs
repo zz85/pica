@@ -316,6 +316,29 @@ fn scrolling_goes_through_photos_unless_they_are_edited() {
     let blue = |picture: &RgbaImage| near(at(picture, PHOTO), [20, 40, 160]);
     let zoom = desk.after(&format!("{first} e scroll:300,200>0,200"));
     assert!(blue(&zoom));
+    // Beside the photo, it goes through them there, too. What's zoomed in covers that.
+    let edited = |steps: &str| {
+        let picture = desk.after(&format!("{first} e {steps}"));
+        [534, 590, 646].map(|x| at(&picture, (x, 880))[0].saturating_add(10) / 30)
+    };
+    assert_eq!(edited("scroll:574,48>0,-130"), [3, 4, 5]);
+    assert_eq!(edited("scroll:574,48>-130,0 scroll:574,48>0,65"), [2, 3, 4]);
+    let closer = "scroll:574,400>0,200 scroll:574,48>0,-130";
+    assert_eq!(edited(closer), [1, 2, 3]);
+    // With ⌘, it always zooms.
+    assert_eq!(edited("cmd-scroll:574,48>0,-130"), [1, 2, 3]);
+
+    // The next one can be wider. That doesn't matter until the mouse moves.
+    let other = two_days("through-shapes");
+    let top = |steps: &str| {
+        let tall = "home click:395,215 enter e scroll:100,435>0,65";
+        let picture = other.after(&format!("{tall} {steps}"));
+        assert!(at(&picture, PHOTO)[0] > 140, "{steps}");
+        at(&picture, (574, 50))[0]
+    };
+    assert!(top("") < 40);
+    assert!(top("scroll:100,435>0,65") < 40);
+    assert!(top("scroll:120,435>0,200") > 140);
 
     // Without the strip, there's more room for the photo. That stays.
     assert_eq!(seen("v").1, [2, 2, 2]);

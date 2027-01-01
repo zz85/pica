@@ -49,7 +49,8 @@ enum Step {
     Drag(Point<Pixels>, Point<Pixels>, bool),
     /// `move:x,y`.
     Move(Point<Pixels>),
-    /// `scroll:x,y>right,down`, with two fingers. `shift-scroll:` holds shift.
+    /// `scroll:x,y>right,down`, with two fingers. `shift-scroll:` holds shift, and
+    /// `cmd-scroll:` the command key.
     Scroll(Point<Pixels>, Point<Pixels>, Modifiers),
     /// `copied:text`, as if another app had put that on the clipboard.
     Copied(&'static str),
@@ -102,10 +103,11 @@ impl Step {
                 let (from, to) = both.split_once('>').context("a drag is x,y>x,y")?;
                 Self::Drag(at(from)?, at(to)?, how == "drag")
             }
-            Some((how @ ("scroll" | "shift-scroll"), both)) => {
+            Some((how @ ("scroll" | "shift-scroll" | "cmd-scroll"), both)) => {
                 let (from, by) = both.split_once('>').context("a scroll is x,y>x,y")?;
                 let held = Modifiers {
-                    shift: how != "scroll",
+                    shift: how == "shift-scroll",
+                    platform: how == "cmd-scroll",
                     ..Modifiers::default()
                 };
                 Self::Scroll(at(from)?, at(by)?, held)

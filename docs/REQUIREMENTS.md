@@ -22,7 +22,7 @@ Priorities, in order: browsing and culling, then filters and curves, then AI and
 - Several accounts at one service, and one view of everything there is, wherever it is
 - Change it from here: favorites, hidden photos, albums, uploads, its trash. Always undoable, never deleted for good
 - One photo stays one photo wherever it is, also as a smaller version. See what's where, and what's in no cloud
-- Full-screen viewer with instant next/previous, a strip of photos below to scroll through, zoom by scrolling while editing, an overview to move around in, metadata. Photos in the cloud open in full, too
+- Full-screen viewer with instant next/previous, a strip of photos below to scroll through, zoom by scrolling over a photo while editing and go on beside it, an overview to move around in, metadata. Photos in the cloud open in full, too
 - Videos between the photos, with their length on them. Open, they play with sound, and any moment is a click away. Live Photos move with a key or a click
 - Slideshows of an event, an album, the highlights or selected photos: fade, Ken Burns, or whatever suits each photo, and 3D effects such as cover flow. Videos play in them. Any of them can be saved as a video, for a wide screen, a square or a phone. Both can have music, from files of your own, or the sound of the videos in them
 

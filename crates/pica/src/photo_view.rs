@@ -54,6 +54,8 @@ const CLEAR: f32 = 4.0;
 const PAUSE: f32 = 0.3;
 /// How much closer a scroll by a point goes.
 const ZOOM: f64 = 0.006;
+/// How far the mouse can move and still be in the same place, in points.
+const STILL: f64 = 3.0;
 /// How far to scroll for each photo, over an open one and over the strip below.
 const THROUGH: f32 = 60.0;
 const ALONG: f32 = 30.0;
@@ -79,6 +81,19 @@ pub struct Gesture {
     done: bool,
     /// Pinching a whole photo even smaller closes it.
     squeezed: f32,
+    /// It hasn't been anywhere before.
+    fresh: bool,
+    /// Where the last one was, which outlives it.
+    place: Option<Place>,
+}
+
+/// Where a scroll is.
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    at: gpui::Point<Pixels>,
+    photo: Option<u32>,
+    /// It's not on the photo.
+    beside: bool,
 }
 
 impl Gesture {
@@ -87,8 +102,13 @@ impl Gesture {
     /// goes on by itself after that, and still belongs to the gesture.
     pub fn scroll(&mut self, x: f32, y: f32, starts: bool, now: Instant) -> Option<Way> {
         let went_on = |last: Instant| (now - last).as_secs_f32() < PAUSE;
-        if starts || !self.last.is_some_and(went_on) {
-            *self = Self::default();
+        self.fresh = starts || !self.last.is_some_and(went_on);
+        if self.fresh {
+            *self = Self {
+                fresh: true,
+                place: self.place,
+                ..Self::default()
+            };
         }
         self.last = Some(now);
         self.moved = (self.moved.0 + x.abs(), self.moved.1 + y.abs());
@@ -349,11 +369,36 @@ impl Pica {
         let photos = self.gesture.through(by, step, notch);
         if photos != 0 {
             self.turn_page(photos, cx);
+            let open = self.current();
+            if let Some(place) = &mut self.gesture.place {
+                place.photo = open;
+            }
         }
     }
 
-    /// Whether scrolling up and down goes through photos. While they're edited or
-    /// compared, it zooms.
+    /// Whether a scroll is beside the open photo. The next photo can have another
+    /// shape, so that stays the same until the mouse moves: nobody wants to zoom
+    /// all of a sudden on their way through photos.
+    fn is_beside(&mut self, at: gpui::Point<Pixels>) -> bool {
+        let photo = self.current();
+        let same = |last: &Place| {
+            let still = (last.at - at).magnitude() < STILL;
+            !self.gesture.fresh || (still && last.photo == photo)
+        };
+        if let Some(last) = self.gesture.place.filter(same) {
+            return last.beside;
+        }
+        let beside = {
+            let stage = self.stage.borrow();
+            let viewer = stage.viewer.as_ref();
+            viewer.is_some_and(|v| !v.is_on(stage.pixels(at), stage.room.photo))
+        };
+        self.gesture.place = Some(Place { at, photo, beside });
+        beside
+    }
+
+    /// Whether scrolling up and down over a photo goes to others. While they're
+    /// edited or compared, it zooms.
     fn scrolls_through(&self) -> bool {
         let editing = self.stage.borrow().panel.is_on();
         !editing && !self.is_comparing() && self.has(Setting::ScrollThrough)
@@ -361,7 +406,7 @@ impl Pica {
 
     /// Up and down goes to other photos or zooms. Sideways goes to the next one. A
     /// photo that's only partly in view moves instead of leaving, and with shift, it
-    /// always does.
+    /// always does. Beside the photo, any way goes to others.
     fn scroll_photo(
         &mut self,
         event: &ScrollEvent,
@@ -380,7 +425,10 @@ impl Pica {
         let held = event.modifiers;
         let zooms = held.platform || held.control;
         let through = !zooms && self.scrolls_through();
-        if held.shift || (through && !self.is_whole()) {
+        let beside = at.is_some_and(|at| self.is_beside(at));
+        if beside && !zooms && !held.shift {
+            self.go_through(x + y, THROUGH, notch, cx);
+        } else if held.shift || (through && !self.is_whole()) {
             self.move_photo(x, y, cx);
         } else if through && way == Some(Way::UpDown) {
             self.go_through(y, THROUGH, notch, cx);
@@ -975,6 +1023,9 @@ mod tests {
         assert_eq!(gesture.scroll(9.0, 1.0, true, at(24)), Some(Way::Across));
         // A wheel never says when it starts.
         assert_eq!(gesture.scroll(0.0, 24.0, false, at(900)), Some(Way::UpDown));
+        assert!(gesture.fresh);
+        gesture.scroll(0.0, 24.0, false, at(950));
+        assert!(!gesture.fresh);
     }
 
     #[test]

@@ -60,7 +60,7 @@ Cloud libraries appear in the sidebar with their albums, people, places and favo
 | | |
 |---|---|
 | Scroll, pinch, arrows | In the grid: move and zoom |
-| Scroll on an open photo | Go through photos, also over the strip of photos below it, which `V` shows or hides. While editing, up and down zooms, and always with `⌘`. The settings can make it always zoom |
+| Scroll on an open photo | Go through photos, also over the strip of photos below it, which `V` shows or hides. While editing, up and down zooms over the photo and goes through photos beside it. With `⌘`, it always zooms. The settings can make it always zoom |
 | Pinch a photo | Zoom. Then scrolling, dragging and the overview in the corner move it |
 | Cmd-`0`, Cmd-`1` | All photos, or only your library |
 | `Enter` or `Space` | Open a photo, or go back |
