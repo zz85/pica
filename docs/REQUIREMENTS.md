@@ -13,6 +13,7 @@ Priorities, in order: browsing and culling, then filters and curves, then AI and
 - Photos come from folders, drives and cloud libraries: Amazon Photos, Google Photos, iCloud. Some are only looked at while sorting, others stay in the library; a whole disk can be scanned
 - Layouts: square grid, gallery of whole photos in rows, classic Picasa (uncropped prints on grey)
 - Events found by time and place, without sorting anything by hand
+- Photos from a camera that doesn't know where it was are put between those from the phone that was with it, and it's always clear which are a guess
 - Newest or oldest first, the same in every arrangement
 - Hidden photos aren't mentioned unless the user wants that, and only shown after Touch ID or a password
 - From any photo to every place it is in: all photos, event, folder, cloud library, albums

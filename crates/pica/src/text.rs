@@ -4,6 +4,7 @@ use pica_library::{
     Description,
     dates::{self, MONTHS},
     media::Details,
+    places::places,
 };
 use std::time::Duration;
 
@@ -153,8 +154,25 @@ pub fn details(photo: &Description) -> Vec<String> {
     if !shot.is_empty() {
         parts.push(shot.join("  "));
     }
-    parts.push(places(photo));
+    parts.push(copies(photo));
     parts
+}
+
+/// The town where a photo was taken, and its country.
+pub fn town((latitude, longitude): (f64, f64)) -> Option<String> {
+    let places = places();
+    let town = places.town_at((latitude as f32, longitude as f32))?;
+    Some(format!("{}, {}", places.name(town), places.country(town)))
+}
+
+/// Where a photo was taken, or probably was.
+pub fn whereabouts(photo: &Description) -> Option<String> {
+    let far = || "Far from any town".to_owned();
+    if let Some(at) = photo.position() {
+        return Some(town(at).unwrap_or_else(far));
+    }
+    let town = town(photo.guess?);
+    Some(town.map_or_else(far, |town| format!("Probably near {town}")))
 }
 
 /// The lens. Phones say which phone it is once more, which is left out.
@@ -167,7 +185,7 @@ pub fn lens(details: &Details) -> Option<&str> {
 }
 
 /// The drives and cloud libraries that have a photo or another version of it.
-fn places(photo: &Description) -> String {
+fn copies(photo: &Description) -> String {
     let versions = photo.others.iter().flat_map(|(_, other)| &other.copies);
     let mut places: Vec<(&str, u32)> = Vec::new();
     for copy in photo.copies.iter().chain(versions) {
@@ -238,6 +256,7 @@ mod tests {
             caption: None,
             things: Vec::new(),
             faces: Vec::new(),
+            guess: None,
             taken: 86_400_000 + 9 * 3_600_000 + 5 * 60_000,
             dated: dates::Origin::FileTime as i64,
             details: Details::default(),

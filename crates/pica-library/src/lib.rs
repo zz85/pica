@@ -54,6 +54,7 @@ mod view;
 pub mod volumes;
 #[cfg(feature = "watch")]
 pub mod watch;
+mod whereabouts;
 mod why;
 
 pub use catalog::{Album, Before, Contents, Copy, Description};

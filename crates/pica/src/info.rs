@@ -21,9 +21,8 @@ impl Pica {
 
     /// Shows where a photo was taken.
     pub fn show_on_map(&mut self, cx: &mut Context<Self>) {
-        let details = self.details.as_ref().map(|(_, photo)| &photo.details);
-        let position = details.and_then(|d| d.latitude.zip(d.longitude));
-        match position {
+        let photo = self.details.as_ref().map(|(_, photo)| photo);
+        match photo.and_then(|photo| photo.position().or(photo.guess)) {
             Some(position) => cx.open_url(&map(position)),
             None => self.say("Nobody noted where this was taken", cx),
         }
@@ -89,7 +88,8 @@ impl Pica {
 
     fn info_card(&self, name: &'static str, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let (id, photo) = self.details.as_ref().filter(|_| self.has(Setting::Info))?;
-        let position = photo.details.latitude.zip(photo.details.longitude);
+        let position = photo.position().or(photo.guess);
+        let guessed = photo.position().is_none() && photo.guess.is_some();
         let faces = self.faces(*id, photo, cx);
         let insight = self.insight(*id, photo, cx);
         let links = self.links(usize::MAX, cx);
@@ -160,7 +160,16 @@ impl Pica {
                         .flex_col()
                         .gap(px(2.0))
                         .text_color(rgb(0xb0b0b0))
-                        .children(words),
+                        .children(words)
+                        .children(text::whereabouts(photo))
+                        .when(guessed, |about| {
+                            about.child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(rgb(SECONDARY))
+                                    .child("Going by photos taken around the same time"),
+                            )
+                        }),
                 )
                 .children(links.map(|links| links.flex_wrap()))
                 .children(faces)
@@ -268,6 +277,7 @@ mod tests {
             caption: None,
             things: Vec::new(),
             faces: Vec::new(),
+            guess: None,
         };
         let name = |a, b| version_name(&of(a, a), &of(b, b));
         assert_eq!(name(400, 200), "Smaller, 200 × 200");

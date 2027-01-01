@@ -1,7 +1,11 @@
 //! Photos where they were taken.
 
 use super::*;
+use exif::exif;
 use image::{ImageEncoder as _, codecs::jpeg::JpegEncoder};
+
+#[path = "../../../pica-library/tests/library/exif.rs"]
+mod exif;
 
 const RED: [u8; 3] = [200, 20, 20];
 const GREEN: [u8; 3] = [20, 160, 40];
@@ -10,28 +14,6 @@ const LISBON: (f64, f64) = (38.72, -9.14);
 const TOKYO: (f64, f64) = (35.68, 139.75);
 /// To the map, from the grid.
 const MAP: &str = "v v v v";
-
-/// What a camera writes into a photo about where it is.
-fn location((latitude, longitude): (f64, f64)) -> Vec<u8> {
-    let degrees = |value: f64| {
-        let millionths = (value.abs() * 1e6).round() as u32;
-        let parts = [millionths, 1_000_000, 0, 1, 0, 1];
-        parts.into_iter().flat_map(u32::to_be_bytes)
-    };
-    let side = |positive, negative, value: f64| if value < 0.0 { negative } else { positive };
-    // One entry, which says where the others are.
-    let mut exif = b"MM\0\x2a\0\0\0\x08".to_vec();
-    exif.extend(b"\0\x01\x88\x25\0\x04\0\0\0\x01\0\0\0\x1a\0\0\0\0");
-    exif.extend(b"\0\x04");
-    exif.extend(b"\0\x01\0\x02\0\0\0\x02");
-    exif.extend([side(b'N', b'S', latitude), 0, 0, 0]);
-    exif.extend(b"\0\x02\0\x05\0\0\0\x03\0\0\0\x50");
-    exif.extend(b"\0\x03\0\x02\0\0\0\x02");
-    exif.extend([side(b'E', b'W', longitude), 0, 0, 0]);
-    exif.extend(b"\0\x04\0\x05\0\0\0\x03\0\0\0\x68\0\0\0\0");
-    exif.extend(degrees(latitude).chain(degrees(longitude)));
-    exif
-}
 
 /// Two photos from Lisbon, one from Tokyo, and one from nobody knows where.
 fn travels(name: &str) -> Desk {
@@ -53,7 +35,9 @@ fn travels(name: &str) -> Desk {
         let mut file = Vec::new();
         let mut encoder = JpegEncoder::new_with_quality(&mut file, 92);
         if let Some(place) = place {
-            encoder.set_exif_metadata(location(place)).unwrap();
+            encoder
+                .set_exif_metadata(exif(None, None, Some(place)))
+                .unwrap();
         }
         encoder.encode_image(&picture).unwrap();
         fs::write(
@@ -177,4 +161,45 @@ fn a_photo_can_be_shown_on_the_map() {
     // From where it's open as well.
     let map = desk.after(&format!("v {third} enter j 2"));
     assert_eq!(find(&map, GREEN).unwrap().0, (x, y));
+}
+
+#[test]
+fn photos_without_a_place_are_where_others_were_taken() {
+    let desk = travels("map-between");
+    let photos = desk.dir.join("photos");
+    // A phone in Lisbon, and a camera that doesn't know where it is.
+    for (minute, color, camera, place) in [
+        (0, RED, "Phone", Some(LISBON)),
+        (10, BLUE, "Camera", None),
+        (20, BLUE, "Camera", None),
+        (25, BLUE, "Camera", None),
+    ] {
+        let picture = RgbImage::from_fn(1200, 800, |x, y| {
+            let noise = (((x * 7 + y * 13 + minute * 5) * 2_654_435) >> 11) % 9;
+            Rgb(color.map(|c| c + noise as u8))
+        });
+        let taken = format!("2026:04:01 10:{minute:02}:00");
+        let mut file = Vec::new();
+        let mut encoder = JpegEncoder::new_with_quality(&mut file, 92);
+        encoder
+            .set_exif_metadata(exif(Some(camera), Some(&taken), place))
+            .unwrap();
+        encoder.encode_image(&picture).unwrap();
+        fs::write(photos.join(format!("{camera}-{minute}.jpg")), file).unwrap();
+    }
+    // Only those, which are the newest.
+    for old in fs::read_dir(&photos).unwrap() {
+        let old = old.unwrap().path();
+        if old.to_string_lossy().contains("2026-03") {
+            fs::remove_file(old).unwrap();
+        }
+    }
+    let map = desk.after(MAP);
+    // All of them are in one place, and there's nothing to say about others.
+    assert!(!has_words(&map, 230, 48, 300, 32));
+    let found = [RED, BLUE].into_iter().find_map(|color| find(&map, color));
+    let ((x, y), _) = found.unwrap();
+    desk.after(&format!("click:{x},{y} 4"));
+    let stars: Vec<u8> = desk.marks().iter().map(|mark| mark.0).collect();
+    assert_eq!(stars, [4; 4]);
 }

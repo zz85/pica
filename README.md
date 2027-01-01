@@ -6,7 +6,7 @@ A fast photo browser and editor for large libraries on a Mac, built with Rust, w
 - **Know** where each photo is. The same one in several places, or in a smaller version, is shown once
 - **Look** at them as squares, as whole photos in rows, or by event, which Pica finds by time and place
 - **Travel** along a timeline that works like a map: from the best photos of each year down to every single minute
-- **See where** photos were taken, on a map that comes with Pica and asks nobody
+- **See where** photos were taken, on a map that comes with Pica and asks nobody. Those of a camera that doesn't know are placed by the phone that was with it
 - **Search** by anything that's in a photo, like "boat at sunset", see all dogs or beaches at once, and find more like this one. It all happens on your Mac
 - **Cull** from the keyboard: picks, rejects, stars, similar shots in stacks or side by side
 - **Clean up**: Pica points at duplicates, similar shots, blurry photos and old screenshots. You decide what goes

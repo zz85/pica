@@ -16,9 +16,7 @@ use pica_edit::{
     Edit,
     collage::{Border, Captions, Design, Kind, LONGEST, Layout, MOST, Part as Seen, Photo},
 };
-use pica_library::{
-    Collage, Flag, Part, Show, catalog::Description, dates, places::places, subject::Subject,
-};
+use pica_library::{Collage, Flag, Part, Show, catalog::Description, dates, subject::Subject};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -215,12 +213,11 @@ pub fn say(photo: &Description) -> Said {
     let path = photo.copies.first().map_or("", |copy| &copy.path);
     let name = path.rsplit('/').next().unwrap_or_default();
     let name = name.rsplit_once('.').map_or(name, |name| name.0);
-    let position = photo.details.latitude.zip(photo.details.longitude);
-    let town = position.and_then(|(lat, long)| places().town_at((lat as f32, long as f32)));
-    let place = |town| format!("{}, {}", places().name(town), places().country(town));
+    let position = photo.position();
     Said {
         date: text::day(dates::day(photo.taken)),
-        place: town.map(place).unwrap_or_default(),
+        // A guess would be too little to write it down.
+        place: position.and_then(text::town).unwrap_or_default(),
         name: name.to_owned(),
     }
 }

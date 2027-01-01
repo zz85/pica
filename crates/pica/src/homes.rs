@@ -130,7 +130,7 @@ impl Pica {
         let found = cx.background_spawn(async move {
             let found = describe(photo).ok();
             let place = found.as_ref().and_then(|found| {
-                let at = found.details.latitude.zip(found.details.longitude)?;
+                let at = found.position().or(found.guess)?;
                 let at = (at.0 as f32, at.1 as f32);
                 let name = events::name_places([at].into_iter());
                 Some(name.unwrap_or("Far from any town".into()))

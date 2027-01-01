@@ -10,6 +10,7 @@ use crate::{
     places::{Town, places},
     stats::Measure,
     view::covers,
+    whereabouts::Whereabouts,
 };
 use anyhow::{Context, Result};
 use pica_models::files::Model;
@@ -191,7 +192,11 @@ fn look(shared: &Shared, among: &PhotoSet, words: &str) -> Result<Vec<u32>> {
         let words = words.split_whitespace().map(called);
         words.collect::<Result<Vec<_>>>()?
     };
-    let (about, then) = narrow(&shared.columns.read().unwrap(), &people, words);
+    let (about, then) = {
+        let columns = shared.columns.read().unwrap();
+        let whereabouts = shared.whereabouts.get(&columns);
+        narrow((&columns, &whereabouts), &people, words)
+    };
     if about.is_empty() {
         return Ok(Vec::new());
     }
@@ -221,10 +226,13 @@ fn with_people_called(reader: &Catalog, word: &str) -> Result<PhotoSet> {
     Ok(photos)
 }
 
+/// What's known about all photos, and where others probably were.
+type Known<'a> = (&'a Columns, &'a Whereabouts);
+
 /// Tells what words are about from those that say when, where and who. Of these,
 /// returns the photos that are from then and there, with them. `people` are the photos
 /// of those with such a name, for each word.
-fn narrow(columns: &Columns, people: &[PhotoSet], words: &str) -> (String, Option<PhotoSet>) {
+fn narrow(facts: Known, people: &[PhotoSet], words: &str) -> (String, Option<PhotoSet>) {
     /// They lead from one to the other.
     const BETWEEN: [&str; 12] = [
         "in", "at", "on", "from", "of", "near", "by", "during", "the", "and", "with", "a",
@@ -232,7 +240,7 @@ fn narrow(columns: &Columns, people: &[PhotoSet], words: &str) -> (String, Optio
     let mut about: Vec<&str> = Vec::new();
     let mut then: Option<PhotoSet> = None;
     for (word, people) in words.split_whitespace().zip(people) {
-        let mut photos: PhotoSet = matching(columns, &word.to_lowercase(), true).collect();
+        let mut photos: PhotoSet = matching(facts, &word.to_lowercase(), true).collect();
         photos.extend(people.iter());
         if photos.is_empty() {
             about.push(word);
@@ -270,7 +278,11 @@ fn named(shared: &Shared, among: &PhotoSet, words: &str) -> Result<Vec<u32>> {
             let reader = shared.reader.lock().unwrap();
             found.extend(reader.photos_in_albums_like(&word)?);
         }
-        found.extend(matching(&shared.columns.read().unwrap(), &word, false));
+        {
+            let columns = shared.columns.read().unwrap();
+            let whereabouts = shared.whereabouts.get(&columns);
+            found.extend(matching((&columns, &whereabouts), &word, false));
+        }
         left.keep(&found);
     }
     let columns = shared.columns.read().unwrap();
@@ -283,7 +295,7 @@ fn named(shared: &Shared, among: &PhotoSet, words: &str) -> Result<Vec<u32>> {
 /// Photos taken at a place or in a time that's called like this, or videos if that's the
 /// word. If it has to be `whole`, the beginning of a place isn't enough.
 fn matching<'a>(
-    columns: &'a Columns,
+    (columns, whereabouts): Known<'a>,
     word: &str,
     whole: bool,
 ) -> impl Iterator<Item = u32> + use<'a> {
@@ -314,6 +326,7 @@ fn matching<'a>(
     let mut known: Vec<Option<bool>> = vec![None; places.count()];
     let photos = (0..).zip(columns.towns.iter().zip(&columns.taken));
     photos.filter_map(move |(photo, (town, taken))| {
+        let town = town.or_else(|| whereabouts.town(photo));
         let there = town
             .is_some_and(|town| *known[places.number(town)].get_or_insert_with(|| is_there(town)));
         let then = (year.is_some() || month.is_some()) && {
@@ -362,7 +375,8 @@ mod tests {
             videos: std::sync::Arc::new([(1, 12.5), (2, 0.0)].into()),
             ..Columns::default()
         };
-        let found = |word| matching(&columns, word, false).collect::<Vec<_>>();
+        let nowhere = Whereabouts::default();
+        let found = |word| matching((&columns, &nowhere), word, false).collect::<Vec<_>>();
         assert_eq!(found("2023"), [0, 2]);
         assert_eq!(found("may"), [0, 1]);
         assert_eq!(found("dec"), [2]);
@@ -375,7 +389,7 @@ mod tests {
         let narrow = |words: &str| {
             let ada = |word| [1, 2].into_iter().filter(move |_| word == "Ada").collect();
             let people: Vec<PhotoSet> = words.split(' ').map(ada).collect();
-            let (about, then) = narrow(&columns, &people, words);
+            let (about, then) = narrow((&columns, &nowhere), &people, words);
             (about, then.unwrap_or_default().iter().collect())
         };
         assert_eq!(narrow("Snow in 2023"), ("Snow".into(), vec![0, 2]));

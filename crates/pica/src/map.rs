@@ -33,7 +33,14 @@ pub fn together(view: &Arc<View>) -> Together {
             _ => text::days((dates::day(first), dates::day(last))),
         });
         let count = (positions.len() > 1).then(|| text::photos(positions.len() as u32));
-        let detail: Vec<String> = count.into_iter().chain(when).collect();
+        let guessed = positions.iter();
+        let guessed = guessed.filter(|at| view.guessed.binary_search(at).is_ok());
+        let guess = match guessed.count() {
+            0 => None,
+            all if all == positions.len() => Some("probably here".to_owned()),
+            some => Some(format!("{} of them probably", text::thousands(some as u32))),
+        };
+        let detail: Vec<String> = count.into_iter().chain(guess).chain(when).collect();
         Caption {
             title: place(&view, positions).unwrap_or("Far from any town".into()),
             detail: detail.join(" · "),

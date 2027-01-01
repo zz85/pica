@@ -169,6 +169,9 @@ pub struct View {
     /// The latitude and longitude of where each was taken, or NaN. None at all if
     /// photos stand for something else.
     pub spots: Arc<[(f32, f32)]>,
+    /// The positions of those that don't say so themselves. They're where others were
+    /// taken around the same time.
+    pub guessed: Arc<[u32]>,
     /// What each photo stands for.
     pub stacks: Arc<[Stack]>,
     pub months: Vec<Month>,
@@ -247,6 +250,8 @@ pub struct Shots {
     pub shapes: Vec<f32>,
     /// Where each was taken. Empty if nobody wants to know.
     pub spots: Vec<(f32, f32)>,
+    /// Which of these are only a guess, in order.
+    pub guessed: Vec<u32>,
     pub marks: Vec<Mark>,
     /// Where each is, or another version of it.
     pub places: Vec<u64>,
@@ -470,6 +475,15 @@ impl View {
                     .copied()
                     .collect(),
             },
+            guessed: match wish.show {
+                Show::Events => Arc::default(),
+                _ if shots.guessed.is_empty() => Arc::default(),
+                _ => {
+                    let is_guess = |at: &usize| shots.guessed.binary_search(&(*at as u32)).is_ok();
+                    let guessed = (0..).zip(&list).filter(|(_, at)| is_guess(at));
+                    guessed.map(|(position, _)| position).collect()
+                }
+            },
             stacks: stacks.into(),
             months: match by_date {
                 true => months(&taken),
@@ -561,6 +575,7 @@ impl View {
             worth: vec![0; covers.len()].into(),
             shapes: covers.iter().map(|cover| cover.shape).collect(),
             spots: Arc::default(),
+            guessed: Arc::default(),
             stacks: vec![Stack::No; covers.len()].into(),
             months: Vec::new(),
             albums: albums.iter().map(|album| album.id).collect(),
@@ -657,6 +672,7 @@ mod tests {
             },
             shapes: vec![1.5; count],
             spots: Vec::new(),
+            guessed: Vec::new(),
             marks: vec![Mark::default(); count],
             places: vec![1; count],
             stacks: vec![None; count],

@@ -379,6 +379,10 @@ pub struct Facts {
     pub folder: Option<(i64, String)>,
     /// How long it is, if it's a video.
     pub seconds: Option<f32>,
+    /// A camera said when it was taken.
+    pub timed: bool,
+    /// It says which one it's from.
+    pub by_camera: bool,
 }
 
 impl Facts {
@@ -400,6 +404,8 @@ impl Facts {
             place: place.filter(|place| *place != (0.0, 0.0)),
             folder: None,
             seconds: r.get(7)?,
+            timed: r.get::<_, i64>(8)? == dates::Origin::Camera as i64,
+            by_camera: r.get(9)?,
         })
     }
 
@@ -448,6 +454,20 @@ pub struct Description {
     pub faces: Vec<crate::faces::Portrait>,
     /// Other versions of the same shot.
     pub others: Vec<(u32, Description)>,
+    /// Where it probably was, going by photos from around the same time, if neither it
+    /// nor another version says so.
+    pub guess: Option<(f64, f64)>,
+}
+
+impl Description {
+    /// The latitude and longitude of where it was taken, if it or another version
+    /// says so.
+    pub fn position(&self) -> Option<(f64, f64)> {
+        let own = |photo: &Self| photo.details.latitude.zip(photo.details.longitude);
+        // Cameras without a signal say they're in the Gulf of Guinea.
+        let own = |photo: &Self| own(photo).filter(|at| *at != (0.0, 0.0));
+        own(self).or_else(|| self.others.iter().find_map(|(_, other)| own(other)))
+    }
 }
 
 /// One of the places where a photo is.
@@ -1256,7 +1276,7 @@ impl Catalog {
         let (mut facts, mut thumbs) = (Vec::new(), Vec::new());
         let mut query = self.db.prepare(
             "SELECT id, taken, width, height, shape, latitude, longitude, seconds,
-                 COALESCE(edit.thumb, photo.thumb)
+                 dated, camera IS NOT NULL, COALESCE(edit.thumb, photo.thumb)
              FROM photo LEFT JOIN edit ON edit.photo = photo.id ORDER BY id",
         )?;
         let mut rows = query.query([])?;
@@ -1265,7 +1285,7 @@ impl Catalog {
             facts.resize(at, Facts::default());
             thumbs.resize(at, 0);
             facts.push(Facts::read(row)?);
-            thumbs.push(row.get::<_, Option<i64>>(8)?.unwrap_or(0) as u64);
+            thumbs.push(row.get::<_, Option<i64>>(10)?.unwrap_or(0) as u64);
         }
         let mut query = self
             .db
@@ -1283,7 +1303,8 @@ impl Catalog {
         let found = self
             .db
             .prepare_cached(
-                "SELECT id, taken, width, height, shape, latitude, longitude, seconds
+                "SELECT id, taken, width, height, shape, latitude, longitude, seconds,
+                     dated, camera IS NOT NULL
                  FROM photo WHERE id = ?",
             )?
             .query_row([id(photo)], Facts::read)
@@ -1374,6 +1395,7 @@ impl Catalog {
             things: Vec::new(),
             faces: Vec::new(),
             others: Vec::new(),
+            guess: None,
         })
     }
 }
@@ -1566,9 +1588,12 @@ mod tests {
         greece.details.latitude = Some(36.4);
         greece.details.longitude = Some(25.4);
         record(&c, volume, &greece);
-        record(&c, volume, &found("2.jpg", 2));
+        let mut named = found("2.jpg", 2);
+        named.dated = dates::Origin::FileName;
+        record(&c, volume, &named);
         let mut lost = found("trips/3.jpg", 3);
         (lost.details.latitude, lost.details.longitude) = (Some(0.0), Some(0.0));
+        lost.details.camera = None;
         record(&c, volume, &lost);
         let expected = [
             Facts {
@@ -1582,6 +1607,8 @@ mod tests {
                 seen: place(volume),
                 folder: Some((volume, "trips/Greece".into())),
                 seconds: None,
+                timed: true,
+                by_camera: true,
             },
             Facts {
                 taken: 2000,
@@ -1590,6 +1617,7 @@ mod tests {
                 seen: place(volume),
                 shape: 40.0 / 30.0,
                 pixels: 1200,
+                by_camera: true,
                 ..Facts::default()
             },
             Facts {
@@ -1603,6 +1631,8 @@ mod tests {
                 seen: place(volume),
                 folder: Some((volume, "trips".into())),
                 seconds: None,
+                timed: true,
+                by_camera: false,
             },
         ];
         assert_eq!(c.facts().unwrap().0, expected);

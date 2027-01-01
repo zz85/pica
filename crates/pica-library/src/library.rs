@@ -42,6 +42,7 @@ use crate::{
     view::{
         self, Album, AlbumPhoto, Part, Shots, Show, View, Wish, album_of, covers, is_same_name,
     },
+    whereabouts::Lookup,
 };
 use anyhow::{Context, Result};
 use pica_cloud::{About, Change, Kind, Service, amazon::Amazon, google::Google};
@@ -264,6 +265,11 @@ pub(crate) struct Columns {
     pub numbers: HashMap<(i64, String), u32>,
     /// How long each video is, in seconds. Zero if that's not known.
     pub videos: Arc<HashMap<u32, f32>>,
+    /// Those whose date is from a camera, and those that say which one.
+    pub timed: Vec<bool>,
+    pub by_camera: Vec<bool>,
+    /// How often they have changed.
+    pub changes: u64,
 }
 
 /// What a slideshow has to know about a photo.
@@ -320,6 +326,8 @@ impl Columns {
             self.towns.resize(at + 1, None);
             self.spots.resize(at + 1, NO_SPOT);
             self.folders.resize(at + 1, NOWHERE);
+            self.timed.resize(at + 1, false);
+            self.by_camera.resize(at + 1, false);
         }
         if facts.seconds != self.videos.get(&photo).copied() {
             let videos = Arc::make_mut(&mut self.videos);
@@ -328,6 +336,9 @@ impl Columns {
                 None => videos.remove(&photo),
             };
         }
+        self.changes += 1;
+        self.timed[at] = facts.timed;
+        self.by_camera[at] = facts.by_camera;
         self.taken[at] = facts.taken;
         self.kept[at] = facts.kept;
         self.shown[at] = facts.shown;
@@ -380,6 +391,7 @@ pub(crate) struct Shared {
     pub sharpener: sharpen::Queue,
     pub closeups: Closeups,
     pub stacks: Stacks,
+    pub whereabouts: Lookup,
     pub glances: Glances,
     pub sight: Sight,
     pub faces: Faces,
@@ -521,6 +533,7 @@ impl Library {
             dir,
             sharpener: sharpen::Queue::default(),
             stacks: Stacks::default(),
+            whereabouts: Lookup::default(),
             glances: Glances::default(),
             versions: Versions::default(),
             edits: RwLock::default(),
@@ -1543,12 +1556,20 @@ impl Library {
                 Ok(found)
             };
             let mut found = describe(photo)?;
+            found.guess = {
+                let columns = shared.columns.read().unwrap();
+                let guess = shared.whereabouts.get(&columns).spot(photo);
+                guess.map(|(latitude, longitude)| (latitude as f64, longitude as f64))
+            };
             for other in shared.versions.groups().all(photo) {
                 if other != photo {
                     found
                         .others
                         .extend(describe(other).map(|found| (other, found)));
                 }
+            }
+            if found.position().is_some() {
+                found.guess = None;
             }
             Ok(found)
         }
@@ -2181,6 +2202,21 @@ impl Shared {
             let mut others = others.filter_map(|one| columns.spots.get(one as usize));
             others.find(|at| !at.0.is_nan()).copied().unwrap_or(own)
         };
+        let whereabouts = self.whereabouts.get(&columns);
+        let mut spots: Vec<(f32, f32)> = photos.iter().map(spot).collect();
+        let mut guessed = Vec::new();
+        for (at, (spot, photo)) in (0..).zip(spots.iter_mut().zip(&photos)) {
+            if spot.0.is_nan()
+                && let Some(guess) = whereabouts.spot(photo.1)
+            {
+                *spot = guess;
+                guessed.push(at);
+            }
+        }
+        let town = |photo: &(i64, u32)| {
+            let own = columns.towns[of(photo)];
+            own.or_else(|| whereabouts.town(photo.1))
+        };
         let looks = self.glances.looks(columns.taken.len());
         let shape = |photo: &(i64, u32)| {
             let own = columns.shapes[of(photo)];
@@ -2190,11 +2226,12 @@ impl Shared {
         let shots = Shots {
             facts: events::Facts {
                 taken: photos.iter().map(|photo| photo.0).collect(),
-                towns: photos.iter().map(|p| columns.towns[of(p)]).collect(),
+                towns: photos.iter().map(town).collect(),
                 folders: photos.iter().map(|p| columns.folders[of(p)]).collect(),
             },
             shapes: photos.iter().map(shape).collect(),
-            spots: photos.iter().map(spot).collect(),
+            spots,
+            guessed,
             marks: photos.iter().map(|p| self.marks.get(p.1)).collect(),
             stacks: photos
                 .iter()

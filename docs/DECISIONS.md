@@ -728,7 +728,7 @@ Choices are kept by name in the catalog's `setting` table, and in memory for the
 - A click selects all photos of a place, for stars, albums or a slideshow. Two clicks open them as a list of their own that's called after the town, and one step back leads to the map as it was. A single photo opens at once.
 - Going closer aims at the photo below the mouse, not at the point: its tile covers far more than its place.
 - The world goes around. It's shown from the middle of what's there, so a trip across the Pacific stays in one piece.
-- It says how many photos aren't on it, because they don't say where they were taken. If another version of a photo knows, that counts.
+- It says how many photos aren't on it, because they don't say where they were taken. If another version of a photo knows, that counts. If none does, photos from around the same time may: see "Photos from a camera are where the phone was".
 - **Show In…** has the map in its list.
 
 **Drawing it**: outlines are cut into triangles once, by another thread, in four levels of detail; each frame draws those near what's in view. Positions are too fine for the numbers GPUs use, so the middle of the view is sent in two parts. Edges of areas are covered by thin, smooth lines, which costs less than drawing everything four times.
@@ -1322,6 +1322,35 @@ The files are made in the folder `copied` in the library, in the background, and
 - (+) It costs nothing, because the repository is public. In a private one, each minute on a Mac costs ten times as much as on Linux
 - (-) Without a signature that lasts, macOS asks for the Keychain again with every build
 
+## [Feature] Photos from a camera are where the phone was
+
+**Date**: 2027-01-01
+**Status**: Decided, working
+**Context**: Most cameras don't note where they are, so the better photos of a trip were missing from the map. But there are usually photos from a phone in between.
+**Decision**: A photo without a place gets one from those that were taken right before and after it, in proportion to the time. The map, search by town, events, suggested albums and Info use it.
+
+| The photos before and after are | The place is |
+|---|---|
+| up to 3 hours and 50 km apart | on the way between them |
+| up to 12 hours and 2 km apart, such as in the evening and the next morning | between them |
+| up to 3 hours apart but further, with one of them within 30 minutes | on the way between them |
+| anything else, with one of them within 30 minutes | where that one is |
+| so far apart that nobody could have gone from one to the other | unknown: they're from two people |
+
+- **It's always said that it's a guess**: "Probably near" in Info, "probably here" on the map. A collage doesn't write it below a photo, because there's no room to say so.
+- **It's never kept.** It isn't in the catalog, in a file, an export or a cloud library. So it's right again as soon as there are more photos, and a place that a photo does have always wins.
+- Only photos that name their camera get one. Screenshots, scans and pictures somebody sent have a time, but weren't taken by whoever had the phone. Times also have to be from the camera itself, not those of a file.
+- There's no setting, because nothing is lost by it.
+
+**Measured**: 31 to 36 ms for 1,048,576 photos of which half don't know, on another thread, once after photos have changed.
+**Alternatives Considered**:
+- Writing it into the catalog for good: needs undo, and somebody to confirm each. A wrong one would be found as if it were true
+- Everything in an event is in the same place: an event can be a trip through a whole country
+- The place of the nearest photo, always: puts an hour's walk in two heaps
+**Consequences**:
+- (+) Photos from a camera are found by town, and their events get a name, without doing anything
+- (-) A camera whose clock is off, or still on the time at home, has its photos in the wrong place. Noticing that from the photos themselves could come later
+
 ## [Feature] Info can be above the histogram
 
 **Date**: 2027-01-01
@@ -1370,5 +1399,5 @@ The files are made in the folder `copied` in the library, in the background, and
 2. **Real library**: done. Catalog, drives, two-pass import, timeline with dates, Amazon Photos, Google Photos, several accounts, Google Takeout, versions across services, changes in the cloud, all photos at once. Still to do: a try of the changes on real accounts, iCloud
 3. **Editor**: done. Sliders, curves, mixer, looks, crop, batches, export. Moved ahead of culling, because it uses the viewer too
 4. **Culling**: mostly done. Stars, pick and reject, filters, comparing similar shots, stacks, rejects to the Trash, duplicates and other photos that could go
-5. **Ways to look**: gallery, events, the timeline, the map and suggested albums are done. Still to do: naming events, noting where photos were taken that don't say
+5. **Ways to look**: gallery, events, the timeline, the map and suggested albums are done. Still to do: naming events, noting by hand where photos were taken
 6. **AI and MCP**: suggestions by sharpness, looks and faces are done. Search by content, things, captions and people are done, too. Still to do: closed eyes; text in photos; MCP server
