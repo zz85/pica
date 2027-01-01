@@ -154,13 +154,12 @@ Opening one cloud library is faster as well, as that asked SQLite the same.
 |---|---|---|
 | Amazon Photos | Directly, as the desktop app does it | It gives checksums and originals. The code comes from an earlier project |
 | Google Photos | [As its Android app does it](#technical-google-photos-as-the-android-app-sees-it), or from a Google Takeout: open the folder, and what's in the JSON files becomes a library | Since March 2025 the official API only shows what an app has uploaded itself |
-| iCloud Photos | Not yet. PhotoKit, once Pica is an app bundle. `osxphotos` shows that people and labels can be read from the database of the Photos app | No password: the Mac is signed in already. PhotoKit asks the user for permission, so it can't be tested without them |
+| iCloud Photos | [As icloud.com does it](#feature-icloud-photos-as-icloudcom-sees-it) | It works without the Photos app, with several accounts, and can be tested against a pretend server |
 
 **The sign-in** at Amazon is the one of its desktop app, from the Keychain. macOS asks before Pica gets it. Pica keeps a copy with its other sign-ins (see below), sends it to Amazon's sign-in service only, and writes it nowhere else. That replaces the `photo-takeout` program, which kept Pica away from it, but had to be installed and only knew photos, not albums or people.
 **Alternatives Considered**:
 - Keeping `photo-takeout` as a separate program. Every service would have needed one.
 - Google's Picker API. It's official and works with all photos, but only hands over those the user picks by hand in a browser. The MCP servers for Google Photos use it, and Google's own command line (`gwscli`) leaves out Photos.
-- `icloudpd`, `rclone`, `kei` and `skykeep` for iCloud: they work, but sign in as the user with their Apple password and a code, which has to be repeated. `skykeep` is under the GPL.
 - `icloud-s3` isn't about photos: it hides other files in pictures, in shared albums
 **Consequences**:
 - (+) A Takeout says what is in Google Photos even after the folder has gone
@@ -181,14 +180,14 @@ Opening one cloud library is faster as well, as that asked SQLite the same.
 - The catalog changes once the service has agreed. If the list was being read meanwhile, it's read again.
 - `⌫` and `⇧⌫` for the trash, `F` `H` `B` for favorites, hiding and albums.
 
-| | Amazon Photos | Google Photos |
-|---|---|---|
-| Favorite, hide or archive, trash | Yes | Yes |
-| Make an album, add to it | Yes | Yes |
-| Take out of an album | Yes | No. Nobody has found out how the app does it, and a wrong guess could delete photos |
-| Upload a Live Photo | Only the still, and Pica says so | Both parts |
-| Download a Live Photo | Both parts | Both. If the clip isn't there, Pica says so |
-| People and things | Yes | No, only places |
+| | Amazon Photos | Google Photos | iCloud Photos |
+|---|---|---|---|
+| Favorite, hide or archive, trash | Yes | Yes | Yes |
+| Make an album, add to it | Yes | Yes | Yes |
+| Take out of an album | Yes | No. Nobody has found out how the app does it, and a wrong guess could delete photos | Yes. An album's entry is a record of its own, and only that goes |
+| Upload a Live Photo | Only the still, and Pica says so | Both parts | Only the still, and Pica says so |
+| Download a Live Photo | Both parts | Both. If the clip isn't there, Pica says so | Both parts |
+| People and things | Yes | No, only places | No. None of the projects knows how |
 
 **Alternatives Considered**: a switch that allows changes. Undo and the trash protect better than a question that's always answered with yes.
 **Consequences**:
@@ -203,6 +202,7 @@ Opening one cloud library is faster as well, as that asked SQLite the same.
 **Decision**: A list is asked for with the mark of the one before. What comes back is what's different since then: photos that are new or not what they were, photos and albums that are gone, and albums whose photos changed. If the service doesn't know that mark, it tells everything, and whatever isn't in there is gone.
 - **Nothing is missed.** The mark is saved after all the rest of a list, so what was cut off is told once more. The notes forget what was handed over only when the catalog comes back with the mark.
 - **The notes are one thing now**, in `pica-cloud/src/notes.rs`: opening them, what has changed, what's in which album. Each service adds what it has to remember. iCloud is the third.
+- **Notes are written to the file less often.** IDs have no order, so each page of a list changes hundreds of places in it. SQLite brought the file up to date after every 4 MB, and now after 64. That halves the time for a first list of a few hundred thousand photos.
 - Photos are handed over a few thousand at a time and looked up one by one, so a library is never in memory as a whole, except for its IDs the first time.
 - Google's places come from an index. Before, every place that had changed read the whole library.
 - How many photos a source has is counted in memory. The catalog took 0.4 s for that with a million photos, several times for each list, while others were waiting for it.
@@ -300,6 +300,47 @@ The focal length is shown next to the aperture, and the lens in the info panel. 
 - (-) Passkeys and security keys don't work in there. macOS only lets browsers that Apple has approved use them for any site
 - (-) An app that shows a sign-in page could read along. Pica doesn't, but the user has to trust it, more than with their browser
 - (-) Google can refuse it any day, as it can the rest
+
+## [Feature] iCloud Photos, as icloud.com sees it
+
+**Date**: 2027-01-01
+**Status**: Decided. Tested against a server that behaves like Apple's, as far as four other projects know it, and Apple's own page loads in the sheet. Not tried with a real account yet
+**Context**: iCloud was the last of the three clouds the user has photos in. Before building it, the user wanted `icloudpd`, Skykeep and rclone compared. `kei` and `pyicloud` turned out to be worth a look, too.
+
+| | icloudpd | rclone | Skykeep | kei | pyicloud |
+|---|---|---|---|---|---|
+| In | Python | Go | Rust | Rust | Python |
+| License | MIT | MIT | **GPL** | MIT | MIT |
+| The list | All of it, each time | All of it, then what changed. Kept in a file for each album | In SQLite, then what changed. Once a week all of it | What changed, and where it was is saved with each page | All of it, each time |
+| Changes | Deletes on request | None | Favorites, hide, delete, captions | None | Favorites, delete, albums |
+| Uploads | No | No | No | No | Yes |
+| Advanced Data Protection | Yes, if asked for | Yes | Yes | Has to be off | Yes |
+| Sign-in | Each takes the Apple password itself, and then a code | | | | |
+
+None does all that Pica does with the other clouds, and each keeps a list of its own. So Pica doesn't run one of them. It talks to iCloud itself, in `crates/pica-cloud/src/icloud`, with the best of each: `kei`'s way of never losing its place, rclone's for Advanced Data Protection, and `pyicloud`'s for albums and uploads. The list is in SQLite, as those of Amazon and Google are. Skykeep does that, too, and can do the most of the five, but it's under the GPL and Pica isn't, so nothing is copied from it.
+**Decision**:
+- **Apple asks for the password, not Pica.** That's where Pica does something else than all five. Apple's own page opens in the same sheet as [Google's](#feature-googles-sign-in-page-opens-in-pica), with the code and everything else that Apple may ask for. Pica takes the cookies that the page ends with. They could open all of iCloud, so they're only in the Keychain, only go to `icloud.com` and its parts, and are only used for photos. Apple renews them along the way, and Pica keeps the newest.
+- **Advanced Data Protection**: another device of the user has to allow it. Pica only asks for that when somebody clicks to connect, and never in the background. What to do is on screen until it's done. Apple only allows it for a while, its documents say an hour. After that, everything that's here stays visible, and **Connect Again** next to the library asks once more.
+- **The newest 2,000 photos come first.** iCloud's list of changes has no order, and a large library takes a while. After those, everything comes once, and from then on [only what's new](#performance-lists-only-tell-whats-new). Every page is saved together with where to go on. If iCloud forgets where that was, the list starts over, and nothing disappears until it's clear that it's gone.
+- **Links to pictures are never written down.** They end after a while, and anyone can open them. When a photo is looked at, 80 around it get their links in the same request, which are in memory for 20 minutes.
+- **Pictures are the ones that iCloud has ready.** The grid uses the smallest that's sharp there. A photo that's zoomed in is the original, or the edited one if it was edited in Photos. Downloads are always the original, without those edits.
+- **Shared Library**: its photos can be looked at and downloaded. Nothing in it can be changed from here, because that would change it for others.
+- Changes say which version of a record they're about. If another device was faster, Pica looks again and tries up to three times. When iCloud wants less traffic, Pica waits as long as it says.
+- Copies that icloud.com leaves out are left out here: the other shots of a burst, and duplicates that were merged.
+
+**Measured** with a million made-up photos: the first list takes 160 s of Pica's own time, or 16 ms for each page of 100, which takes iCloud far longer to send. A quarter of them takes 14 s. Nothing new: 0.1 ms. The links around a photo are found in 0.1 ms.
+**Alternatives Considered**:
+- PhotoKit, the plan until now. No sign-in at all, and it's official. But it only has the account of this Mac, only if the Photos app keeps a library here, and Photos then does its own downloading. Permission depends on how the app is signed, which [it isn't](#technical-one-line-installs-pica). It's the way to go if Apple closes this one.
+- Signing in as the others do, with the password in Pica: it would work without WebKit, but nobody should have to trust an app with their Apple password
+- Asking for the whole list each time: 10,000 requests for a million photos, to learn that there's nothing new
+**Consequences**:
+- (+) Amazon, Google and iCloud can do nearly the same, and the same photo in all three is one photo
+- (-) It isn't meant for others. Apple can change or refuse it any day
+- (-) Passkeys don't work in the sheet, as at Google. There's the browser for those
+- (-) iCloud's checksums are Apple's own, and can't be compared with a file. Whether two photos are the same has to be seen from their time, name and looks, and a download is checked by its size
+- (-) No search, people, or camera details before a photo is downloaded
+- (-) Taking photos out of an album is in none of the other projects. It follows from how albums are put together, and has only worked with the pretend server so far
+- (-) Accounts from mainland China are on `icloud.com.cn`, and can't be connected
 
 ## [Technical] One item in the Keychain for every sign-in
 
@@ -1425,7 +1466,7 @@ The files are made in the folder `copied` in the library, in the background, and
 ## Build order
 
 1. **Grid**: done, apart from the gaps above
-2. **Real library**: done. Catalog, drives, two-pass import, timeline with dates, Amazon Photos, Google Photos, several accounts, Google Takeout, versions across services, changes in the cloud, all photos at once. Still to do: a try of the changes on real accounts, iCloud
+2. **Real library**: done. Catalog, drives, two-pass import, timeline with dates, Amazon Photos, Google Photos, several accounts, Google Takeout, versions across services, changes in the cloud, all photos at once, iCloud Photos. Still to do: a try of iCloud and of the changes on real accounts
 3. **Editor**: done. Sliders, curves, mixer, looks, crop, batches, export. Moved ahead of culling, because it uses the viewer too
 4. **Culling**: mostly done. Stars, pick and reject, filters, comparing similar shots, stacks, rejects to the Trash, duplicates and other photos that could go
 5. **Ways to look**: gallery, events, the timeline, the map and suggested albums are done. Still to do: naming events, noting by hand where photos were taken

@@ -10,6 +10,7 @@ pub mod amazon;
 pub mod fetch;
 pub mod google;
 mod http;
+pub mod icloud;
 #[cfg(target_os = "macos")]
 mod keychain;
 pub mod motion;
@@ -18,6 +19,7 @@ mod pacing;
 #[cfg(feature = "pretend")]
 pub mod pretend;
 mod session;
+mod store;
 
 use anyhow::{Result, anyhow};
 use std::{
@@ -75,6 +77,13 @@ pub trait Service: Send + Sync {
 
     /// Forgets that sign-in. Nothing to do if it comes from another app.
     fn sign_out(&self) -> Result<()> {
+        Ok(())
+    }
+
+    /// Opens a library that the user has locked, if there's more to it than a sign-in.
+    /// Only called when the user wants to connect, because it may ask them on another
+    /// device. `tell` gets what they have to do there.
+    fn unlock(&self, _tell: &dyn Fn(&str)) -> Result<()> {
         Ok(())
     }
 

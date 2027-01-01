@@ -62,14 +62,26 @@ pub fn is_sign_in_error(e: &io::Error) -> bool {
 pub struct Grant {
     token: Secret,
     pub life: Duration,
+    /// The sign-in from now on, if the service has changed it.
+    pub next: Option<Secret>,
 }
 
 impl Grant {
     pub fn new(token: String, life: Duration) -> Option<Self> {
         let token = Zeroizing::new(token);
-        let fits = !token.is_empty() && token.bytes().all(|b| b.is_ascii_graphic());
-        fits.then_some(Self { token, life })
+        let fits = |b: u8| b.is_ascii_graphic() || b == b' ';
+        let fits = !token.is_empty() && token.bytes().all(fits);
+        fits.then_some(Self {
+            token,
+            life,
+            next: None,
+        })
     }
+}
+
+/// Whether an answer means that an access token isn't good, or any more.
+pub fn is_refusal(status: u16) -> bool {
+    matches!(status, 401 | 421)
 }
 
 /// What came of asking for an access token.
@@ -149,6 +161,15 @@ impl Session {
         self.state().ended.is_some()
     }
 
+    /// The service refuses what it has just given us, so only the user can help.
+    pub fn end(&self) -> io::Error {
+        let why = self.sign_in.refused(None);
+        let mut state = self.state();
+        state.current = None;
+        state.ended = Some(why.clone());
+        SignInError(why).into()
+    }
+
     /// Sends a request, and once more with a new token if that was refused.
     pub fn with_token<'a>(
         &self,
@@ -157,7 +178,7 @@ impl Session {
     ) -> io::Result<Incoming<'a>> {
         let token = self.token(stop)?;
         let answer = send(&token)?;
-        if answer.status() != 401 {
+        if !is_refusal(answer.status()) {
             return Ok(answer);
         }
         send(&self.renew(&token, stop)?)
@@ -227,7 +248,7 @@ impl Session {
         };
         let now = SystemTime::now();
         let access = Arc::new(grant.token);
-        state.secret = Some(secret);
+        state.secret = Some(grant.next.unwrap_or(secret));
         state.begun = true;
         state.current = Some(Held {
             token: access.clone(),

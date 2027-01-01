@@ -70,7 +70,7 @@ pub fn run(shared: &Shared, service: usize, inbox: Receiver<Message>) {
     let mut is_asked = false;
     while !keeper.done {
         let result = match next.take() {
-            Some(Message::Connect { asked }) => keeper.connect(asked),
+            Some(Message::Connect { asked }) => keeper.connect(asked, asked),
             Some(Message::SignIn(code)) => keeper.sign_in(&code),
             Some(Message::Open(album)) => keeper.open(album),
             Some(Message::Quit) => return,
@@ -220,10 +220,25 @@ impl Keeper<'_> {
             return Ok(());
         }
         self.shared.status.lock().unwrap().sign_in = None;
-        self.connect(false)
+        self.connect(false, true)
     }
 
-    fn connect(&mut self, asked: bool) -> Result<()> {
+    /// Asks the user's other devices, if that's what the service wants.
+    fn unlock(&self) -> Result<()> {
+        let ask = |words: Option<&str>| {
+            let words = words.map(str::to_owned);
+            let before = std::mem::replace(&mut self.shared.status.lock().unwrap().ask, words);
+            (self.shared.changed)();
+            before
+        };
+        let unlocked = self.service.unlock(&|words| _ = ask(Some(words)));
+        ask(None);
+        unlocked
+    }
+
+    /// `asked` if the user wants it, so that they can sign in again, and `is_there` if
+    /// they're at the Mac.
+    fn connect(&mut self, asked: bool, is_there: bool) -> Result<()> {
         let shared = self.shared;
         let before = self.sources()?;
         if asked {
@@ -234,7 +249,8 @@ impl Keeper<'_> {
             shared.update_sources()?;
         }
         let started = Instant::now();
-        let owner = match self.service.connect() {
+        let unlocked = if is_there { self.unlock() } else { Ok(()) };
+        let owner = match unlocked.and_then(|()| self.service.connect()) {
             Ok(owner) => {
                 self.log("Connected".into(), started);
                 owner

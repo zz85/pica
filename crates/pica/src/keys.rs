@@ -159,6 +159,7 @@ pub fn keys() -> Vec<KeyBinding> {
             "cmd-[" PreviousSource;
             "cmd-shift-a" ConnectAmazon;
             "cmd-shift-g" ConnectGoogle;
+            "cmd-shift-i" ConnectICloud;
             "i" Info;
             "cmd-a" SelectAll;
             "cmd-d" Download;
@@ -296,6 +297,7 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Look at Folder…", LookAtFolder),
             MenuItem::action("Connect Amazon Photos", ConnectAmazon),
             MenuItem::action("Connect Google Photos", ConnectGoogle),
+            MenuItem::action("Connect iCloud Photos", ConnectICloud),
             MenuItem::separator(),
             MenuItem::action("Keep in Library", Keep),
             MenuItem::action("Close", CloseSource),

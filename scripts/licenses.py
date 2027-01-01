@@ -35,8 +35,10 @@ for package in packages:
     if not files:
         bare.append(package["name"])
 
-own = root / "crates/pica-cloud/src/google/LICENSE-xob0t"
-texts.setdefault(own.read_text().strip(), []).append("gotohp, google_photos_mobile_client")
+for file, names in [("google/LICENSE-xob0t", "gotohp, google_photos_mobile_client"),
+                    ("icloud/LICENSE-others", "icloudpd, pyicloud, kei, rclone")]:
+    own = root / "crates/pica-cloud/src" / file
+    texts.setdefault(own.read_text().strip(), []).append(names)
 
 line = "=" * 72
 out = ["Pica has these in it. Thanks to everyone who made them.", "",

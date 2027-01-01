@@ -374,7 +374,10 @@ impl Shot {
                         || pica.movie.is_making()
                         || pica.is_fetching_video()
                         || look::is_loading();
-                    still.set(if pica.is_busy() || slow && frames == CALM {
+                    // Nor for something they'd have to do elsewhere.
+                    let waits = pica.library.status().ask.is_some();
+                    let busy = pica.is_busy() && !waits;
+                    still.set(if busy || (slow || waits) && frames == CALM {
                         0
                     } else {
                         still.get() + 1

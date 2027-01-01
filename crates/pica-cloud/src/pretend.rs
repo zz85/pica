@@ -16,6 +16,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::Mutex,
+    time::Duration,
 };
 
 /// What `library.json` says.
@@ -29,6 +30,9 @@ pub struct Library {
     pub code: String,
     /// That page, if there is one. Tests have it on this computer.
     pub page: Option<String>,
+    /// Nobody gets in before the user allows it on another device. That takes them so
+    /// many milliseconds.
+    pub locked: Option<u64>,
     /// What goes wrong while the list comes in, if anything.
     pub breaks: String,
     /// How long that takes, in milliseconds.
@@ -90,6 +94,8 @@ pub struct Pretend {
     folder: PathBuf,
     /// The code that was used to sign in.
     used: Mutex<Option<String>>,
+    /// The user has allowed it. That's forgotten with the program.
+    unlocked: Mutex<bool>,
     /// What was asked for, in order.
     log: Mutex<Vec<String>>,
     /// Held while something changes.
@@ -163,6 +169,7 @@ impl Pretend {
             door: id,
             folder: folder.to_owned(),
             used: Mutex::default(),
+            unlocked: Mutex::default(),
             log: Mutex::default(),
             changing: Mutex::default(),
             listed: Mutex::default(),
@@ -184,6 +191,9 @@ impl Pretend {
         let library = Library::load(&self.folder)?;
         if library.owner.is_empty() || !library.code.is_empty() {
             return Err(Trouble(format!("Sign in to {}, then connect again", self.name)).into());
+        }
+        if library.locked.is_some() && !*self.unlocked.lock().unwrap() {
+            return Err(Trouble(format!("{} is locked. Connect again", self.name)).into());
         }
         Ok(library)
     }
@@ -289,6 +299,20 @@ impl Service for Pretend {
         Ok(())
     }
 
+    fn unlock(&self, tell: &dyn Fn(&str)) -> Result<()> {
+        let mut unlocked = self.unlocked.lock().unwrap();
+        let library = Library::load(&self.folder)?;
+        // Nobody is asked before they've signed in.
+        let is_locked = library.code.is_empty() && !*unlocked;
+        if let Some(time) = library.locked.filter(|_| is_locked) {
+            self.log.lock().unwrap().push("unlock".into());
+            tell("Your other device asks whether to allow this. Allow it there");
+            std::thread::sleep(Duration::from_millis(time));
+            *unlocked = true;
+        }
+        Ok(())
+    }
+
     fn connect(&self) -> Result<String> {
         Ok(self.library("connect".into())?.owner)
     }
@@ -310,7 +334,7 @@ impl Service for Pretend {
         // The rest takes its time.
         let (first, rest) = new.split_at(new.len().div_ceil(2));
         arrived(first.to_vec())?;
-        std::thread::sleep(std::time::Duration::from_millis(library.slow));
+        std::thread::sleep(Duration::from_millis(library.slow));
         if !library.breaks.is_empty() {
             *last = before;
             anyhow::bail!("{}", library.breaks);
@@ -394,7 +418,7 @@ impl Service for Pretend {
         let found = library.things.into_iter();
         let found = found.filter(|(name, _)| words.contains(&name.to_lowercase()));
         for (_, photos) in found {
-            std::thread::sleep(std::time::Duration::from_millis(library.slow));
+            std::thread::sleep(Duration::from_millis(library.slow));
             arrived(photos)?;
         }
         Ok(())
@@ -431,7 +455,7 @@ impl Service for Pretend {
     /// A video comes in ten parts, and takes its time for each.
     fn download(&self, id: &str, folder: &Path, on_its_way: &OnItsWay) -> Result<Saved> {
         let library = self.library(format!("download {id}"))?;
-        let pause = std::time::Duration::from_millis(library.slow / 10);
+        let pause = Duration::from_millis(library.slow / 10);
         let photo = self.find(library, id)?;
         let mut file = partial(folder)?;
         let data = std::fs::read(self.folder.join(&photo.file))?;
@@ -461,7 +485,7 @@ impl Service for Pretend {
 
     fn clip(&self, id: &str, folder: &Path, on_its_way: &OnItsWay) -> Result<PathBuf> {
         let library = self.library(format!("clip {id}"))?;
-        std::thread::sleep(std::time::Duration::from_millis(library.slow));
+        std::thread::sleep(Duration::from_millis(library.slow));
         let clip = self.find(library, id)?.clip.context("it has no clip")?;
         let data = std::fs::read(self.folder.join(clip))?;
         ensure!(on_its_way(data.len() as u64), "stopped");

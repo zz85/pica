@@ -45,7 +45,7 @@ use crate::{
     whereabouts::Lookup,
 };
 use anyhow::{Context, Result};
-use pica_cloud::{About, Change, Kind, Service, amazon::Amazon, google::Google};
+use pica_cloud::{About, Change, Kind, Service, amazon::Amazon, google::Google, icloud::ICloud};
 use pica_edit::{Edit, Pixels, auto, looks::Preset};
 use pica_models::{THINGS, files::Model};
 use rayon::prelude::*;
@@ -106,6 +106,8 @@ pub struct Status {
     pub listing: BTreeMap<i64, u32>,
     /// What the user has to do before a cloud library can be shown.
     pub sign_in: Option<SignIn>,
+    /// What they have to do on another device of theirs. A cloud library waits for it.
+    pub ask: Option<String>,
     /// Something the user should know about.
     pub error: Option<String>,
 }
@@ -488,7 +490,11 @@ fn color_at(pixels: &Pixels, (across, down): (f64, f64)) -> [u8; 3] {
 pub fn services() -> Vec<Arc<dyn Service>> {
     let amazon = Arc::new(Amazon::default()) as Arc<dyn Service>;
     let google = Google::accounts().map(|google| Arc::new(google) as Arc<dyn Service>);
-    std::iter::once(amazon).chain(google).collect()
+    let icloud = ICloud::accounts().map(|icloud| Arc::new(icloud) as Arc<dyn Service>);
+    std::iter::once(amazon)
+        .chain(google)
+        .chain(icloud)
+        .collect()
 }
 
 impl Library {

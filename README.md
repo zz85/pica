@@ -2,7 +2,7 @@
 
 A fast photo browser and editor for large libraries on a Mac, built with Rust, wgpu and GPUI.
 
-- **Browse** folders, drives, Amazon Photos and Google Photos in one place, from a single photo to 90,000 on screen
+- **Browse** folders, drives, Amazon Photos, Google Photos and iCloud Photos in one place, from a single photo to 90,000 on screen
 - **Know** where each photo is. The same one in several places, or in a smaller version, is shown once
 - **Look** at them as squares, as whole photos in rows, or by event, which Pica finds by time and place
 - **Travel** along a timeline that works like a map: from the best photos of each year down to every single minute
@@ -49,6 +49,7 @@ Cloud libraries appear in the sidebar with their albums, people, places and favo
 
 - **Amazon Photos**: install its desktop app and sign in there, then click **Amazon Photos** in Pica. macOS asks whether Pica may use that sign-in.
 - **Google Photos**: click **Google Photos** in Pica and sign in on Google's page, which opens there. Pica doesn't see your password. Passkeys and security keys don't work in there; for those, or if Google refuses, click **Use My Browser…** and follow the steps. Google has no official way in, so Pica talks to it like its Android app does, and Google can end that any day. Uploads count towards your storage. For more accounts, click **Another Google Account…**.
+- **iCloud Photos**: click **iCloud Photos** in Pica, sign in on Apple's page, which opens there, and choose **Keep me signed in**. Pica doesn't see your password. Now and then, Apple wants you to sign in again. With [Advanced Data Protection](https://support.apple.com/108756), your iPhone or another device asks whether to allow it, which counts for about an hour, and **Access iCloud Data on the Web** has to be on. Apple has no official way in, so Pica does what icloud.com does, and Apple can end that any day. You can look at a Shared Library, but not change it, and accounts from mainland China don't work.
 - **Google Photos, without signing in**: order an export at [Google Takeout](https://takeout.google.com), unpack it, and open the folder in Pica.
 
 **What's in photos**: Pica can find things, similar photos and anything you describe, and write captions. That needs two models, which it only downloads after you click **Set Up…**: 690 MB from the page of things (`G`), and 1.5 GB more for captions (`D`). Photos never leave your Mac for it.
@@ -146,5 +147,7 @@ Pica is under the [MIT license](LICENSE). What it's built from has its own, whic
 Names of places come from [GeoNames](https://www.geonames.org), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). `crates/pica-library/data/pack-places.py` shortens their list for Pica.
 
 How to talk to Google Photos comes from [gotohp](https://github.com/xob0t/gotohp) and [google_photos_mobile_client](https://github.com/xob0t/google_photos_mobile_client) by xob0t, under the [MIT license](crates/pica-cloud/src/google/LICENSE-xob0t).
+
+How to talk to iCloud Photos comes from [icloudpd](https://github.com/icloud-photos-downloader/icloud_photos_downloader), [pyicloud](https://github.com/timlaing/pyicloud), [kei](https://github.com/rhoopr/kei) and [rclone](https://github.com/rclone/rclone), under the [MIT license](crates/pica-cloud/src/icloud/LICENSE-others).
 
 What's in photos is known by [SigLIP 2](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX) by Google, under the Apache License 2.0, and captions are written by [LFM3-VL-2B](https://huggingface.co/onnx-community/LFM3-VL-2B-ONNX) by Liquid AI, under the LFM Open License 1.0. Faces are found and told apart by [InsightFace](https://github.com/deepinsight/insightface)'s buffalo_l, in the form that [Immich](https://huggingface.co/immich-app/buffalo_l) uses. Its makers only allow research with it that isn't commercial. None of the three is part of Pica. What ordinary photos have in common was measured on [COCO](https://cocodataset.org), and how well people are told apart on [Labeled Faces in the Wild](https://people.cs.umass.edu/~elm/papers/lfw.pdf).

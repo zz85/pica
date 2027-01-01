@@ -65,8 +65,12 @@ pub fn open(path: &Path, owner: &str, format: &Format) -> Result<Connection> {
 fn try_open(path: &Path, owner: &str, format: &Format) -> Result<Option<Connection>> {
     let mut db = Connection::open(path)?;
     db.busy_timeout(Duration::from_secs(10))?;
+    // IDs have no order, so a page of a list changes the file in hundreds of places.
+    // Most of these change again soon, which is why it's only brought up to date after
+    // 64 MB. That halves the time for a first list of a few hundred thousand photos.
     db.execute_batch(
-        "PRAGMA trusted_schema=OFF; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
+        "PRAGMA trusted_schema=OFF; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+         PRAGMA wal_autocheckpoint=16384;",
     )?;
     let app: i32 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
     let empty = "SELECT COUNT(*)=0 FROM sqlite_schema";

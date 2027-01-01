@@ -1152,3 +1152,49 @@ fn an_account_is_only_connected_once() {
     assert_eq!(status.sources.len(), 1);
     assert_eq!(status.sources[0].door.as_deref(), Some("google-2"));
 }
+
+#[test]
+fn a_locked_library_only_asks_while_the_user_is_there() {
+    let temp = Temp::new("cloud-locked");
+    let dir = temp.folder("library");
+    let mut icloud = Cloud::new(&temp, "icloud", "iCloud Photos");
+    picture(&icloud.original("one"), 60, 1);
+    icloud.add("one", 1, Photo::default());
+    (icloud.library.owner, icloud.library.code) = ("me".into(), "secret".into());
+    icloud.library.locked = Some(300);
+    icloud.save();
+    let asks = |cloud: &Cloud| {
+        let log = cloud.service.log();
+        log.iter().filter(|call| *call == "unlock").count()
+    };
+    let library = open_with(&[&icloud], &dir);
+    library.connect("icloud");
+    wait("where to sign in", || library.status().sign_in);
+    library.sign_in("icloud", "secret".into());
+    let words = wait("what to do elsewhere", || library.status().ask);
+    assert!(words.contains("Allow it there"), "{words}");
+    assert!(library.status().sign_in.is_none());
+    settled(&library, "the photo", |view, status| {
+        view.photos.len() == 1 && status.ask.is_none()
+    });
+    assert_eq!(asks(&icloud), 1);
+    drop(library);
+
+    // The next day, it's locked again. The photos are still there, and nobody is asked
+    // before they want to go on.
+    let again = Cloud {
+        service: Arc::new(Pretend::new("icloud", "iCloud Photos", &icloud.home)),
+        ..icloud
+    };
+    let library = open_with(&[&again], &dir);
+    let status = settled(&library, "the trouble", |_, status| {
+        source(status, "icloud").trouble.is_some()
+    });
+    assert!(!is_online(&status, "icloud") && status.sources[0].photos == 1);
+    assert_eq!(asks(&again), 0);
+    library.connect("icloud");
+    settled(&library, "another go", |_, status| {
+        is_online(status, "icloud")
+    });
+    assert_eq!(asks(&again), 1);
+}

@@ -10,6 +10,7 @@ use crate::{
     Stop,
     http::{self, Body, Headers, retry_delay},
     session::{Attempt, Grant, Secret, SignIn, SignInError, code},
+    store::Store,
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -19,9 +20,6 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use zeroize::Zeroizing;
-
-#[cfg(target_os = "macos")]
-use crate::keychain::{OURS, one_at_a_time};
 
 /// Google's page for adding an account to a phone.
 pub const PAGE: &str = "https://accounts.google.com/EmbeddedSetup";
@@ -35,15 +33,6 @@ const PLAY_SIGNATURE: &str = "38918a453d07199354f8b19af05ec6562ced5788";
 const PLAY_VERSION: &str = "240913000";
 const SCOPE: &str = "oauth2:openid https://www.googleapis.com/auth/mobileapps.native \
      https://www.googleapis.com/auth/photos.native";
-
-/// Where the sign-in is kept.
-pub trait Store: Send + Sync {
-    fn load(&self) -> io::Result<Option<Secret>>;
-    fn save(&self, secret: &Secret) -> io::Result<()>;
-    /// Whether there is one, without looking at it.
-    fn has(&self) -> bool;
-    fn forget(&self) -> io::Result<()>;
-}
 
 pub struct PhoneSignIn(pub Arc<dyn Store>);
 
@@ -289,32 +278,6 @@ impl SignIn for PhoneSignIn {
 
     fn unavailable(&self, why: &str) -> String {
         format!("Can't reach Google's sign-in: {why}")
-    }
-}
-
-/// The one of our sign-ins in the Keychain that's called this.
-#[cfg(target_os = "macos")]
-pub struct Keychain(pub &'static str);
-
-#[cfg(target_os = "macos")]
-impl Store for Keychain {
-    fn load(&self) -> io::Result<Option<Secret>> {
-        let _reading = one_at_a_time();
-        Ok(OURS.read(self.0)?)
-    }
-
-    fn save(&self, secret: &Secret) -> io::Result<()> {
-        let _reading = one_at_a_time();
-        Ok(OURS.save(self.0, secret)?)
-    }
-
-    fn has(&self) -> bool {
-        OURS.has(self.0)
-    }
-
-    fn forget(&self) -> io::Result<()> {
-        let _reading = one_at_a_time();
-        Ok(OURS.forget(self.0)?)
     }
 }
 

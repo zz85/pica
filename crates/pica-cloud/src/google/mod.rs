@@ -17,13 +17,15 @@ mod wire;
 
 use crate::{
     About, Album, Arrived, Change, Kind, Listing, OnItsWay, Outcome, Saved, Service, Size, Upload,
-    Uploaded, in_batches, keep, motion, partial, session::Session,
+    Uploaded, in_batches, keep, motion, partial,
+    session::Session,
+    store::{Memory, Store},
 };
 use anyhow::{Context, Result, bail, ensure};
 use api::{Api, ToSend};
 use items::Entry;
 use mirror::Mirror;
-use sign_in::{PhoneSignIn, Store};
+use sign_in::PhoneSignIn;
 use std::{
     collections::HashSet,
     io::Read,
@@ -31,7 +33,6 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use zeroize::Zeroizing;
 
 const NAME: &str = "Google Photos";
 /// One for each account that can be connected, and what its sign-in is called in the
@@ -63,36 +64,12 @@ pub struct Google {
     notes: Mutex<Option<(PathBuf, String)>>,
 }
 
-/// A sign-in that's forgotten with the program.
-#[derive(Default)]
-struct Memory(Mutex<Option<Zeroizing<String>>>);
-
-impl Store for Memory {
-    fn load(&self) -> std::io::Result<Option<Zeroizing<String>>> {
-        Ok(self.0.lock().unwrap().clone())
-    }
-
-    fn save(&self, secret: &Zeroizing<String>) -> std::io::Result<()> {
-        *self.0.lock().unwrap() = Some(secret.clone());
-        Ok(())
-    }
-
-    fn has(&self) -> bool {
-        self.0.lock().unwrap().is_some()
-    }
-
-    fn forget(&self) -> std::io::Result<()> {
-        *self.0.lock().unwrap() = None;
-        Ok(())
-    }
-}
-
 impl Google {
     /// As many as there can be accounts. Nobody is signed in to most of them.
     pub fn accounts() -> impl Iterator<Item = Self> {
         DOORS.into_iter().map(|(door, _item)| {
             #[cfg(target_os = "macos")]
-            let store = Arc::new(sign_in::Keychain(_item));
+            let store = Arc::new(crate::store::Keychain(_item));
             #[cfg(not(target_os = "macos"))]
             let store = Arc::<Memory>::default();
             Self::new(door, store)

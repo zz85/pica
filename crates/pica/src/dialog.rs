@@ -146,7 +146,7 @@ impl Pica {
                     true => "Paste and Sign In",
                     false => "Sign In…",
                 };
-                ("Sign in to Google Photos".into(), yes)
+                (self.sign_in_title(), yes)
             }
             Dialog::Album(choice) => {
                 let photos = crate::text::photos(choice.photos());

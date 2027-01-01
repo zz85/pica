@@ -160,6 +160,7 @@ impl Headers {
 pub enum Body<'a> {
     Empty,
     Json(&'a str),
+    Text(&'a str),
     Form(&'a str),
     Protobuf(&'a [u8]),
     /// So many bytes of a file.
@@ -196,6 +197,10 @@ pub fn send<'a>(
     let (body, kind) = match body {
         Body::Empty => (None, None),
         Body::Json(text) => (Some(text.to_owned().into()), Some("application/json")),
+        Body::Text(text) => {
+            let kind = "text/plain;charset=UTF-8";
+            (Some(text.to_owned().into()), Some(kind))
+        }
         Body::Form(text) => {
             let kind = "application/x-www-form-urlencoded";
             (Some(text.to_owned().into()), Some(kind))
@@ -241,6 +246,12 @@ impl Incoming<'_> {
     pub fn header(&self, name: &str) -> &str {
         let value = self.response.headers().get(name);
         value.and_then(|v| v.to_str().ok()).unwrap_or_default()
+    }
+
+    /// What every header with this name says.
+    pub fn all(&self, name: &str) -> impl Iterator<Item = &str> {
+        let values = self.response.headers().get_all(name).into_iter();
+        values.filter_map(|value| value.to_str().ok())
     }
 
     /// The next part of the body. Empty at the end.

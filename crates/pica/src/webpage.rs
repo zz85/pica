@@ -1,10 +1,10 @@
-//! Google's own page for signing in, in a sheet over Pica's window.
+//! A company's own page for signing in, in a sheet over Pica's window.
 //!
-//! Google asks for the password, and WebKit shows that page in a process of its
-//! own. Pica adds nothing to the page and doesn't look into it. What it knows is
-//! the address, which is always on screen, and the one cookie that a sign-in ends
-//! with. Everything else is forgotten when the sheet closes, because nothing of it
-//! is ever on the disk.
+//! The page asks for the password, and WebKit shows it in a process of its own.
+//! Pica adds nothing to the page and doesn't look into it. What it knows is the
+//! address, which is always on screen, and the cookies that a sign-in ends with.
+//! Everything else is forgotten when the sheet closes, because nothing of it is ever
+//! on the disk.
 //!
 //! The view says what it is: WebKit on macOS. Google doesn't want anything to
 //! sign in under the name of another browser, and may turn away this one. Then
@@ -37,25 +37,60 @@ use std::{
     ptr::NonNull,
 };
 
-/// What a finished sign-in leaves behind.
-const COOKIE: &str = "oauth_token";
 const WIDTH: f64 = 460.0;
 const HEIGHT: f64 = 720.0;
 /// The address above the page, and what's said below it.
 const TOP: f64 = 36.0;
 const BOTTOM: f64 = 104.0;
 
-const ABOUT: &str = "Only Google sees your password. Pica gets a sign-in that could open your \
-     whole Google account. It uses that for photos only, and keeps it in this Mac's Keychain.";
+/// One whose page it can be.
+#[derive(Debug)]
+pub struct Site {
+    pub company: &'static str,
+    /// What's said below the page.
+    about: &'static str,
+    /// Whether all of the page may come from this host.
+    is_home: fn(&str) -> bool,
+    /// Who parts of it may come from, such as the question whether it's a person.
+    parts: &'static [&'static str],
+    /// What the address says about how it's going. Nothing else is known.
+    trouble: fn(&str) -> Option<&'static str>,
+    /// Ends the sign-in.
+    cookie: &'static str,
+    /// Who else gets cookies that are necessary, if one isn't enough.
+    others: Option<&'static str>,
+}
+
+pub static GOOGLE: Site = Site {
+    company: "Google",
+    about: "Only Google sees your password. Pica gets a sign-in that could open your whole \
+         Google account. It uses that for photos only, and keeps it in this Mac's Keychain.",
+    is_home: is_google,
+    parts: &["google.com", "youtube.com"],
+    trouble: trouble_at_google,
+    cookie: "oauth_token",
+    others: None,
+};
+
+pub static APPLE: Site = Site {
+    company: "Apple",
+    about: "Only Apple sees your password. Choose “Keep me signed in”. Pica gets a sign-in that \
+         could open all of your iCloud. It uses that for photos only, and keeps it in this Mac's \
+         Keychain.",
+    is_home: |host| matches!(host, "www.icloud.com" | "idmsa.apple.com"),
+    parts: &["apple.com", "icloud.com", "cdn-apple.com"],
+    trouble: |_| None,
+    cookie: "X-APPLE-WEBAUTH-TOKEN",
+    others: Some("setup.icloud.com"),
+};
+
 const REFUSED: &str = "Google doesn't let this account sign in here. Your browser can do it.";
 const NO_PASSKEYS: &str = "Passkeys and security keys don't work in here. Choose “Try another way”, \
      or use your browser.";
-const ELSEWHERE: &str = "This account signs in on a page that isn't Google's. Use your browser \
-     for it.";
 
 /// What came of it.
 pub enum Outcome {
-    /// The value of the cookie.
+    /// The value of the cookie, or all of them.
     SignedIn(String),
     Cancelled,
     /// The user would rather do it in a browser.
@@ -71,13 +106,8 @@ enum Way {
     Nowhere,
 }
 
-/// Whether it's Google's sign-in, which also passes by its addresses in other
-/// countries and YouTube's.
-fn is_sign_in(scheme: &str, host: &str) -> bool {
-    // Tests have a page of their own on this computer.
-    if cfg!(feature = "shot") && (scheme, host) == ("http", "127.0.0.1") {
-        return true;
-    }
+/// Google's sign-in also passes by its addresses in other countries and YouTube's.
+fn is_google(host: &str) -> bool {
     let is_country = |end: &str| {
         let end = end
             .strip_prefix("co.")
@@ -86,36 +116,80 @@ fn is_sign_in(scheme: &str, host: &str) -> bool {
         end == "com" || end.len() == 2 && end.bytes().all(|b| b.is_ascii_lowercase())
     };
     let google = host.strip_prefix("accounts.google.");
-    scheme == "https" && (host == "accounts.youtube.com" || google.is_some_and(is_country))
+    host == "accounts.youtube.com" || google.is_some_and(is_country)
 }
 
-/// `whole` if it's about the whole page rather than a part of it, and `asked` if
-/// the user has clicked a link.
-fn way(scheme: &str, host: &str, whole: bool, asked: bool) -> Way {
-    let of_google = |name: &str| host == name || host.ends_with(&format!(".{name}"));
-    match scheme {
-        _ if is_sign_in(scheme, host) => Way::Here,
-        // Parts of the page, such as the question whether it's a person.
-        "about" if !whole => Way::Here,
-        "https" if !whole && ["google.com", "youtube.com"].into_iter().any(of_google) => Way::Here,
-        "https" if asked => Way::Out,
-        _ => Way::Nowhere,
+fn trouble_at_google(path: &str) -> Option<&'static str> {
+    if path.ends_with("/rejected") {
+        return Some(REFUSED);
     }
+    let asks = |how: &str| path.contains(&format!("/challenge/{how}"));
+    (asks("pk") || asks("sk")).then_some(NO_PASSKEYS)
+}
+
+/// Tests have pages of their own on this computer.
+fn is_test(scheme: &str, host: &str) -> bool {
+    cfg!(feature = "shot") && (scheme, host) == ("http", "127.0.0.1")
+}
+
+impl Site {
+    /// Whose page is at this address, if that can be shown here.
+    pub fn at(address: &str) -> Option<&'static Self> {
+        let url = NSURL::URLWithString(&NSString::from_str(address))?;
+        let (scheme, host, path) = parts(&url);
+        if is_test(&scheme, &host) {
+            return Some(match path.starts_with("/photos") {
+                true => &APPLE,
+                false => &GOOGLE,
+            });
+        }
+        let mut all = [&GOOGLE, &APPLE].into_iter();
+        all.find(|site| scheme == "https" && (site.is_home)(&host))
+    }
+
+    /// `whole` if it's about the whole page rather than a part of it, and `asked` if
+    /// the user has clicked a link.
+    fn way(&self, scheme: &str, host: &str, whole: bool, asked: bool) -> Way {
+        let is_of = |name: &&str| host == *name || host.ends_with(&format!(".{name}"));
+        match scheme {
+            _ if is_test(scheme, host) => Way::Here,
+            "https" if (self.is_home)(host) => Way::Here,
+            "about" if !whole => Way::Here,
+            "https" if !whole && self.parts.iter().any(is_of) => Way::Here,
+            "https" if asked => Way::Out,
+            _ => Way::Nowhere,
+        }
+    }
+
+    /// What a finished sign-in leaves behind for the page at this host: the value of the
+    /// one cookie, or all that are necessary.
+    fn find(&self, host: &str, cookies: &[Cookie]) -> Option<String> {
+        let here = |cookie: &&Cookie| belongs(&cookie.domain, host);
+        let is_it = |cookie: &&Cookie| cookie.name == self.cookie && !cookie.value.is_empty();
+        let found = cookies.iter().filter(here).find(is_it)?;
+        let Some(other) = self.others else {
+            return Some(found.value.clone());
+        };
+        let wanted = cookies.iter();
+        let wanted = wanted.filter(|cookie| here(cookie) || belongs(&cookie.domain, other));
+        let mut all: Vec<String> = wanted
+            .map(|cookie| format!("{}={}", cookie.name, cookie.value))
+            .collect();
+        all.sort();
+        Some(all.join("; "))
+    }
+}
+
+struct Cookie {
+    name: String,
+    value: String,
+    domain: String,
 }
 
 /// Whether a cookie of a domain belongs to the page at this host.
 fn belongs(domain: &str, host: &str) -> bool {
     let domain = domain.trim_start_matches('.');
     host == domain || host.ends_with(&format!(".{domain}")) && domain.contains('.')
-}
-
-/// What the address says about how it's going. Nothing else is known.
-fn trouble(path: &str) -> Option<&'static str> {
-    if path.ends_with("/rejected") {
-        return Some(REFUSED);
-    }
-    let asks = |how: &str| path.contains(&format!("/challenge/{how}"));
-    (asks("pk") || asks("sk")).then_some(NO_PASSKEYS)
 }
 
 /// Scheme, host and path.
@@ -125,16 +199,8 @@ fn parts(url: &NSURL) -> (String, String, String) {
     (lower(url.scheme()), lower(url.host()), text(url.path()))
 }
 
-/// Whether a service's page for signing in can be shown here.
-pub fn can_show(address: &str) -> bool {
-    let url = NSURL::URLWithString(&NSString::from_str(address));
-    url.is_some_and(|url| {
-        let (scheme, host, _) = parts(&url);
-        is_sign_in(&scheme, &host)
-    })
-}
-
 struct Ivars {
+    site: &'static Site,
     tell: UnboundedSender<Outcome>,
     /// It's told once.
     is_over: Cell<bool>,
@@ -172,7 +238,8 @@ define_class!(
             // SAFETY: it's called on the main thread, as is all of this.
             if let Some(url) = unsafe { web.URL() } {
                 let (_, host, path) = parts(&url);
-                self.say(trouble(&path).unwrap_or(ABOUT));
+                let site = self.ivars().site;
+                self.say((site.trouble)(&path).unwrap_or(site.about));
                 self.show_address(&host);
             }
         }
@@ -182,7 +249,9 @@ define_class!(
             // Stopping a page on its way to somewhere else counts as an error, too.
             let is_stopped = error.code() == 102 || error.code() == -999;
             if !is_stopped {
-                self.say(&format!("Can't open Google's page. {}", error.localizedDescription()));
+                let company = self.ivars().site.company;
+                let why = error.localizedDescription();
+                self.say(&format!("Can't open {company}'s page. {why}"));
             }
         }
     }
@@ -216,8 +285,13 @@ define_class!(
 );
 
 impl Keeper {
-    fn new(tell: UnboundedSender<Outcome>, mtm: MainThreadMarker) -> Retained<Self> {
+    fn new(
+        site: &'static Site,
+        tell: UnboundedSender<Outcome>,
+        mtm: MainThreadMarker,
+    ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
+            site,
             tell,
             is_over: Cell::new(false),
             address: OnceCell::new(),
@@ -258,14 +332,18 @@ impl Keeper {
         // Without a frame, it wants a window of its own.
         let is_new = frame.is_none();
         let asked = is_new || kind == WKNavigationType::LinkActivated;
-        let way = match way(&scheme, &host, frame.unwrap_or(true), asked) {
+        let site = self.ivars().site;
+        let way = match site.way(&scheme, &host, frame.unwrap_or(true), asked) {
             Way::Here if is_new => Way::Out,
             way => way,
         };
         match way {
             Way::Here => {}
             Way::Out => open_in_browser(&url),
-            Way::Nowhere if frame == Some(true) => self.say(ELSEWHERE),
+            Way::Nowhere if frame == Some(true) => self.say(&format!(
+                "This account signs in on a page that isn't {}'s. Use your browser for it.",
+                site.company
+            )),
             Way::Nowhere => {}
         }
         way
@@ -376,8 +454,9 @@ impl Page {
         tell: UnboundedSender<Outcome>,
     ) -> Option<Self> {
         let mtm = MainThreadMarker::new()?;
+        let site = Site::at(address)?;
         let url = NSURL::URLWithString(&NSString::from_str(address))?;
-        let keeper = Keeper::new(tell, mtm);
+        let keeper = Keeper::new(site, tell, mtm);
         // As high as there's room for.
         let room = over
             .as_ref()
@@ -395,6 +474,8 @@ impl Page {
             setup
                 .preferences()
                 .setJavaScriptCanOpenWindowsAutomatically(false);
+            #[cfg(feature = "shot")]
+            look::keep_quiet(&setup.preferences());
             let area = NSRect::new(
                 NSPoint::new(0.0, BOTTOM),
                 NSSize::new(size.width, size.height - TOP - BOTTOM),
@@ -407,14 +488,14 @@ impl Page {
             (web, store)
         };
         let content = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::ZERO, size));
-        let address = words("Opening Google's page…", mtm);
+        let address = words(&format!("Opening {}'s page…", site.company), mtm);
         address.setAlignment(NSTextAlignment::Center);
         address.setFont(Some(&NSFont::boldSystemFontOfSize(12.0)));
         address.setFrame(NSRect::new(
             NSPoint::new(16.0, size.height - TOP + 9.0),
             NSSize::new(size.width - 32.0, 17.0),
         ));
-        let about = words(ABOUT, mtm);
+        let about = words(site.about, mtm);
         about.setTextColor(Some(&NSColor::secondaryLabelColor()));
         about.setFont(Some(&NSFont::systemFontOfSize(11.0)));
         about.setFrame(NSRect::new(
@@ -463,7 +544,7 @@ impl Page {
 }
 
 impl Page {
-    /// Ends this if the cookie is there. WebKit doesn't always say when it comes, and
+    /// Ends this if the cookies are there. WebKit doesn't always say when it comes, and
     /// the page goes on loading after that, so this has to be asked now and then.
     pub fn look_for_token(&self) {
         // SAFETY: on the main thread, as is all of this.
@@ -473,12 +554,14 @@ impl Page {
         let found = RcBlock::new(move |all: NonNull<NSArray<NSHTTPCookie>>| {
             // SAFETY: WebKit hands it over for as long as this takes.
             let all = unsafe { all.as_ref() };
-            let mine = all.iter().find(|cookie| {
-                cookie.name().to_string() == COOKIE && belongs(&cookie.domain().to_string(), &host)
-            });
-            let value = mine.map(|cookie| cookie.value().to_string());
-            if let Some(value) = value.filter(|value| !value.is_empty()) {
-                keeper.finish(Outcome::SignedIn(value));
+            let read = |cookie: Retained<NSHTTPCookie>| Cookie {
+                name: cookie.name().to_string(),
+                value: cookie.value().to_string(),
+                domain: cookie.domain().to_string(),
+            };
+            let all: Vec<Cookie> = all.iter().map(read).collect();
+            if let Some(found) = keeper.ivars().site.find(&host, &all) {
+                keeper.finish(Outcome::SignedIn(found));
             }
         });
         // SAFETY: the answer comes on the main thread, too.
@@ -517,11 +600,22 @@ pub mod look {
     use image::{RgbaImage, imageops};
     use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
     use objc2_foundation::NSDictionary;
+    use objc2_web_kit::WKPreferences;
     use std::cell::RefCell;
 
     thread_local! {
         static OPEN: RefCell<Option<(Retained<Sheet>, Retained<WKWebView>)>> =
             const { RefCell::new(None) };
+    }
+
+    /// Signing in to Apple can also happen in a window of macOS. Nobody would see who wants
+    /// that, or why.
+    pub fn keep_quiet(preferences: &WKPreferences) {
+        let setter = sel!(_setExtensibleSSOEnabled:);
+        if preferences.respondsToSelector(setter) {
+            // SAFETY: it's there, and takes a yes or no.
+            unsafe { msg_send![preferences, _setExtensibleSSOEnabled: false] }
+        }
     }
 
     pub fn opened(page: &Page) {
@@ -605,13 +699,15 @@ pub mod look {
 mod tests {
     use super::*;
 
+    /// Where a page's own address leads.
+    fn page(site: &Site, address: &str) -> Way {
+        let (scheme, rest) = address.split_once("://").unwrap();
+        let host = rest.split('/').next().unwrap();
+        site.way(scheme, host, true, false)
+    }
+
     #[test]
     fn only_googles_sign_in_opens_here() {
-        let page = |address: &str| {
-            let (scheme, rest) = address.split_once("://").unwrap();
-            let host = rest.split('/').next().unwrap();
-            way(scheme, host, true, false)
-        };
         for address in [
             "https://accounts.google.com/EmbeddedSetup",
             "https://accounts.google.de/accounts/SetSID",
@@ -619,7 +715,7 @@ mod tests {
             "https://accounts.google.com.sg/accounts/SetSID",
             "https://accounts.youtube.com/accounts/SetSID",
         ] {
-            assert_eq!(page(address), Way::Here, "{address}");
+            assert_eq!(page(&GOOGLE, address), Way::Here, "{address}");
         }
         for address in [
             "http://accounts.google.com/EmbeddedSetup",
@@ -628,13 +724,15 @@ mod tests {
             "https://accounts.google./EmbeddedSetup",
             "https://accounts-google.com/EmbeddedSetup",
             "https://myaccount.google.com/",
+            "https://www.icloud.com/photos/",
             "https://sso.example.org/saml",
             "file:///etc/passwd",
             "about://blank",
         ] {
-            assert_eq!(page(address), Way::Nowhere, "{address}");
+            assert_eq!(page(&GOOGLE, address), Way::Nowhere, "{address}");
         }
         // Help opens in the browser, but only after a click.
+        let way = |scheme, host, whole, asked| GOOGLE.way(scheme, host, whole, asked);
         assert_eq!(way("https", "support.google.com", true, true), Way::Out);
         assert_eq!(way("mailto", "", true, true), Way::Nowhere);
         // Parts of the page can come from elsewhere at Google.
@@ -642,11 +740,40 @@ mod tests {
         assert_eq!(way("about", "", false, false), Way::Here);
         assert_eq!(way("https", "example.org", false, false), Way::Nowhere);
 
-        assert!(can_show("https://accounts.google.com/EmbeddedSetup"));
-        assert!(!can_show(
-            "https://accounts.google.com@example.org/EmbeddedSetup"
-        ));
-        assert!(!can_show("https://example.com/sign-in") && !can_show(""));
+        let company = |address| Site::at(address).map(|site| site.company);
+        let google = "https://accounts.google.com/EmbeddedSetup";
+        assert_eq!(company(google), Some("Google"));
+        for other in [
+            "https://accounts.google.com@example.org/EmbeddedSetup",
+            "https://example.com/sign-in",
+            "",
+        ] {
+            assert_eq!(company(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn only_apples_sign_in_opens_here() {
+        let photos = "https://www.icloud.com/photos/";
+        assert_eq!(Site::at(photos).unwrap().company, "Apple");
+        assert_eq!(page(&APPLE, photos), Way::Here);
+        for address in [
+            "http://www.icloud.com/photos/",
+            "https://www.icloud.com.example.org/",
+            "https://accounts.google.com/",
+            "https://www.apple.com/",
+        ] {
+            assert_eq!(page(&APPLE, address), Way::Nowhere, "{address}");
+        }
+        // The form is a part of it, from elsewhere at Apple.
+        let way = |host, asked| APPLE.way("https", host, false, asked);
+        assert_eq!(way("idmsa.apple.com", false), Way::Here);
+        assert_eq!(way("appleid.cdn-apple.com", false), Way::Here);
+        assert_eq!(way("apple.com.example.org", false), Way::Nowhere);
+        assert_eq!(
+            APPLE.way("https", "support.apple.com", true, true),
+            Way::Out
+        );
     }
 
     #[test]
@@ -665,7 +792,41 @@ mod tests {
     }
 
     #[test]
+    fn a_sign_in_ends_with_its_cookies() {
+        let cookies = |all: &[(&str, &str, &str)]| -> Vec<Cookie> {
+            let cookie = |(name, value, domain): &(&str, &str, &str)| Cookie {
+                name: (*name).into(),
+                value: (*value).into(),
+                domain: (*domain).into(),
+            };
+            all.iter().map(cookie).collect()
+        };
+        let google = "accounts.google.com";
+        let mut all = vec![("other", "1", ".google.com"), ("oauth_token", "", google)];
+        assert_eq!(GOOGLE.find(google, &cookies(&all)), None);
+        all.push(("oauth_token", "x", "example.org"));
+        assert_eq!(GOOGLE.find(google, &cookies(&all)), None);
+        all.push(("oauth_token", "y", google));
+        assert_eq!(GOOGLE.find(google, &cookies(&all)).unwrap(), "y");
+
+        let apple = "www.icloud.com";
+        let mut all = vec![
+            ("b", "2", ".icloud.com"),
+            ("a", "1", "setup.icloud.com"),
+            ("c", "3", "www.icloud.com"),
+            ("theirs", "4", "idmsa.apple.com"),
+        ];
+        assert_eq!(APPLE.find(apple, &cookies(&all)), None);
+        all.push(("X-APPLE-WEBAUTH-TOKEN", "\"v=1:t=x\"", ".icloud.com"));
+        assert_eq!(
+            APPLE.find(apple, &cookies(&all)).unwrap(),
+            "X-APPLE-WEBAUTH-TOKEN=\"v=1:t=x\"; a=1; b=2; c=3"
+        );
+    }
+
+    #[test]
     fn the_address_tells_what_goes_wrong() {
+        let trouble = GOOGLE.trouble;
         assert_eq!(trouble("/v3/signin/rejected"), Some(REFUSED));
         assert_eq!(
             trouble("/v3/signin/challenge/pk/presend"),

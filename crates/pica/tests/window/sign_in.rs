@@ -9,6 +9,8 @@ use std::{
 };
 
 const TOKEN: &str = "oauth2_4/only-pretend";
+/// The cookie that ends signing in to Apple.
+const APPLES: &str = "X-APPLE-WEBAUTH-TOKEN";
 const PURPLE: [u8; 3] = [120, 40, 140];
 
 /// What the page was asked for.
@@ -39,6 +41,22 @@ impl Site {
             }
         });
         Self { address, asked }
+    }
+
+    /// The same for Apple, where all cookies count.
+    fn apple(next: &'static str, name: &str, locked: Option<u64>) -> (Self, Desk) {
+        let site = Self::new(next);
+        let address = site.address.replace("/EmbeddedSetup", "/photos/");
+        let icloud = pretend::Library {
+            owner: "me".into(),
+            code: format!("{APPLES}=\"a=b\"; also=1; visitor=7"),
+            page: Some(address),
+            locked,
+            photos: vec![photo("red", 4)],
+            ..pretend::Library::default()
+        };
+        let desk = Desk::with_clouds(name, &[("icloud", &icloud, &[("red.png", RED, 600)])]);
+        (site, desk)
     }
 
     fn asked(&self) -> Vec<Asked> {
@@ -76,6 +94,19 @@ fn answer(mut stream: TcpStream, next: &str, log: &Mutex<Vec<Asked>>) {
         }
     }
     let (status, headers, script) = match &*path {
+        // Apple's stays where it is, and something in it signs in.
+        "/photos/" => (
+            "200 OK",
+            "Set-Cookie: visitor=7; Path=/\r\n".into(),
+            format!("setTimeout(() => fetch('{next}'), 200)"),
+        ),
+        "/accountLogin" => (
+            "200 OK",
+            format!(
+                "Set-Cookie: {APPLES}=\"a=b\"; Path=/; HttpOnly\r\nSet-Cookie: also=1; Path=/\r\n"
+            ),
+            String::new(),
+        ),
         "/EmbeddedSetup" => (
             "302 Found",
             "Location: /v3/signin/identifier\r\nSet-Cookie: visitor=7; Path=/; HttpOnly\r\n".into(),
@@ -212,4 +243,45 @@ fn the_users_browser_helps_when_the_page_refuses() {
         .into_iter()
         .filter(|asked| asked.path == "/consent");
     assert_eq!(visits.count(), 3);
+}
+
+#[test]
+fn apples_page_signs_in_with_all_its_cookies() {
+    let (site, desk) = Site::apple("/accountLogin", "sign-in-apple", None);
+    let (output, picture) = desk.run("cmd-shift-i wait:3");
+    let picture = image::open(picture).unwrap().to_rgba8();
+    assert_eq!(name(at(&picture, PHOTOS[0])), "red");
+    let paths: Vec<String> = site.asked().into_iter().map(|asked| asked.path).collect();
+    assert!(
+        ["/photos/", "/accountLogin"]
+            .iter()
+            .all(|path| paths.contains(&path.to_string()))
+    );
+    assert!(!holds(&desk.dir.join("library"), APPLES));
+    for said in [output.stdout, output.stderr] {
+        assert!(!String::from_utf8_lossy(&said).contains(APPLES));
+    }
+
+    // The same with what's copied from a browser.
+    let (_site, desk) = Site::apple("/nothing", "sign-in-apple-by-hand", None);
+    let copied = format!("copied:{APPLES}=\"a=b\";also=1;visitor=7");
+    let mut icloud = pretend::Library::load(&desk.dir.join("icloud")).unwrap();
+    icloud.code = copied.strip_prefix("copied:").unwrap().into();
+    icloud.save(&desk.dir.join("icloud")).unwrap();
+    let steps = format!("{CONNECT} wait:1 page:Use {copied} cmd-v");
+    assert_eq!(desk.colors(&steps, PHOTOS), "red");
+}
+
+#[test]
+fn what_to_do_on_another_device_is_said_until_its_done() {
+    let (_site, desk) = Site::apple("/accountLogin", "sign-in-locked", Some(4000));
+    // Where that it's signed in would be too short to reach.
+    let words = |picture: &RgbaImage| has_words(picture, 600, 818, 100, 24);
+    let waiting = desk.after(&format!("{CONNECT} wait:2 now:"));
+    assert!(words(&waiting), "it doesn't say that it waits");
+    assert_eq!(name(at(&waiting, PHOTOS[0])), "nothing");
+    let (_site, desk) = Site::apple("/accountLogin", "sign-in-unlocked", Some(1000));
+    let done = desk.after(&format!("{CONNECT} wait:2"));
+    assert_eq!(name(at(&done, PHOTOS[0])), "red");
+    assert!(!words(&done));
 }

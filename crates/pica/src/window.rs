@@ -62,6 +62,7 @@ actions!(
         LookAtFolder,
         ConnectAmazon,
         ConnectGoogle,
+        ConnectICloud,
         Search,
         Places,
         Info,
@@ -1245,6 +1246,7 @@ impl Pica {
             LookAtFolder => |this, cx| this.choose_folder(cx);
             ConnectAmazon => |this, cx| this.connect_service("amazon", cx);
             ConnectGoogle => |this, cx| this.connect_service(GOOGLE.service, cx);
+            ConnectICloud => |this, cx| this.connect_service("icloud", cx);
             Search => |this, cx| this.start_search(cx);
             Places => |this, cx| this.toggle_places(cx);
             Info => |this, cx| this.toggle_info(cx);

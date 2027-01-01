@@ -497,11 +497,26 @@ impl Pica {
             .children(stars.then(|| self.stars("least", filter.stars, Self::show_stars, cx)))
     }
 
-    /// What there is to say, for as long as it takes to read.
+    /// What there is to say, for as long as it takes to read. What the user has to do
+    /// elsewhere stays until that's done.
     pub fn saying(&self) -> Option<impl IntoElement> {
-        let (number, words) = self.said.clone()?;
-        let time = Duration::from_millis(800 + 40 * words.chars().count() as u64);
-        let id = ElementId::NamedInteger("said".into(), number);
+        let words = |words: SharedString| {
+            let words = overlay().relative().text_size(px(14.0)).child(words);
+            words.whitespace_nowrap()
+        };
+        let words = match &self.status.ask {
+            Some(ask) => words(ask.clone().into()).into_any_element(),
+            None => {
+                let (number, said) = self.said.clone()?;
+                let time = Duration::from_millis(800 + 40 * said.chars().count() as u64);
+                let id = ElementId::NamedInteger("said".into(), number);
+                words(said)
+                    .with_animation(id, Animation::new(time), |words, part| {
+                        words.opacity(((1.0 - part) * 4.0).min(1.0))
+                    })
+                    .into_any_element()
+            }
+        };
         Some(
             div()
                 .absolute()
@@ -510,16 +525,7 @@ impl Pica {
                 .bottom(px(24.0))
                 .flex()
                 .justify_center()
-                .child(
-                    overlay()
-                        .relative()
-                        .text_size(px(14.0))
-                        .whitespace_nowrap()
-                        .child(words)
-                        .with_animation(id, Animation::new(time), |words, part| {
-                            words.opacity(((1.0 - part) * 4.0).min(1.0))
-                        }),
-                ),
+                .child(words),
         )
     }
 }
