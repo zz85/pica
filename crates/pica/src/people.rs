@@ -2,7 +2,7 @@
 //! mistakes.
 
 use crate::{
-    browse,
+    browse::{self, Arrival},
     dialog::{Dialog, typed},
     editing::{Field, Step},
     previews::image,
@@ -169,7 +169,7 @@ impl Pica {
             self.close_photo(cx);
         }
         self.browsing.from = Some(Kind::Person);
-        self.awaited = Some((photo, true));
+        self.awaited = Some((photo, Arrival::Selected));
         let source = self.library.shown().0;
         self.show_part_of(source, Part::Album(person), Show::Photos, cx);
     }

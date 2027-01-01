@@ -1,7 +1,7 @@
 //! The main window: what's being shown, and what happens on every action.
 
 use crate::{
-    browse::Browsing,
+    browse::{Arrival, Browsing},
     clipboard::Clipboard,
     collage::{Dial, Workshop},
     console::Console,
@@ -284,8 +284,8 @@ pub struct Pica {
     /// The open or only selected photo, once it has been looked up.
     pub details: Option<(u32, Description)>,
     looking_up: Option<Task<()>>,
-    /// A photo to go to as soon as it's in the list, and whether to select it.
-    pub awaited: Option<(u32, bool)>,
+    /// A photo to go to as soon as it's in the list, and what happens to it then.
+    pub awaited: Option<(u32, Arrival)>,
     pub lock: Lock,
     pub signing: Signing,
     pub updates: Updates,
@@ -454,8 +454,7 @@ impl Pica {
                 if !same {
                     let place = |photo: u32| {
                         let position = find(&before, photo)?;
-                        let day = self.view.day(position as u32)?;
-                        views::same_place(&view, photo, day)
+                        views::same_place(&view, photo, *self.view.taken.get(position)?)
                     };
                     let same_photos = (was.0, &was.1) == (is.0, &is.1);
                     let event = match self.view.show {
@@ -523,7 +522,7 @@ impl Pica {
         // Where it's awaited can be a moment away.
         let is = (self.view.source, self.view.part.clone(), self.view.show);
         let awaited = self.awaited.filter(|_| is == self.library.shown());
-        let awaited = awaited.and_then(|(photo, select)| {
+        let awaited = awaited.and_then(|(photo, arrival)| {
             let grid = &self.stage.borrow().grid;
             // Another version can stand for it, or the best of its stack.
             let shown = |photo: u32| {
@@ -531,14 +530,21 @@ impl Pica {
                 grid.position_of(photo).map(|_| photo).or_else(best)
             };
             let versions = || self.library.versions(photo).into_iter().find_map(shown);
-            Some((shown(photo).or_else(versions)?, select))
+            // Or else the card of what it's part of.
+            let event = || {
+                let taken = self.library.taken(photo)?;
+                let at = views::same_place(&self.view, photo, taken)?;
+                self.view.photos.get(at as usize).copied()
+            };
+            let event = || (self.view.show == Show::Events).then(event).flatten();
+            Some((shown(photo).or_else(versions).or_else(event)?, arrival))
         });
-        let Some((photo, select)) = awaited else {
+        let Some((photo, arrival)) = awaited else {
             return false;
         };
         self.awaited = None;
-        self.go_to(photo, select, cx);
-        if self.is_map() && self.current().is_none() {
+        self.go_to(photo, arrival != Arrival::Seen, cx);
+        if self.is_map() && self.current().is_none() && arrival != Arrival::Back {
             // Close enough to see where that is.
             self.with_stage(cx, |stage| {
                 if let Some(at) = stage.grid.position_of(photo) {
@@ -1303,11 +1309,13 @@ impl Pica {
             PageUp => |this, cx| this.go_far(-1.0, 0.9, cx);
             PageDown => |this, cx| this.go_far(1.0, 0.9, cx);
             Left => |this, cx| match this.dialog {
+                Some(Dialog::Homes(_)) => this.choose_home(|homes| homes.turn(-1), cx),
                 Some(Dialog::Stats) => this.step_stats(-1, cx),
                 Some(Dialog::Collages) => this.step_shelf(-1, 0, cx),
                 _ => this.step(Step::Back, false, cx),
             };
             Right => |this, cx| match this.dialog {
+                Some(Dialog::Homes(_)) => this.choose_home(|homes| homes.turn(1), cx),
                 Some(Dialog::Stats) => this.step_stats(1, cx),
                 Some(Dialog::Collages) => this.step_shelf(1, 0, cx),
                 _ => this.step(Step::On, false, cx),
@@ -1392,7 +1400,10 @@ impl Pica {
             ToggleSound => |this, cx| this.toggle_sound(cx);
             ShowEdited => |this, cx| this.show_edited(cx);
             ShowAll => |this, cx| this.show_all(cx);
-            NextArrangement => |this, cx| this.next_arrangement(cx);
+            NextArrangement => |this, cx| match this.dialog {
+                Some(_) => this.choose_home(|homes| homes.turn(1), cx),
+                None => this.next_arrangement(cx),
+            };
             ShowAllOfIt => |this, cx| this.show_all_of_it(cx);
             TurnAround => |this, cx| this.turn_around(cx);
             SkipGaps => |this, cx| this.skip_gaps(cx);

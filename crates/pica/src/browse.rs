@@ -37,6 +37,8 @@ pub struct Browsing {
     pub homes: Vec<Home>,
     /// Where they came from, if they went after a photo, and before that.
     pub trail: Vec<Hop>,
+    /// The grid or the gallery, whichever was there before something else.
+    pub plain: Arrangement,
     /// Whether the list of places is open.
     pub places: bool,
     /// The sources with a list of what's in them below their names.
@@ -56,6 +58,19 @@ pub struct Hop {
     /// None if it wasn't about a photo.
     pub photo: Option<u32>,
     pub to: List,
+    /// How that was arranged, if it's to be like that again.
+    pub view: Option<Arrangement>,
+}
+
+/// What happens to a photo once it's in the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrival {
+    /// It's only to be seen.
+    Seen,
+    /// It's selected, and on the map close enough to see where it is.
+    Selected,
+    /// It's selected, where the user left the map.
+    Back,
 }
 
 impl Browsing {
@@ -212,9 +227,11 @@ impl Pica {
             // The photo that they went after is still the one to look at.
             let shown = self.library.shown();
             let step = self.browsing.trail.pop_if(|step| step.to == shown);
-            let photo = step.and_then(|step| step.photo);
-            self.awaited = photo.map(|photo| (photo, true)).or(self.awaited);
-            self.show_part_of(source, part, show, cx);
+            let (photo, view) = step.map_or((None, None), |step| (step.photo, step.view));
+            let photo = photo.map(|photo| (photo, Arrival::Back));
+            self.awaited = photo.or(self.awaited);
+            let view = view.unwrap_or(self.arrangement);
+            self.show_list((source, part, show), view, cx);
         }
         found
     }
@@ -394,6 +411,7 @@ impl Pica {
                     name,
                     photo: None,
                     to: to.clone(),
+                    view: None,
                 });
             }
         }

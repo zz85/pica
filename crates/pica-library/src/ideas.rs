@@ -142,7 +142,8 @@ pub(crate) fn ideas(
     let ends = ends.chain([shots.len()]);
     for (number, (event, end)) in events.iter().zip(ends).enumerate() {
         let shots = &shots[event.first as usize..end];
-        let days = event.days.1 - event.days.0 + 1;
+        let (first, last) = event.days();
+        let days = last - first + 1;
         let special = event.name.is_some() || days > 1;
         if event.photos < BUSY && !(special && event.photos >= NAMED) {
             continue;
@@ -441,11 +442,11 @@ mod tests {
     }
 
     fn event(first: u32, shots: &[Shot], name: Option<&str>) -> Event {
-        let day = |shot: Option<&Shot>| dates::day(shot.unwrap().taken);
+        let taken = |shot: Option<&Shot>| shot.unwrap().taken;
         Event {
             first,
             photos: shots.len() as u32,
-            days: (day(shots.last()), day(shots.first())),
+            taken: (taken(shots.last()), taken(shots.first())),
             name: name.map(Into::into),
             near: None,
             cover: 0,

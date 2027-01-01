@@ -2,6 +2,7 @@
 //! them. That needs models, which are only downloaded if the user says so.
 
 use crate::{
+    browse::Arrival,
     dialog::{Dialog, choices},
     settings::Setting,
     text,
@@ -170,7 +171,7 @@ impl Pica {
             self.close_photo(cx);
         }
         self.browsing.from = Some(Kind::Thing);
-        self.awaited = Some((photo, true));
+        self.awaited = Some((photo, Arrival::Selected));
         let source = self.library.shown().0;
         self.show_part_of(source, Part::Thing(thing), Show::Photos, cx);
     }

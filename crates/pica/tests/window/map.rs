@@ -49,6 +49,13 @@ fn travels(name: &str) -> Desk {
     desk
 }
 
+/// Has the one from Tokyo be from months before, so that it's an event by itself.
+fn tokyo_first(desk: &Desk) {
+    let photos = desk.dir.join("photos");
+    let tokyo = photos.join("2026-03-02_10-00-00_000.jpg");
+    fs::rename(&tokyo, photos.join("2026-01-02_10-00-00_000.jpg")).unwrap();
+}
+
 /// Whether a color on screen is this one. They're a bit different there.
 fn is(seen: [u8; 3], color: [u8; 3]) -> bool {
     let strongest = (0..3).max_by_key(|i| color[*i]).unwrap();
@@ -161,6 +168,69 @@ fn a_photo_can_be_shown_on_the_map() {
     // From where it's open as well.
     let map = desk.after(&format!("v {third} enter j 2"));
     assert_eq!(find(&map, GREEN).unwrap().0, (x, y));
+}
+
+#[test]
+fn from_the_map_a_photo_can_be_shown_in_every_view() {
+    let desk = travels("map-away");
+    tokyo_first(&desk);
+    // Somewhere else than where it begins, to see whether it stays there. Each time it
+    // starts as it was left, which isn't always the grid.
+    let map = "click:515,20 click:736,20";
+    let (x, y) = find(&desk.after(map), GREEN).unwrap().0;
+    let hold = format!("{map} hold:{x},{y}>{},640", x - 90);
+    let moved = desk.after(&hold);
+    let (x, y) = find(&moved, GREEN).unwrap().0;
+    let away = format!("{hold} right:{x},{y}");
+
+    // Its event is the first, and a list of photos rather than another map.
+    let only = |steps: &str| {
+        let picture = desk.after(&format!("{away} {steps}"));
+        assert_eq!(find(&picture, RED), None, "{steps}");
+        // What's selected has a blue line around it.
+        assert!(
+            find(&picture, BLUE).is_none_or(|(_, size)| size < 6000),
+            "{steps}"
+        );
+        find(&picture, GREEN).unwrap().1
+    };
+    let (grid, gallery) = (only("1"), only("right 1"));
+    assert!(gallery > grid * 3, "{grid} {gallery}");
+    // Among all events, it's the one that's selected.
+    let events = desk.after(&format!("{away} v v 1"));
+    assert!(find(&events, RED).or(find(&events, BLUE)).is_some());
+    // Without the line around it when that's opened.
+    assert!(only("v v 1 enter") >= gallery);
+    // And back to the map, where nothing has moved.
+    let back = desk.after(&format!("{away} 1 v escape escape"));
+    let (now_x, now_y) = find(&back, GREEN).unwrap().0;
+    assert!(now_x.abs_diff(x) <= 2 && now_y.abs_diff(y) <= 2);
+    assert_eq!(find(&back, RED), find(&moved, RED));
+}
+
+#[test]
+fn what_was_found_on_the_map_is_in_sight_in_other_views() {
+    let desk = travels("map-sight");
+    tokyo_first(&desk);
+    let photos = desk.dir.join("photos");
+    // Many between those from Lisbon and the one from Tokyo.
+    for day in 1..=28 {
+        let picture = RgbImage::from_fn(900, 600, |x, y| {
+            Rgb([60 + ((x * 7 + y * 13 + day * 5) % 9) as u8; 3])
+        });
+        let name = format!("2026-02-{day:02}_10-00-00_000.jpg");
+        picture.save(photos.join(name)).unwrap();
+    }
+    let map = desk.after(&format!("{} {MAP}", "cmd-= ".repeat(4)));
+    for color in [RED, GREEN] {
+        let ((x, y), _) = find(&map, color).unwrap();
+        for view in ["Grid", "Gallery"] {
+            let at = if view == "Grid" { 515 } else { 565 };
+            let shown = desk.after(&format!("z click:{x},{y} click:{at},20"));
+            assert!(find(&shown, color).is_some(), "{view}");
+            desk.after("click:736,20");
+        }
+    }
 }
 
 #[test]

@@ -28,10 +28,15 @@ fn a_photo_can_be_shown_in_its_folder() {
     let desk = with_folder("homes");
     assert_eq!(shown(&desk.after("")), 4);
     // The first in the list is its event, which has all of them.
-    let event = desk.after(&format!("{SECOND} j 1"));
-    assert_ne!(at(&event, (1200, 150)), [26; 3]);
+    // In the gallery they're as wide as the window.
+    let is_wide = |steps: &str| {
+        let event = desk.after(&format!("{SECOND} {steps}"));
+        assert_ne!(at(&event, (600, 150)), [26; 3], "{steps}");
+        at(&event, (1200, 150)) != [26; 3]
+    };
+    assert!(!is_wide("j 1") && is_wide("j v 1") && is_wide("j click:642,329 1"));
     // Then there's the folder, where it's also the second.
-    let folder = desk.after(&format!("{SECOND} j 2 3"));
+    let folder = desk.after(&format!("click:515,20 {SECOND} j 2 3"));
     assert_eq!(shown(&folder), 2);
     let stars: Vec<u8> = desk.marks().iter().map(|mark| mark.0).collect();
     assert_eq!(stars, [0, 3, 0, 0]);

@@ -541,7 +541,7 @@ mod tests {
         let event = |first, photos| Event {
             first,
             photos,
-            days: (0, 0),
+            taken: (0, 0),
             name: None,
             near: None,
             cover: 0,

@@ -70,7 +70,7 @@ Cloud libraries appear in the sidebar with their albums, people, places and favo
 | `⇧P`, `⇧N` | People, and what somebody is called. The same name for two of them makes them one. `N` does it, too, on their page. `⇧N` also renames one of Pica's own albums |
 | `I` | All about a photo: where it is, and its other versions. While editing, the settings can have it above the histogram instead of over the photo |
 | `⇧H` | Hidden photos, once they're turned on in the settings. macOS asks who you are |
-| `J`, right click | Show a photo where it is: with all photos, its event, its folder, its cloud library, an album, in Finder. The blue names next to a photo's own go to its cloud library, folder and albums with a click, and `Esc` comes back |
+| `J`, right click | Show a photo where it is: with all photos, its event, its folder, its cloud library, an album, in Finder. The blue names next to a photo's own go to its cloud library, folder and albums with a click, and `Esc` comes back. `V` or a click on top of the list chooses whether it's shown there as a grid, a gallery, events, a timeline or a map |
 | `W` | Show only photos in some places, or in no cloud |
 | Cmd-`L` | The selected photos are the same shot |
 | `V` | Grid, gallery, events, timeline or map. Click an event's heading to select it, twice to open it |

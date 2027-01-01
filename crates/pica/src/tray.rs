@@ -3,7 +3,7 @@
 //! still there after a restart.
 
 use crate::{
-    browse::Hop,
+    browse::{Arrival, Hop},
     editing::Step,
     play::{Sign, sign},
     previews::image,
@@ -155,7 +155,7 @@ impl Pica {
         if self.current().is_some() {
             self.close_photo(cx);
         }
-        self.awaited = photo.map(|photo| (photo, true));
+        self.awaited = photo.map(|photo| (photo, Arrival::Selected));
         if self.is_tray_shown() {
             self.go_to_awaited(cx);
             return;
@@ -174,6 +174,7 @@ impl Pica {
             from: self.library.shown(),
             photo: None,
             to: to.clone(),
+            view: None,
         });
         self.library.show_only(to.0, to.1, to.2);
         cx.notify();

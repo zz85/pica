@@ -720,13 +720,19 @@ Choices are kept by name in the catalog's `setting` table, and in memory for the
 
 ## [Feature] From a photo to everywhere it is
 
-**Date**: 2026-12-31
+**Date**: 2026-12-31, the choice of view on 2027-01-01
 **Status**: Decided, working
-**Context**: Photos turn up in a search, an album or a suggestion. The next question is often what was around them.
+**Context**: Photos turn up in a search, an album or a suggestion, or on the map. The next question is often what was around them.
 **Decision**: Next to the name of a photo, there are links to the cloud library, folder and albums that it's in. A click shows it there, selected in the middle of its surroundings. `J`, "Show In…" or a click with the right button lists every place, also all photos, its event, people, places, things, and Finder, for a number, the arrow keys or a click.
 
 - The links are below the photos, above an open one and on its card. The bars have room for three, and then the number of others, which opens the list.
 - **There's a way back**: `Esc` leads from there to where the user came from, such as what a search has found, with the same photo selected. That works for one after the other, until they go somewhere else.
+
+- **The list also has the views**: grid, gallery, events, timeline and map, as at the top of the window. `V`, `←` `→` or a click chooses one, and then a place is shown like that. Among events, it's the one with the photo that's selected.
+- From the map or the timeline, it begins with the grid or the gallery, whichever was there before. Somebody who wants to see the album of a photo on the map would only get another map otherwise. That goes for the links, too. What's on the map is in the list then, as it's going to look different.
+- Going back also brings back the view. The map is where it was left.
+- An open event stays open when another view is chosen, as albums do. It used to be left for all photos.
+- What's selected on the map is in sight in the next view. That used to be whatever was closest to the middle of the map.
 
 - A folder shows what's right in it, as a list of its own. Opening it as a source would add one to the sidebar each time.
 - Other versions of the photo count as well: if only a smaller one is in an album, that's the one shown there.
@@ -737,6 +743,8 @@ Choices are kept by name in the catalog's `setting` table, and in memory for the
 - Links only on the card, or only the list: the card is closed most of the time, and nobody presses a key that they don't know. In use, a photo from a search had no visible way to its album
 - A list of everything visited, as in a web browser, with keys for back and forward: albums and events have a way out already, and two of them would lead to different places
 - Opening the photo on the website of its service: another program, where nothing of Pica works
+- A place for each view in the list, such as "Album, as a gallery": five times as many, and most of them never wanted
+- Keeping the view, and leaving it to `V` afterwards: that's how it was, and nobody finds it
 
 **Consequences**:
 - (+) Works the same for photos from everywhere

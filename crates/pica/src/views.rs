@@ -2,6 +2,7 @@
 //! line of time, or a map. And stacks, where one photo stands for several.
 
 use crate::{
+    browse::{self, Arrival, Hop},
     clean, map,
     settings::Setting,
     suggest::Page,
@@ -10,7 +11,7 @@ use crate::{
 };
 use gpui::{Context, Div, IntoElement, SharedString, div, prelude::*, px, rgb};
 use pica_grid::{Caption, Captions, Grid, List, Style};
-use pica_library::{EVERYTHING, Event, Fault, Kind, Library, Part, Show, Stack, View, dates};
+use pica_library::{EVERYTHING, Event, Fault, Kind, Library, Part, Show, Stack, View};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,7 +43,7 @@ impl Arrangement {
         Self::Map,
     ];
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Grid => "Grid",
             Self::Gallery => "Gallery",
@@ -50,6 +51,13 @@ impl Arrangement {
             Self::Timeline => "Timeline",
             Self::Map => "Map",
         }
+    }
+
+    /// The one that's so many further, and after the last the first again.
+    pub fn beside(self, by: isize) -> Self {
+        let all = Self::ALL;
+        let now = all.iter().position(|one| *one == self).unwrap_or(0);
+        all[(now as isize + by).rem_euclid(all.len() as isize) as usize]
     }
 
     pub fn show(self) -> Show {
@@ -70,7 +78,7 @@ impl Arrangement {
             // What was opened there is shown as photos.
             (_, Self::Map) if matches!(part, Part::Among(_)) => Style::Squares,
             (_, Self::Map) => Style::Map,
-            (Show::Photos, Self::Grid) => Style::Squares,
+            (_, Self::Grid) => Style::Squares,
             _ => Style::Rows,
         }
     }
@@ -78,7 +86,7 @@ impl Arrangement {
 
 /// What to call an event, and what else to say about it.
 pub fn caption(event: &Event) -> Caption {
-    let days = text::days(event.days);
+    let days = text::days(event.days());
     let photos = text::photos(event.photos);
     match (&event.name, &event.near) {
         (Some(name), _) => Caption {
@@ -110,7 +118,7 @@ pub fn list(view: &Arc<View>) -> List {
             (Show::Albums(Kind::Album), Part::All | Part::Ideas(_), _) => caption,
             (_, Part::Faulty(faulty), Some(event)) => Caption {
                 detail: match faulty.fault {
-                    Fault::Double | Fault::Similar => text::days(event.days),
+                    Fault::Double | Fault::Similar => text::days(event.days()),
                     _ => text::photos(event.photos),
                 },
                 ..caption
@@ -139,22 +147,53 @@ pub fn list(view: &Arc<View>) -> List {
 }
 
 /// Where to go in a view that shows something else than the one before, given a
-/// photo that was in it and the day it was taken.
-pub fn same_place(view: &View, photo: u32, day: i32) -> Option<u32> {
+/// photo that was in it and when it was taken.
+pub fn same_place(view: &View, photo: u32, taken: i64) -> Option<u32> {
     if let Some(at) = view.photos.iter().position(|p| *p == photo) {
         return Some(at as u32);
     }
     // They are sorted by time, and so are events.
-    let before = |(first, last): (i32, i32)| match view.oldest_first {
-        true => last < day,
-        false => first > day,
+    let before = |(first, last): (i64, i64)| match view.oldest_first {
+        true => last < taken,
+        false => first > taken,
     };
     let at = match view.show {
-        Show::Events => view.events.partition_point(|event| before(event.days)),
-        _ => (view.taken).partition_point(|taken| before((dates::day(*taken), dates::day(*taken)))),
+        Show::Events => view.events.partition_point(|event| before(event.taken)),
+        _ => view.taken.partition_point(|taken| before((*taken, *taken))),
     };
     let last = view.photos.len().checked_sub(1)?;
     Some(at.min(last) as u32)
+}
+
+/// All arrangements next to each other, and what happens when one is chosen.
+pub fn arrangements(
+    now: Arrangement,
+    choose: impl Fn(&mut Pica, Arrangement, &mut Context<Pica>) + Copy + 'static,
+    cx: &mut Context<Pica>,
+) -> Div {
+    let one = |arrangement: Arrangement| {
+        let on = arrangement == now;
+        div()
+            .id(arrangement.name())
+            .px(px(9.0))
+            .h(px(20.0))
+            .flex()
+            .flex_none()
+            .items_center()
+            .rounded_md()
+            .text_color(rgb(if on { 0xffffff } else { SECONDARY }))
+            .when(on, |one| one.bg(rgb(BORDER)))
+            .hover(|s| s.text_color(rgb(0xffffff)))
+            .child(arrangement.name())
+            .on_click(cx.listener(move |this, _, _, cx| choose(this, arrangement, cx)))
+    };
+    div()
+        .flex()
+        .flex_none()
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(BORDER))
+        .children(Arrangement::ALL.map(one))
 }
 
 /// The photo that's shown for one that's folded away.
@@ -209,9 +248,48 @@ impl Pica {
         matches!(self.view.show, Show::Events | Show::Albums(_))
     }
 
-    pub fn set_arrangement(&mut self, to: Arrangement) {
+    /// The photo that was selected last.
+    pub fn cursor(&self) -> Option<u32> {
+        let selection = &self.stage.borrow().grid.selection;
+        let cursor = selection.cursor();
+        cursor.filter(|photo| selection.contains(*photo))
+    }
+
+    fn set_arrangement(&mut self, to: Arrangement) {
+        let now = self.arrangement;
+        if to == now {
+            return;
+        }
+        if let Arrangement::Grid | Arrangement::Gallery = now {
+            self.browsing.plain = now;
+        }
         self.arrangement = to;
         self.library.set_setting(SETTING, to.name());
+    }
+
+    /// How to show a list to somebody who wants to see what's in it: neither as a map
+    /// nor as a line.
+    pub fn plain_arrangement(&self) -> Arrangement {
+        match self.arrangement {
+            now @ (Arrangement::Grid | Arrangement::Gallery) => now,
+            // What was opened there looks like that.
+            Arrangement::Events => Arrangement::Gallery,
+            Arrangement::Timeline | Arrangement::Map => self.browsing.plain,
+        }
+    }
+
+    /// Shows a list, arranged in some way. If it's there already, it only looks
+    /// different then.
+    pub fn show_list(&mut self, list: browse::List, to: Arrangement, cx: &mut Context<Self>) {
+        self.set_arrangement(to);
+        let is_here = list == self.library.shown()
+            && (list.0, &list.1, list.2) == (self.view.source, &self.view.part, self.view.show);
+        let style = to.style(&list.1, list.2);
+        self.show_part_of(list.0, list.1, list.2, cx);
+        if is_here {
+            self.with_stage(cx, |stage| stage.grid.camera.set_style(style));
+            self.go_to_awaited(cx);
+        }
     }
 
     pub fn arrange(&mut self, to: Arrangement, cx: &mut Context<Self>) {
@@ -220,15 +298,26 @@ impl Pica {
             return;
         }
         self.set_arrangement(to);
+        let shown = self.library.shown();
+        // That's where the way back would have led.
+        let is_back = |hop: &mut Hop| hop.from == shown && hop.to == shown && hop.view == Some(to);
+        self.browsing.trail.pop_if(is_back);
+        // An event that's open stays.
+        let is_kept = matches!(shown.2, Show::Event(_)) && to != Arrangement::Events;
+        if let Some(photo) = self.cursor().filter(|photo| self.is_on_map(*photo)) {
+            // It would be anywhere otherwise.
+            self.awaited = Some((photo, Arrival::Seen));
+        }
         let from_map = to == Arrangement::Map && matches!(self.view.part, Part::Among(_));
         if page == Some(Page::Albums) || from_map {
             self.go_out(cx);
-        } else if self.library.shown().2 != to.show() {
+        } else if shown.2 != to.show() && !is_kept {
             // The rest happens once the library has found out what that is.
             self.library.show_part(to.show());
         } else {
             let style = to.style(&self.view.part, self.view.show);
             self.with_stage(cx, |stage| stage.grid.camera.set_style(style));
+            self.go_to_awaited(cx);
         }
         cx.notify();
     }
@@ -273,9 +362,7 @@ impl Pica {
     }
 
     pub fn next_arrangement(&mut self, cx: &mut Context<Self>) {
-        let all = Arrangement::ALL;
-        let now = all.iter().position(|a| *a == self.arrangement).unwrap_or(0);
-        self.arrange(all[(now + 1) % all.len()], cx);
+        self.arrange(self.arrangement.beside(1), cx);
     }
 
     /// Shows only what belongs to the same event as a photo.
@@ -403,30 +490,8 @@ impl Pica {
     }
 
     /// Chooses the arrangement.
-    pub fn arrangements(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let one = |arrangement: Arrangement| -> gpui::Stateful<Div> {
-            let on = arrangement == self.arrangement;
-            div()
-                .id(arrangement.name())
-                .px(px(9.0))
-                .h(px(20.0))
-                .flex()
-                .flex_none()
-                .items_center()
-                .rounded_md()
-                .text_color(rgb(if on { 0xffffff } else { SECONDARY }))
-                .when(on, |one| one.bg(rgb(BORDER)))
-                .hover(|s| s.text_color(rgb(0xffffff)))
-                .child(arrangement.name())
-                .on_click(cx.listener(move |this, _, _, cx| this.arrange(arrangement, cx)))
-        };
-        div()
-            .flex()
-            .flex_none()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(BORDER))
-            .children(Arrangement::ALL.map(one))
+    pub fn arrangements(&self, cx: &mut Context<Self>) -> Div {
+        arrangements(self.arrangement, Self::arrange, cx)
     }
 
     /// Says where the list begins, and turns it around.
@@ -482,11 +547,13 @@ impl Pica {
 mod tests {
     use super::*;
 
+    const DAY: i64 = 86_400_000;
+
     fn event(days: (i32, i32), name: Option<&str>, near: Option<&str>) -> Event {
         Event {
             first: 0,
             photos: 214,
-            days,
+            taken: (i64::from(days.0) * DAY, i64::from(days.1) * DAY),
             name: name.map(Into::into),
             near: near.map(Into::into),
             cover: 1,
@@ -515,7 +582,7 @@ mod tests {
         let days = [90, 80, 80, 70, 40, 40, 39];
         let photos = View {
             photos: Arc::new([10, 11, 12, 13, 14, 15, 16]),
-            taken: days.iter().map(|day| *day as i64 * 86_400_000).collect(),
+            taken: days.iter().map(|day| *day as i64 * DAY).collect(),
             ..View::default()
         };
         let at = |days, first| Event {
@@ -524,17 +591,17 @@ mod tests {
         };
         let events = View {
             photos: Arc::new([11, 15]),
-            taken: Arc::new([80 * 86_400_000, 40 * 86_400_000]),
+            taken: Arc::new([80 * DAY, 40 * DAY]),
             events: Arc::new([at((70, 90), 0), at((39, 40), 1)]),
             show: Show::Events,
             ..View::default()
         };
         // To the event a photo is in, and back to the photo that stands for it.
         for (photo, day) in (10..17).zip(days) {
-            let event = same_place(&events, photo, day).unwrap();
+            let event = same_place(&events, photo, i64::from(day) * DAY).unwrap();
             assert_eq!(event, (day < 60) as u32, "{photo}");
             let cover = events.photos[event as usize];
-            let back = same_place(&photos, cover, events.day(event).unwrap());
+            let back = same_place(&photos, cover, events.taken[event as usize]);
             assert_eq!(
                 back,
                 photos
@@ -545,7 +612,7 @@ mod tests {
             );
         }
         // One that's hidden is near others of that day.
-        assert_eq!(same_place(&photos, 99, 75), Some(3));
+        assert_eq!(same_place(&photos, 99, 75 * DAY), Some(3));
         assert_eq!(same_place(&photos, 99, 0), Some(6));
         assert_eq!(same_place(&View::default(), 99, 0), None);
     }

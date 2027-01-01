@@ -218,14 +218,21 @@ pub struct Event {
     pub first: u32,
     /// How many photos it has, also those that are folded away.
     pub photos: u32,
-    /// The first and the last day.
-    pub days: (i32, i32),
+    /// When the first and the last of them were taken.
+    pub taken: (i64, i64),
     /// Where the user went, or what they called it.
     pub name: Option<String>,
     /// The town, if that's not in the name.
     pub near: Option<String>,
     /// The photo that says most about it.
     pub cover: u32,
+}
+
+impl Event {
+    /// The first and the last day.
+    pub fn days(&self) -> (i32, i32) {
+        (dates::day(self.taken.0), dates::day(self.taken.1))
+    }
 }
 
 /// Several shots of the same thing.
@@ -429,16 +436,16 @@ impl View {
                 Name::Called(name) => (Some(name), None),
                 Name::Unknown => (None, None),
             };
-            let day = |at: usize| dates::day(shots.facts.taken[at]);
+            let taken = |at: usize| shots.facts.taken[at];
             let cover = cover(&list[first..], &stacks[first..], &shots.marks);
             events.push(Event {
                 first: first as u32,
                 photos: count,
-                days: match by_date {
-                    true => (day(photos.end - 1), day(photos.start)),
+                taken: match by_date {
+                    true => (taken(photos.end - 1), taken(photos.start)),
                     false => {
-                        let days = || list[first..].iter().map(|at| day(*at));
-                        (days().min().unwrap_or(0), days().max().unwrap_or(0))
+                        let all = || list[first..].iter().map(|at| taken(*at));
+                        (all().min().unwrap_or(0), all().max().unwrap_or(0))
                     }
                 },
                 name,
@@ -554,11 +561,11 @@ impl View {
         let events = (0..)
             .zip(albums.iter().zip(&covers))
             .map(|(first, (album, cover))| {
-                let day = |photo: Option<&AlbumPhoto>| photo.map_or(0, |p| dates::day(p.taken));
+                let taken = |photo: Option<&AlbumPhoto>| photo.map_or(0, |p| p.taken);
                 Event {
                     first,
                     photos: album.photos.len() as u32,
-                    days: (day(album.photos.last()), day(album.photos.first())),
+                    taken: (taken(album.photos.last()), taken(album.photos.first())),
                     // An idea without a name goes by its days.
                     name: match (&wish.part, album.name.is_empty()) {
                         (Part::Ideas(_), true) => None,
@@ -843,7 +850,7 @@ mod tests {
                     .is_sorted_by_key(|m| (m.year, m.month, m.first))
             );
             for (a, b) in oldest.events.iter().rev().zip(&*newest.events) {
-                assert_eq!((a.days, a.photos, a.cover), (b.days, b.photos, b.cover));
+                assert_eq!((a.taken, a.photos, a.cover), (b.taken, b.photos, b.cover));
                 let of = |view: &View, event| {
                     let run = view.positions(event);
                     view.photos[run.start as usize..run.end as usize].to_vec()
@@ -876,7 +883,7 @@ mod tests {
         let found = view(&Wish::default(), &list);
         assert_eq!((&*found.photos, found.months.len()), (&[0, 1, 2][..], 0));
         assert_eq!(found.events[1].name.as_deref(), Some("maybe"));
-        let (oldest, newest) = found.events[1].days;
+        let (oldest, newest) = found.events[1].days();
         assert_eq!((Some(oldest), Some(newest)), (found.day(2), found.day(1)));
     }
 
@@ -913,7 +920,7 @@ mod tests {
         assert_eq!((&*view.albums, view.all), (&[2, 4, 1][..], 3));
         assert_eq!(*view.photos, [4, 9, 5]);
         let first = &view.events[0];
-        assert_eq!((first.photos, first.days), (4, (3, 9)));
+        assert_eq!((first.photos, first.days()), (4, (3, 9)));
         let trips = vec![
             album(1, Kind::Album, vec![photo(3, 0), photo(2, 0)]),
             album(2, Kind::Album, vec![photo(8, 0)]),

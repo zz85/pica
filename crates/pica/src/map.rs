@@ -53,6 +53,13 @@ impl Pica {
         self.stage.borrow().grid.camera.style() == Style::Map
     }
 
+    /// Whether it's the map, with this photo in sight.
+    pub fn is_on_map(&self, photo: u32) -> bool {
+        let grid = &self.stage.borrow().grid;
+        let is_seen = |at| grid.camera.map.pin_of(at).is_some();
+        self.is_map() && grid.position_of(photo).is_some_and(is_seen)
+    }
+
     fn with_map(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Map)) {
         self.with_stage(cx, |stage| change(&mut stage.grid.camera.map));
     }

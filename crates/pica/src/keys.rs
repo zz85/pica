@@ -27,6 +27,9 @@ pub fn keys() -> Vec<KeyBinding> {
         Some("homes") => {
             "up" Up;
             "down" Down;
+            "left" Left;
+            "right" Right;
+            "v" NextArrangement;
             "1" Choose(1);
             "2" Choose(2);
             "3" Choose(3);

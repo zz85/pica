@@ -2,11 +2,10 @@
 //! its cloud library, its albums.
 
 use crate::{
-    browse::Hop,
+    browse::{Arrival, Hop, List},
     dialog::Dialog,
     text,
-    views::Arrangement,
-    views::caption,
+    views::{Arrangement, arrangements, caption},
     window::{ACCENT, HOVER, LINK, Pica, SECONDARY},
 };
 use gpui::{Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rgb};
@@ -40,6 +39,8 @@ pub enum Place {
 pub struct Homes {
     places: Vec<Place>,
     at: usize,
+    /// How to show it there.
+    view: Arrangement,
 }
 
 impl Homes {
@@ -47,6 +48,12 @@ impl Homes {
     pub fn step(&mut self, by: isize) -> bool {
         let count = self.places.len() as isize;
         self.at = (self.at as isize + by).rem_euclid(count) as usize;
+        false
+    }
+
+    /// Goes through the ways to show it.
+    pub fn turn(&mut self, by: isize) -> bool {
+        self.view = self.view.beside(by);
         false
     }
 
@@ -90,6 +97,30 @@ impl Place {
             _ => (name, "Cloud library".into()),
         }
     }
+
+    /// The list to go to, the photo there, and how that's arranged. There's none in
+    /// Finder.
+    fn list(&self, view: Arrangement) -> Option<(List, u32, Arrangement)> {
+        Some(match self {
+            Self::Finder(_) => return None,
+            Self::Map { photo, source, .. } => {
+                let list = (*source, Part::All, Show::Photos);
+                (list, *photo, Arrangement::Map)
+            }
+            Self::Event { photo, source, .. } => {
+                let show = match view {
+                    // Among the others.
+                    Arrangement::Events => Show::Events,
+                    _ => Show::Event(*photo),
+                };
+                ((*source, Part::All, show), *photo, view)
+            }
+            Self::List(home) => {
+                let list = (home.source, home.part.clone(), view.show());
+                (list, home.photo, view)
+            }
+        })
+    }
 }
 
 /// The end of a path says more than its beginning.
@@ -111,14 +142,7 @@ impl Pica {
     /// Offers every place that the open or selected photo is in.
     pub fn ask_home(&mut self, cx: &mut Context<Self>) {
         self.commit(cx);
-        let cursor = {
-            let stage = self.stage.borrow();
-            let selection = &stage.grid.selection;
-            selection
-                .cursor()
-                .filter(|photo| selection.contains(*photo))
-        };
-        match self.current().or(cursor) {
+        match self.current().or(self.cursor()) {
             Some(photo) => self.find_homes(photo, cx),
             None => self.say("Select a photo first", cx),
         }
@@ -189,20 +213,22 @@ impl Pica {
         let after = after.count();
         places.splice(after..after, event.into_iter().chain(map));
         places.extend(location.map(Place::Finder));
-        // Without the one that's on screen.
-        let (source, part, show) = self.library.shown();
-        places.retain(|place| match place {
-            Place::List(home) => {
-                (home.source, &home.part) != (source, &part) || matches!(show, Show::Event(_))
-            }
-            Place::Event { .. } => !matches!(show, Show::Event(_)),
-            Place::Map { .. } | Place::Finder(_) => true,
+        // Without the one that's on screen, unless it's going to look different.
+        let view = self.plain_arrangement();
+        let shown = self.library.shown();
+        let style = |list: &List, view: Arrangement| view.style(&list.1, list.2);
+        let now = style(&shown, self.arrangement);
+        places.retain(|place| match (place, place.list(view)) {
+            (Place::Event { .. }, _) if matches!(shown.2, Show::Event(_)) => false,
+            (_, Some((list, _, view))) => list != shown || style(&list, view) != now,
+            (_, None) => true,
         });
         if places.is_empty() {
             self.say("It isn't anywhere else", cx);
             return;
         }
-        self.dialog = Some(Dialog::Homes(Homes { places, at: 0 }));
+        let at = 0;
+        self.dialog = Some(Dialog::Homes(Homes { places, at, view }));
         cx.notify();
     }
 
@@ -287,7 +313,8 @@ impl Pica {
                 false => link(at, words)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.go_to_place(&Place::List(to.clone()), cx);
+                        let view = this.plain_arrangement();
+                        this.go_to_place(&Place::List(to.clone()), view, cx);
                     }))
                     .into_any_element(),
             };
@@ -309,63 +336,47 @@ impl Pica {
 
     /// Shows a photo in the chosen place.
     pub fn go_home(&mut self, homes: Homes, cx: &mut Context<Self>) {
-        self.go_to_place(&homes.places[homes.at], cx);
+        self.go_to_place(&homes.places[homes.at], homes.view, cx);
     }
 
-    fn go_to_place(&mut self, place: &Place, cx: &mut Context<Self>) {
-        let (photo, source, part, show) = match place {
-            Place::Finder(location) => return cx.reveal_path(location),
-            Place::Map { photo, source, .. } => {
-                self.set_arrangement(Arrangement::Map);
-                (*photo, *source, Part::All, Show::Photos)
-            }
-            Place::Event { photo, source, .. } => (*photo, *source, Part::All, Show::Event(*photo)),
-            Place::List(home) => {
-                if let Some(kind) = home.kind {
-                    self.browsing.from = Some(kind);
-                }
-                // Events of an album or folder would only hide it again.
-                let show = match home.part {
-                    Part::All => self.arrangement.show(),
-                    _ => Show::Photos,
-                };
-                let show = if show == Show::Events {
-                    Show::Photos
-                } else {
-                    show
-                };
-                (home.photo, home.source, home.part.clone(), show)
-            }
+    fn go_to_place(&mut self, place: &Place, view: Arrangement, cx: &mut Context<Self>) {
+        if let Place::Finder(location) = place {
+            return cx.reveal_path(location);
+        }
+        let Some((to, photo, view)) = place.list(view) else {
+            return;
         };
+        if let Place::List(Home {
+            kind: Some(kind), ..
+        }) = place
+        {
+            self.browsing.from = Some(*kind);
+        }
         if self.current().is_some() {
             self.close_photo(cx);
         }
         if !self.library.filter().is_off() {
             self.show_all(cx);
         }
-        self.browsing.searching = None;
-        let (from, to) = (self.library.shown(), (source, part.clone(), show));
-        // The map has the same list, seen in another way.
-        if from != to && !matches!(place, Place::Map { .. }) {
+        let from = self.library.shown();
+        if from != to || view != self.arrangement {
+            // The same photos, seen in another way.
+            let is_near =
+                (from.0, &from.1) == (to.0, &to.1) && matches!(from.2, Show::Photos | Show::Events);
             self.browsing.trail.push(Hop {
-                name: self.heading().0,
+                name: match is_near {
+                    true => self.arrangement.name().into(),
+                    false => self.heading().0,
+                },
                 from,
                 photo: Some(photo),
                 to: to.clone(),
+                view: Some(self.arrangement),
             });
         }
-        self.places.insert(to, photo);
-        let is_here = (source, &part, show) == (self.view.source, &self.view.part, self.view.show)
-            && self.library.shown() == (source, part.clone(), show);
-        self.library.show_only(source, part, show);
-        self.awaited = Some((photo, true));
-        if is_here {
-            // Only on the map.
-            let style = self.arrangement.style(&self.view.part, show);
-            self.with_stage(cx, |stage| stage.grid.camera.set_style(style));
-            self.go_to_awaited(cx);
-        }
-        cx.notify();
+        self.places.insert(to.clone(), photo);
+        self.awaited = Some((photo, Arrival::Selected));
+        self.show_list(to, view, cx);
     }
 
     pub fn home_choices(&self, homes: &Homes, cx: &mut Context<Self>) -> Div {
@@ -410,7 +421,7 @@ impl Pica {
                     this.accept(cx);
                 }))
         });
-        div().mx(px(-8.0)).child(
+        let rows = div().mx(px(-8.0)).child(
             div()
                 .id("homes")
                 .max_h(px(420.0))
@@ -418,7 +429,32 @@ impl Pica {
                 .flex()
                 .flex_col()
                 .children(rows),
-        )
+        );
+        let choose = |this: &mut Self, to, cx: &mut Context<Self>| {
+            if let Some(Dialog::Homes(homes)) = &mut this.dialog {
+                homes.view = to;
+            }
+            cx.notify();
+        };
+        // Those are what they are.
+        let matters = matches!(
+            homes.places.get(homes.at),
+            Some(Place::List(_) | Place::Event { .. })
+        );
+        let views = div()
+            .id("views")
+            .flex()
+            .items_center()
+            .justify_between()
+            .when(!matters, |views| views.opacity(0.35))
+            .child(arrangements(homes.view, choose, cx))
+            .child(div().text_color(rgb(SECONDARY)).child("V"));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(views)
+            .child(rows)
     }
 }
 
@@ -458,12 +494,49 @@ mod tests {
         assert_eq!(words(folder), about);
 
         let places = vec![album(""), cloud(Part::All), Place::Finder("/a".into())];
-        let mut homes = Homes { places, at: 0 };
+        let view = Arrangement::Grid;
+        let mut homes = Homes {
+            places,
+            at: 0,
+            view,
+        };
         homes.step(-1);
         assert_eq!(homes.at, 2);
         homes.step(1);
         assert_eq!(homes.at, 0);
         assert!(homes.choose(2) && homes.at == 1);
         assert!(!homes.choose(4) && !homes.choose(0) && homes.at == 1);
+        assert!(!homes.turn(1) && homes.view == Arrangement::Gallery);
+        assert!(!homes.turn(-2) && homes.view == Arrangement::Map);
+    }
+
+    #[test]
+    fn a_place_can_be_shown_in_every_way() {
+        let (photo, source, about) = (7, Some(3), String::new());
+        let event = Place::Event {
+            photo,
+            source,
+            about: about.clone(),
+        };
+        let map = Place::Map {
+            photo,
+            source,
+            about,
+        };
+        let list = |place: &Place, view| {
+            let ((.., show), photo, view) = place.list(view).unwrap();
+            assert_eq!(photo, 7);
+            (show, view)
+        };
+        for view in Arrangement::ALL {
+            // The map is one whatever else was chosen.
+            assert_eq!(list(&map, view), (Show::Photos, Arrangement::Map));
+            let show = match view {
+                Arrangement::Events => Show::Events,
+                _ => Show::Event(7),
+            };
+            assert_eq!(list(&event, view), (show, view));
+            assert_eq!(Place::Finder("/a".into()).list(view), None);
+        }
     }
 }

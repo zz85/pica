@@ -1,6 +1,7 @@
 //! Changing how photos look: the one that's open, or all that are selected.
 
 use crate::{
+    browse::Arrival,
     dialog::Dialog,
     drag::Drag,
     movie::Plan,
@@ -616,7 +617,12 @@ impl Pica {
     pub fn go_to(&mut self, photo: u32, select: bool, cx: &mut Context<Self>) {
         let position = self.stage.borrow().grid.position_of(photo);
         let Some(position) = position else {
-            self.awaited = Some((photo, select));
+            let arrival = if select {
+                Arrival::Selected
+            } else {
+                Arrival::Seen
+            };
+            self.awaited = Some((photo, arrival));
             return;
         };
         if self.current().is_some() {
