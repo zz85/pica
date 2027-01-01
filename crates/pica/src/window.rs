@@ -9,6 +9,7 @@ use crate::{
     dialog::Dialog,
     drag::Drag,
     editing::Editing,
+    improve::Improving,
     lock::Lock,
     map, measure,
     movie::Movie,
@@ -40,7 +41,7 @@ use gpui::{
 };
 use objc2::rc::Retained;
 use objc2_app_kit::{NSView, NSWindow};
-use pica_edit::Curve;
+use pica_edit::{Curve, auto::Fix};
 use pica_grid::{Style, Touch};
 use pica_library::{
     Auto, Change, Description, Door, EVERYTHING, Flag, Library, Part, Service, Show, Source, Stack,
@@ -122,6 +123,9 @@ actions!(
         SplitView,
         SideBySide,
         AutoEnhance,
+        AutoBrightness,
+        AutoContrast,
+        AutoColor,
         RotateLeft,
         RotateRight,
         Mirror,
@@ -284,6 +288,7 @@ pub struct Pica {
     pub movie: Movie,
     pub suggesting: Suggesting,
     pub prompting: Prompting,
+    pub improving: Improving,
     pub people: People,
     pub workshop: Workshop,
     pub shelf: Shelf,
@@ -362,6 +367,7 @@ impl Pica {
             movie: Movie::default(),
             suggesting: Suggesting::default(),
             prompting: Prompting::default(),
+            improving: Improving::default(),
             people: People::default(),
             workshop: Workshop::default(),
             shelf: Shelf::default(),
@@ -1005,6 +1011,7 @@ impl Pica {
             || self.is_searching()
             || self.lock.is_asking()
             || self.editing.previews.is_busy()
+            || self.improving.is_busy()
             || self.is_suggesting()
             || self.prompting.is_busy()
             || self.workshop.is_busy()
@@ -1398,7 +1405,10 @@ impl Pica {
             ShowOriginal => |this, cx| this.hold_original(true, cx);
             SplitView => |this, cx| this.compare(Compare::Split(0.5), cx);
             SideBySide => |this, cx| this.compare(Compare::SideBySide, cx);
-            AutoEnhance => |this, cx| this.enhance(cx);
+            AutoEnhance => |this, cx| this.improve(&Fix::ALL, cx);
+            AutoBrightness => |this, cx| this.improve(&[Fix::Brightness], cx);
+            AutoContrast => |this, cx| this.improve(&[Fix::Contrast], cx);
+            AutoColor => |this, cx| this.improve(&[Fix::Color], cx);
             RotateLeft => |this, cx| this.rotate(false, cx);
             RotateRight => |this, cx| this.rotate(true, cx);
             Mirror => |this, cx| this.mirror(cx);

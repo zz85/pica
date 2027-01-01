@@ -184,6 +184,9 @@ pub fn keys() -> Vec<KeyBinding> {
             "e" ToggleEdit;
             "r" Crop;
             "a" AutoEnhance;
+            "alt-b" AutoBrightness;
+            "alt-c" AutoContrast;
+            "alt-o" AutoColor;
             "[" RotateLeft;
             "]" RotateRight;
             "m" Mirror;
@@ -354,7 +357,12 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("These Are the Same Photo", SamePhoto),
             MenuItem::separator(),
             MenuItem::action("Adjust", ToggleEdit),
-            MenuItem::action("Auto", AutoEnhance),
+            MenuItem::submenu(Menu::new("Auto").items([
+                MenuItem::action("Everything", AutoEnhance),
+                MenuItem::action("Brightness", AutoBrightness),
+                MenuItem::action("Contrast", AutoContrast),
+                MenuItem::action("Color", AutoColor),
+            ])),
             MenuItem::action("Crop & Straighten", Crop),
             MenuItem::action("Rotate Left", RotateLeft),
             MenuItem::action("Rotate Right", RotateRight),

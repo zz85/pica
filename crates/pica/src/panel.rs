@@ -55,6 +55,7 @@ impl Pica {
             .children(self.docked_info(cx))
             .child(self.histogram())
             .when(selected > 1, |panel| panel.child(self.many(selected, cx)))
+            .child(div().px(px(PAD)).pt(px(10.0)).child(self.improvements(cx)))
             .child(self.commands(cx))
             .child(
                 div()
@@ -133,7 +134,6 @@ impl Pica {
             .gap(px(6.0))
             .border_b_1()
             .border_color(rgb(BORDER))
-            .child(command("auto", "Auto").on_click(cx.listener(|this, _, _, cx| this.enhance(cx))))
             .child(
                 dim(changed, command("copy", "Copy"))
                     .on_click(cx.listener(|this, _, _, cx| this.copy_edits(cx))),

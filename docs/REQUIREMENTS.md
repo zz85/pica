@@ -52,7 +52,7 @@ Priorities, in order: browsing and culling, then filters and curves, then AI and
   - Black and white: Tri-X 400, HP5 Plus, Delta 3200, T-Max 100, Film Noir, Sepia Tone
   - Cinematic: Teal & Orange, Blockbuster, Muted Cinema, Vintage Cinema, Matrix, Blade Runner
   - Creative: Cross Process, Lomo, Faded Glory, Infrared, Dreamy, Punch
-- Fill Light and one-click auto-enhance, as in Picasa
+- Fill Light and one-click auto-enhance, as in Picasa: everything, or only brightness, contrast or color
 - One change to many photos at once, each keeping its own crop
 - Unlimited undo, before/after, copy and paste settings, batch export
 - Collages of up to 100 photos as new pictures: mosaic, one large, a frame around one, grid, pile or contact sheet. On any page, with a title, borders, captions, and a color or a photo as background. Each is kept, to go on with it later

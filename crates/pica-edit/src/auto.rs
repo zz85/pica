@@ -6,67 +6,197 @@ use crate::{
     color::{apply, decode, encode, luma, oklab, white_balance},
 };
 
-/// Improves light and color, going by a small version of the photo. Leaves
-/// everything else alone.
-pub fn enhance(edit: &mut Edit, pixels: &Pixels) {
-    let light: Vec<[f32; 3]> = pixels
-        .rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .step_by((pixels.rgba.len() / 4 / 40_000).max(1))
-        .map(|p| [p[0], p[1], p[2]].map(|v| decode(v as f32 / 255.0)))
-        .collect();
-    if light.is_empty() {
-        return;
+/// How many tones are remembered of a photo.
+const TONES: usize = 256;
+
+/// What can be improved with one click.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Fix {
+    Brightness,
+    Contrast,
+    Color,
+}
+
+impl Fix {
+    /// In this order, because contrast depends on how bright it gets.
+    pub const ALL: [Self; 3] = [Self::Brightness, Self::Contrast, Self::Color];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Brightness => "Brightness",
+            Self::Contrast => "Contrast",
+            Self::Color => "Color",
+        }
     }
-    let mut set = |slider, value: f32| edit.adjust.set(slider, (value * 100.0).round() / 100.0);
+}
 
-    let (temperature, tint) = neutral(&light);
-    set(Slider::TEMPERATURE, temperature);
-    set(Slider::TINT, tint);
+/// What a photo needs, going by a small version of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Remedy {
+    /// From the darkest to the brightest, evenly spread over the photo.
+    tones: Vec<f32>,
+    /// Temperature and tint that take a cast away.
+    cast: (f32, f32),
+    /// How colorful it is.
+    chroma: f32,
+}
 
-    let mut tones: Vec<f32> = light.iter().map(|&c| encode(luma(c))).collect();
-    tones.sort_unstable_by(f32::total_cmp);
-    let at = |part: f32| tones[((tones.len() - 1) as f32 * part) as usize];
+impl Remedy {
+    /// Looks at a photo without its edits. There's none for one without pixels.
+    pub fn of(pixels: &Pixels) -> Option<Self> {
+        let light: Vec<[f32; 3]> = pixels
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .step_by((pixels.rgba.len() / 4 / 40_000).max(1))
+            .map(|p| [p[0], p[1], p[2]].map(|v| decode(v as f32 / 255.0)))
+            .collect();
+        if light.is_empty() {
+            return None;
+        }
+        let mut tones: Vec<f32> = light.iter().map(|&c| encode(luma(c))).collect();
+        tones.sort_unstable_by(f32::total_cmp);
+        let last = tones.len() - 1;
+        let chroma = light.iter().map(|&c| {
+            let [_, a, b] = oklab(c);
+            a.hypot(b)
+        });
+        Some(Self {
+            tones: (0..TONES).map(|i| tones[i * last / (TONES - 1)]).collect(),
+            cast: neutral(&light),
+            chroma: chroma.sum::<f32>() / light.len() as f32,
+        })
+    }
 
-    // Exposure goes for the middle, but only part of the way, because dark and
-    // light photos may be meant that way. The brightest parts limit it.
-    let middle = at(0.5).max(0.05);
-    let wanted = (decode(0.46) / decode(middle)).log2() * 0.45;
-    let room = (1.0 / decode(at(0.98)).max(0.02)).log2() + 0.35;
-    let exposure = wanted.clamp(-0.25, 1.2).min(room.max(0.0));
-    // Not darker if there's no white in it yet.
-    let least = if at(0.995) < 0.96 { 0.0 } else { exposure };
-    let exposure = exposure.max(least);
-    let exposure = if exposure.abs() < 0.08 { 0.0 } else { exposure };
-    set(Slider::EXPOSURE, exposure);
+    /// The tone that a part of the photo is darker than.
+    fn at(&self, part: f32) -> f32 {
+        self.tones[((TONES - 1) as f32 * part) as usize]
+    }
 
-    // Where tones end up after that, roughly.
-    let after = |tone: f32| encode((decode(tone) * exposure.exp2()).min(1.0));
-    let dark = tones.iter().filter(|&&t| after(t) < 0.2).count() as f32 / tones.len() as f32;
-    let bright = tones.iter().filter(|&&t| after(t) > 0.85).count() as f32 / tones.len() as f32;
-    set(Slider::SHADOWS, ((dark - 0.12) * 1.1).clamp(0.0, 0.45));
-    set(
-        Slider::HIGHLIGHTS,
-        -((bright - 0.08) * 1.4).clamp(0.0, 0.45),
-    );
+    /// What one of them comes down to, with everything else that's done to the photo.
+    fn values(&self, fix: Fix, edit: &Edit) -> Vec<(Slider, f32)> {
+        let mut values = match fix {
+            Fix::Brightness => self.brightness().to_vec(),
+            Fix::Contrast => self.contrast(edit.adjust.get(Slider::EXPOSURE)).to_vec(),
+            Fix::Color => {
+                // A black and white photo stays that way.
+                let dull = ((0.09 - self.chroma) * 4.0).clamp(0.0, 0.3);
+                vec![
+                    (Slider::TEMPERATURE, self.cast.0),
+                    (Slider::TINT, self.cast.1),
+                    (
+                        Slider::VIBRANCE,
+                        if self.chroma < 0.006 { 0.0 } else { dull },
+                    ),
+                ]
+            }
+        };
+        for (_, value) in &mut values {
+            *value = (*value * 100.0).round() / 100.0;
+        }
+        values
+    }
 
-    // Stretches a photo that has no black or white.
-    let (black, white) = (after(at(0.005)), after(at(0.995)));
-    let blacks = -((black - 0.02) / 0.2 / (1.0 - black).powi(3)).clamp(0.0, 0.9) * 0.7;
-    let whites = ((0.97 - white) / 0.25 / white.powi(3).max(0.1)).clamp(0.0, 0.9) * 0.7;
-    set(Slider::BLACKS, blacks);
-    set(Slider::WHITES, whites);
+    fn brightness(&self) -> [(Slider, f32); 3] {
+        // Goes for the middle, and anything near it is fine. Only part of the way, because
+        // dark and light photos may be meant that way. The brightest parts limit it.
+        let middle = self.at(0.5).max(0.05);
+        let wanted = (decode(middle.clamp(0.46, 0.54)) / decode(middle)).log2() * 0.55;
+        // If nothing in it is bright, somebody gave it too little light.
+        let white = (decode(0.9) / decode(self.at(0.995)).max(0.01)).log2() * 0.6;
+        let wanted = wanted.max(white.min(wanted * 2.0));
+        let room = (1.0 / decode(self.at(0.98)).max(0.02)).log2() + 0.35;
+        let exposure = wanted.clamp(-0.25, 2.5).min(room.max(0.0));
+        // Not darker if there's no white in it yet.
+        let least = if self.at(0.995) < 0.96 { 0.0 } else { exposure };
+        let exposure = seen(exposure.max(least));
 
-    let chroma = light.iter().map(|&c| {
-        let [_, a, b] = oklab(c);
-        a.hypot(b)
-    });
-    let chroma = chroma.sum::<f32>() / light.len() as f32;
-    // A black and white photo stays that way.
-    let dull = ((0.09 - chroma) * 4.0).clamp(0.0, 0.3);
-    set(Slider::VIBRANCE, if chroma < 0.006 { 0.0 } else { dull });
+        let part = |is: &dyn Fn(f32) -> bool| {
+            let tones = self.tones.iter().filter(|&&tone| is(after(tone, exposure)));
+            tones.count() as f32 / TONES as f32
+        };
+        let (dark, bright) = (part(&|tone| tone < 0.2), part(&|tone| tone > 0.85));
+        [
+            (Slider::EXPOSURE, exposure),
+            (
+                Slider::SHADOWS,
+                seen(((dark - 0.14) * 1.1).clamp(0.0, 0.45)),
+            ),
+            (
+                Slider::HIGHLIGHTS,
+                seen(-((bright - 0.1) * 1.4).clamp(0.0, 0.45)),
+            ),
+        ]
+    }
+
+    /// Stretches a photo that has no black or white, and then what's in between if it's
+    /// still flat.
+    fn contrast(&self, exposure: f32) -> [(Slider, f32); 3] {
+        let at = |part: f32| after(self.at(part), exposure);
+        let (black, white) = (at(0.005), at(0.995));
+        let blacks = -((black - 0.02) / 0.2 / (1.0 - black).powi(3)).clamp(0.0, 1.0) * 0.75;
+        let whites = ((0.97 - white) / 0.25 / white.powi(3).max(0.1)).clamp(0.0, 1.0) * 0.75;
+        // As the sliders do it.
+        let stretched =
+            |tone: f32| tone + whites * 0.25 * tone.powi(3) + blacks * 0.2 * (1.0 - tone).powi(3);
+        let spread = stretched(at(0.9)) - stretched(at(0.1));
+        // That pulls tones away from the middle, so most of them have to be around there.
+        // Otherwise, a dark photo would only get darker.
+        let around = (1.5 - (stretched(at(0.5)) - 0.5).abs() * 5.0).clamp(0.0, 1.0);
+        let contrast = ((0.5 / spread.max(0.05) - 1.0) * 0.5).clamp(0.0, 0.5) * around;
+        [
+            (Slider::CONTRAST, seen(contrast)),
+            (Slider::BLACKS, seen(blacks)),
+            (Slider::WHITES, seen(whites)),
+        ]
+    }
+
+    /// Whether there's anything to improve.
+    pub fn is_needed(&self, fix: Fix, edit: &Edit) -> bool {
+        self.values(fix, edit).iter().any(|own| own.1 != 0.0)
+    }
+
+    /// Whether that's done, and the user has changed nothing about it since then.
+    pub fn is_done(&self, fix: Fix, edit: &Edit) -> bool {
+        let values = self.values(fix, edit);
+        let is_there = |own: &(Slider, f32)| (edit.adjust.get(own.0) - own.1).abs() < 1e-3;
+        values.iter().any(|own| own.1 != 0.0) && values.iter().all(is_there)
+    }
+
+    /// Whether any of these is left to do.
+    pub fn is_open(&self, fixes: &[Fix], edit: &Edit) -> bool {
+        let is_left = |fix: &Fix| self.is_needed(*fix, edit) && !self.is_done(*fix, edit);
+        fixes.iter().any(is_left)
+    }
+
+    /// Improves some of it, or puts that back to how it was taken. What's fine is left
+    /// alone, and so is everything else.
+    pub fn switch(&self, fixes: &[Fix], on: bool, edit: &mut Edit) {
+        let done = Fix::ALL.map(|fix| self.is_done(fix, edit));
+        for (fix, was_done) in Fix::ALL.into_iter().zip(done) {
+            let values = self.values(fix, edit);
+            let is_one = fixes.contains(&fix);
+            // With another brightness, it takes another contrast.
+            if !was_done && !(is_one && values.iter().any(|own| own.1 != 0.0)) {
+                continue;
+            }
+            for (slider, value) in values {
+                edit.adjust
+                    .set(slider, if is_one && !on { 0.0 } else { value });
+            }
+        }
+    }
+}
+
+/// Leaves out what nobody would see, so that a photo that's fine isn't edited for it.
+fn seen(value: f32) -> f32 {
+    if value.abs() < 0.08 { 0.0 } else { value }
+}
+
+/// Where a tone ends up with more or less light, roughly.
+fn after(tone: f32, exposure: f32) -> f32 {
+    encode((decode(tone) * exposure.exp2()).min(1.0))
 }
 
 /// Finds the light that makes things that are nearly gray look gray. Goes only
@@ -130,7 +260,8 @@ fn neutral(light: &[[f32; 3]]) -> (f32, f32) {
         }
         best = next;
     }
-    (best.0 * 0.6, best.1 * 0.6)
+    // A bit too much against green already looks wrong, on clouds and on skin.
+    (best.0 * 0.6, (best.1 * 0.4).clamp(-0.12, 0.12))
 }
 
 #[cfg(test)]
@@ -139,20 +270,16 @@ mod tests {
 
     fn enhanced(color: impl Fn(u32, u32) -> [u8; 3]) -> Edit {
         let mut edit = Edit::default();
-        enhance(&mut edit, &Pixels::from_fn(200, 100, color));
+        let remedy = Remedy::of(&Pixels::from_fn(200, 100, color)).unwrap();
+        remedy.switch(&Fix::ALL, true, &mut edit);
         edit
     }
 
     #[test]
     fn a_good_photo_is_left_alone() {
         let edit = enhanced(|x, _| [(x * 255 / 199) as u8; 3]);
-        for slider in Slider::all() {
-            assert!(
-                edit.adjust.get(slider).abs() < 0.12,
-                "{} {edit:?}",
-                slider.key()
-            );
-        }
+        // Gray all over, so it isn't given any color either.
+        assert_eq!(edit, Edit::default());
     }
 
     #[test]
@@ -175,5 +302,55 @@ mod tests {
         // All one strong color isn't a cast.
         let red = enhanced(|x, _| [level(x) + 90, 30, 30]).adjust;
         assert_eq!(red.get(Slider::TEMPERATURE), 0.0);
+    }
+
+    #[test]
+    fn each_of_them_comes_and_goes_by_itself() {
+        let pixels = Pixels::from_fn(200, 100, |x, _| {
+            let level = 40 + (x / 4) as u8;
+            [level, level, level + 14]
+        });
+        let remedy = Remedy::of(&pixels).unwrap();
+        let mut edit = Edit::default();
+        edit.adjust.set(Slider::CLARITY, 0.3);
+        let taken = edit.clone();
+        assert!(remedy.is_open(&Fix::ALL, &edit));
+        for fix in Fix::ALL {
+            remedy.switch(&[fix], true, &mut edit);
+            for other in Fix::ALL {
+                assert_eq!(
+                    remedy.is_done(other, &edit),
+                    other == fix,
+                    "{fix:?} {other:?}"
+                );
+            }
+            remedy.switch(&[fix], false, &mut edit);
+            assert_eq!(edit, taken);
+        }
+        // In any order, it's the same as all at once.
+        let mut all = edit.clone();
+        remedy.switch(&Fix::ALL, true, &mut all);
+        for fix in [Fix::Contrast, Fix::Color, Fix::Brightness] {
+            remedy.switch(&[fix], true, &mut edit);
+        }
+        assert_eq!(edit, all);
+        assert!(!remedy.is_open(&Fix::ALL, &edit));
+        // What the user changes isn't Pica's any more.
+        edit.adjust.set(Slider::WHITES, 0.1);
+        assert!(!remedy.is_done(Fix::Contrast, &edit) && remedy.is_done(Fix::Color, &edit));
+        assert!(remedy.is_open(&Fix::ALL, &edit));
+    }
+
+    #[test]
+    fn what_is_fine_keeps_what_the_user_did() {
+        let pixels = Pixels::from_fn(256, 100, |x, _| [x as u8; 3]);
+        let remedy = Remedy::of(&pixels).unwrap();
+        assert!(!remedy.is_needed(Fix::Color, &Edit::default()));
+        let mut edit = Edit::default();
+        edit.adjust.set(Slider::TEMPERATURE, 0.4);
+        for on in [true, false] {
+            remedy.switch(&[Fix::Color], on, &mut edit);
+            assert_eq!(edit.adjust.get(Slider::TEMPERATURE), 0.4);
+        }
     }
 }

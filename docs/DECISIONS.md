@@ -445,6 +445,31 @@ None does all that Pica does with the other clouds, and each keeps a list of its
 - (+) Comparing, copying, storing and undoing are trivial
 - (-) Local adjustments (brushes, gradients) will need a list after all
 
+## [Feature] Auto, all at once or one by one
+
+**Date**: 2027-01-01
+**Status**: Decided, working. Judged by eye, on test photos as they are and on some that were made too dark, flat or blue
+**Context**: The user wants really simple automatic adjustments, for brightness, contrast and so on. There was one button for everything in the panel, which was easy to miss, couldn't be taken back with another click and was too careful with photos that are really dark or flat.
+**Decision**: Four buttons above the sliders: **Auto** (`A`), **Brightness** (`⌥B`), **Contrast** (`⌥C`) and **Color** (`⌥O`). Auto is also above every open photo, without the panel.
+- **Each is a switch.** It's lit while it's done, and another click takes only that back. One that has nothing to do is dim, and says so when it's clicked.
+- **They only move sliders**, so everything can be seen and changed: exposure, shadows and highlights; contrast, whites and blacks; temperature, tint and vibrance. After one of these is changed by hand, the button is no longer lit, and a click sets it again.
+- **Nothing is stored about it.** What a photo needs is worked out from its small version whenever it's opened, and compared with its sliders.
+- What's fine is left alone, also if the user has changed it
+- Changes too small to see aren't made, so a good photo isn't marked as edited for nothing
+- Contrast depends on how bright the photo gets, so it follows when brightness goes on or off
+- With several selected, they go to all of them. If even one still needs something, they improve, and only then does another click take it back.
+- **How far it goes**: about half of the way to an ordinary brightness, because dark and light photos may be meant that way. Further, up to twice that, if nothing in the photo is bright, because then it got too little light. Contrast first looks for black and white, and then makes the middle steeper if most of the photo is still of a similar tone, unless that's a dark or a light one: it would only get darker or lighter. Color casts are only taken away in part, and green ones even less.
+
+**Measured**: 3 ms to find out what a photo needs, in the background
+**Alternatives Considered**:
+- A model that was trained on retouched photos: a download, for somebody else's taste, and it can't say what it did
+- One slider for how much of it: the sliders are there already
+- A button next to each section of sliders: brightness and contrast are both in Light
+**Consequences**:
+- (+) A hundred photos of a dull day take one key
+- (-) It doesn't know what's on a photo. Snow gets a bit darker, and a sunset may lose some of its red
+- (-) In a small window, the tray, collages and the side by side view leave the bar above an edited photo. Their keys still work
+
 ## [Performance] One shader for screen, thumbnails and export
 
 **Date**: 2026-12-29

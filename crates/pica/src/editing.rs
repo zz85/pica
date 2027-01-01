@@ -10,7 +10,7 @@ use crate::{
     viewer::Compare,
     window::{Pica, choose},
 };
-use gpui::{AppContext as _, Context, PathPromptOptions, Window};
+use gpui::{Context, PathPromptOptions, Window};
 use pica_edit::{
     Channel, Edit, Frame, Group, MOST_ANGLE, Slider,
     history::{Change, History},
@@ -299,6 +299,7 @@ impl Pica {
         self.sync_table();
         self.look_up(cx);
         self.make_previews(cx);
+        self.examine(cx);
         cx.notify();
     }
 
@@ -368,7 +369,7 @@ impl Pica {
 
     /// Whether there's a photo among these. If they're all videos, says what's wrong with
     /// that.
-    fn can_edit(&mut self, photos: &[u32], cx: &mut Context<Self>) -> bool {
+    pub fn can_edit(&mut self, photos: &[u32], cx: &mut Context<Self>) -> bool {
         let is_video = |photo: &u32| self.view.videos.contains_key(photo);
         let none = !photos.is_empty() && photos.iter().all(is_video);
         if none {
@@ -453,8 +454,9 @@ impl Pica {
         self.apply(edits.collect(), cx);
     }
 
-    /// Saves new edits, in a way that can be undone.
-    fn apply(&mut self, mut edits: Vec<(u32, Edit)>, cx: &mut Context<Self>) {
+    /// Saves new edits, in a way that can be undone. Returns how many photos that
+    /// changes.
+    pub fn apply(&mut self, mut edits: Vec<(u32, Edit)>, cx: &mut Context<Self>) -> usize {
         edits.retain(|(photo, _)| !self.view.videos.contains_key(photo));
         let changes = edits.into_iter().map(|(photo, after)| Change {
             photo,
@@ -462,11 +464,13 @@ impl Pica {
             after,
         });
         let changes: Vec<_> = changes.filter(|c| c.before != c.after).collect();
-        if !changes.is_empty() {
+        let count = changes.len();
+        if count > 0 {
             let edits = changes.iter().map(|c| (c.photo, c.after.clone())).collect();
             self.editing.history.push(Step::Edits(changes));
             self.restore(edits, cx);
         }
+        count
     }
 
     fn restore(&mut self, edits: Vec<(u32, Edit)>, cx: &mut Context<Self>) {
@@ -488,6 +492,7 @@ impl Pica {
         }
         self.forget_gathered(&dropped);
         self.prompting.forget();
+        self.improving.forget();
         if let Some(show) = &mut self.stage.borrow_mut().show {
             show.forget(&dropped);
         }
@@ -694,25 +699,6 @@ impl Pica {
     pub fn reset(&mut self, cx: &mut Context<Self>) {
         self.stop_cropping();
         self.each(cx, |edit| *edit = Edit::default());
-    }
-
-    /// Improves photos by themselves, in the background.
-    pub fn enhance(&mut self, cx: &mut Context<Self>) {
-        self.commit(cx);
-        let photos = self.targets();
-        if photos.is_empty() || !self.can_edit(&photos, cx) {
-            return;
-        }
-        let enhance = self.library.enhancer();
-        let work = cx.background_spawn(async move { enhance(&photos) });
-        cx.spawn(async move |this, cx| {
-            let edits = work.await;
-            let _ = this.update(cx, |this, cx| {
-                this.commit(cx);
-                this.apply(edits, cx);
-            });
-        })
-        .detach();
     }
 
     pub fn rotate(&mut self, right: bool, cx: &mut Context<Self>) {

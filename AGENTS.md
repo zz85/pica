@@ -63,6 +63,8 @@ cargo run --release -p pica-models --example models-bench -- things /tmp/models
 cargo run --release --bin library-bench -- people /tmp/models /tmp/lfw
 
 cargo run --release -p pica-edit --example edit-bench -- speed test-photos/landscapes/landscape_01.jpg
+# What Auto makes of photos: each of its parts, and all of them, next to each other
+cargo run --release -p pica-edit --example edit-bench -- auto /tmp/auto.png test-photos/landscapes/*.jpg
 
 # A release, which is what scripts/install.sh gives to everybody: change the version in
 # Cargo.toml, run any cargo command, commit, push, and push a tag with that version.

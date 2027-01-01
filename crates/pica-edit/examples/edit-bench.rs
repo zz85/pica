@@ -2,12 +2,17 @@
 //!
 //!   edit-bench speed <photo>
 //!   edit-bench sheet <photo> <png>    every look, and every slider at both ends
+//!   edit-bench auto <png> <photo>...  each photo, its three improvements, and all of them
 //!   edit-bench around <photo> <png>   what it is if it has everything around the camera,
 //!                                     and how that looks to all sides and as a planet
 
 use anyhow::{Context, Result, bail};
 use image::{RgbaImage, imageops};
-use pica_edit::{Developer, Edit, Gaze, Globe, Gpu, Group, Pixels, Place, Slider, auto, looks};
+use pica_edit::{
+    Developer, Edit, Gaze, Globe, Gpu, Group, Pixels, Place, Slider,
+    auto::{Fix, Remedy},
+    looks,
+};
 use std::{f32::consts::FRAC_PI_2, time::Instant};
 
 fn main() -> Result<()> {
@@ -25,8 +30,47 @@ fn main() -> Result<()> {
         ["speed", photo] => speed(&open(photo)?),
         ["sheet", photo, to] => sheet(&open(photo)?, to),
         ["around", photo, to] => around(&open(photo)?, to),
-        _ => bail!("usage: edit-bench speed <photo> | sheet <photo> <png> | around <photo> <png>"),
+        ["auto", to, ref photos @ ..] => {
+            let photos: Result<Vec<Pixels>> = photos.iter().map(|photo| open(photo)).collect();
+            improved(&photos?, to)
+        }
+        _ => bail!(
+            "usage: edit-bench speed <photo> | sheet <photo> <png> | auto <png> <photo>... | around <photo> <png>"
+        ),
     }
+}
+
+/// A row for each photo: as it is, then brightness, contrast and color by themselves, and
+/// all three.
+fn improved(photos: &[Pixels], to: &str) -> Result<()> {
+    const SIZE: (u32, u32) = (300, 225);
+    let developer = Developer::new(&Gpu::new()?, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut all = RgbaImage::new(5 * SIZE.0, photos.len() as u32 * SIZE.1);
+    for (row, photo) in (0..).zip(photos) {
+        let original = developer.load(photo)?;
+        let scale = (SIZE.0 as f32 / photo.width as f32).min(SIZE.1 as f32 / photo.height as f32);
+        let size = [photo.width, photo.height].map(|side| (side as f32 * scale) as u32);
+        let size = (size[0], size[1]);
+        let small = developer.develop(&original, &Edit::default(), size)?;
+        let started = Instant::now();
+        let remedy = Remedy::of(&small).context("an empty photo")?;
+        let took = started.elapsed().as_secs_f64() * 1e3;
+        let [brightness, contrast, color] = Fix::ALL.map(|fix| vec![fix]);
+        let parts = [vec![], brightness, contrast, color, Fix::ALL.to_vec()];
+        for (column, fixes) in (0..).zip(parts) {
+            let mut edit = Edit::default();
+            remedy.switch(&fixes, true, &mut edit);
+            if fixes.len() > 1 {
+                println!("{row} in {took:.1} ms: {}", edit.to_json());
+            }
+            let picture = developer.develop(&original, &edit, size)?;
+            let picture = RgbaImage::from_raw(size.0, size.1, picture.rgba).context("size")?;
+            let (x, y) = (column * SIZE.0, row * SIZE.1);
+            imageops::replace(&mut all, &picture, x.into(), y.into());
+        }
+    }
+    all.save(to)?;
+    Ok(())
 }
 
 /// Four sides, then a planet and its opposite.
@@ -221,10 +265,9 @@ fn sheet(photo: &Pixels, to: &str) -> Result<()> {
     let mut edits = vec![Edit::default()];
     let mut better = Edit::default();
     let size = (360, 360 * photo.height / photo.width);
-    auto::enhance(
-        &mut better,
-        &developer.develop(&original, &Edit::default(), size)?,
-    );
+    let small = developer.develop(&original, &Edit::default(), size)?;
+    let remedy = Remedy::of(&small).context("an empty photo")?;
+    remedy.switch(&Fix::ALL, true, &mut better);
     println!("auto: {}", better.to_json());
     edits.push(better);
     edits.resize(COLUMNS, Edit::default());

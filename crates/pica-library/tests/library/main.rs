@@ -410,7 +410,7 @@ fn camera_picture(path: &Path, seed: u32) {
 
 #[test]
 fn edits_show_up_everywhere_but_in_the_original() {
-    use pica_edit::{Crop, Edit, Slider, looks::Preset};
+    use pica_edit::{Crop, Edit, Slider, auto::Fix, looks::Preset};
     use pica_library::media;
     let temp = Temp::new("edits");
     let (photos, dir) = (temp.folder("photos"), temp.folder("library"));
@@ -501,9 +501,15 @@ fn edits_show_up_everywhere_but_in_the_original() {
     assert_eq!((small[0].width, small[0].height), (160, 107));
     assert!(small[1].at(80, 50)[0] > small[0].at(80, 50)[0] + 40);
 
-    let better = library.enhancer()(&[upright, 999]);
-    assert_eq!((better.len(), better[0].0), (1, upright));
+    let (better, on) = library.enhancer()(&[upright, 999], &Fix::ALL);
+    assert_eq!((better.len(), better[0].0, on), (1, upright, true));
     assert!(better[0].1.adjust.get(Slider::EXPOSURE) > 0.0);
+    // Once more, and it's as it was. Together with one that isn't improved, that one is.
+    library.set_edits(better.clone());
+    let (back, on) = library.enhancer()(&[upright], &Fix::ALL);
+    assert_eq!((back[0].1.is_default(), on), (true, false));
+    let (both, on) = library.enhancer()(&[upright, edited], &[Fix::Brightness]);
+    assert_eq!((&both[0], on), (&better[0], true));
 
     // Exported, with the crop. The camera's name comes along.
     let mut cropped = exposed(1.0);

@@ -34,6 +34,7 @@ mod editing;
 mod films;
 mod gather;
 mod homes;
+mod improve;
 mod info;
 mod keys;
 mod lock;

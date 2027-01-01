@@ -94,7 +94,8 @@ Cloud libraries appear in the sidebar with their albums, people, places and favo
 | `⇧T` | On This Day: what was taken on today's date in the years before. `Tab` and `⇧Tab` go to the next and the previous day that has something |
 | `Tab` | The next list in Clean Up. In Auto Picks: the best photos, or one of each thing. In a suggested album: these, or all of them. `⇧` goes the other way |
 | `E` | Adjustments |
-| `A` | Auto |
+| `A` | Auto: better brightness, contrast and color with one click. Again, and it's as it was. Works for all selected photos, too |
+| `⌥B` `⌥C` `⌥O` | Only brightness, contrast or color |
 | `R`, `[` `]`, `M` | Crop, rotate, mirror |
 | `\`, `\|`, `Y` | Original, split, side by side |
 | `Z` | In a photo: actual pixels |

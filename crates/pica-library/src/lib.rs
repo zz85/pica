@@ -68,7 +68,7 @@ pub use export::{Collage, Copied, Format, Quality, Recipe, Says};
 pub use faces::{Guess, Portrait, Puzzle, Say, Who, around};
 pub use homes::Home;
 pub use ideas::{Idea, Ideas, Share};
-pub use library::{Can, Door, Library, Progress, SignIn, Source, Status, Told, services};
+pub use library::{Can, Door, Improved, Library, Progress, SignIn, Source, Status, Told, services};
 pub use marks::{Auto, Filter, Flag, Mark, Marks};
 pub use models::Readiness;
 pub use photo_set::PhotoSet;

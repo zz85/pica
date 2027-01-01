@@ -48,7 +48,11 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use pica_cloud::{About, Change, Kind, Service, amazon::Amazon, google::Google, icloud::ICloud};
-use pica_edit::{Edit, Pixels, auto, looks::Preset};
+use pica_edit::{
+    Edit, Pixels,
+    auto::{Fix, Remedy},
+    looks::Preset,
+};
 use pica_models::{THINGS, files::Model};
 use rayon::prelude::*;
 use std::{
@@ -65,6 +69,9 @@ use std::{
 
 /// While importing, the timeline is sorted again at most this often.
 const VIEW_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Photos with their new edits, and whether they're improved now or back to how they were.
+pub type Improved = (Vec<(u32, Edit)>, bool);
 
 /// What the library is doing, for showing to the user.
 #[derive(Clone, Debug, Default)]
@@ -1309,18 +1316,32 @@ impl Library {
         }
     }
 
-    /// Works out the best light and color for photos, for another thread. Returns
-    /// their edits with that added. Leaves out photos that can't be opened.
-    pub fn enhancer(&self) -> impl Fn(&[u32]) -> Vec<(u32, Edit)> + Send + Sync + 'static {
+    /// Finds out what would improve a photo, for another thread. There's nothing if it
+    /// can't be opened.
+    pub fn examiner(&self) -> impl Fn(u32) -> Option<Remedy> + Send + Sync + 'static {
         let shared = self.shared.clone();
-        move |photos| {
-            let enhance = |&photo: &u32| {
-                let small = edits::small(&shared, photo).ok()?;
-                let mut edit = shared.edit(photo).map(|e| (*e).clone()).unwrap_or_default();
-                auto::enhance(&mut edit, &small);
-                Some((photo, edit))
+        move |photo| Remedy::of(&edits::small(&shared, photo).ok()?)
+    }
+
+    /// Improves photos, for another thread, or puts them back if that was done to all
+    /// of them. Leaves out photos that can't be opened.
+    pub fn enhancer(&self) -> impl Fn(&[u32], &[Fix]) -> Improved + Send + Sync + 'static {
+        let (shared, examine) = (self.shared.clone(), self.examiner());
+        move |photos, fixes| {
+            let look = |&photo: &u32| {
+                let remedy = examine(photo)?;
+                let edit = shared.edit(photo).map(|e| (*e).clone()).unwrap_or_default();
+                Some((photo, remedy, edit))
             };
-            photos.par_iter().filter_map(enhance).collect()
+            let all: Vec<_> = photos.par_iter().filter_map(look).collect();
+            let on = all
+                .par_iter()
+                .any(|(_, remedy, edit)| remedy.is_open(fixes, edit));
+            let switch = |(photo, remedy, mut edit): (u32, Remedy, Edit)| {
+                remedy.switch(fixes, on, &mut edit);
+                (photo, edit)
+            };
+            (all.into_par_iter().map(switch).collect(), on)
         }
     }
 

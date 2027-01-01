@@ -37,7 +37,7 @@ use std::{
 
 /// Where things are in a window of 1440 by 900 points.
 const PHOTO: (u32, u32) = (574, 435);
-const EXPOSURE: (u32, u32) = (1295, 513);
+const EXPOSURE: (u32, u32) = (1295, 546);
 
 /// What can be switched in the settings, from the top.
 const SWITCHES: [&str; 10] = [
@@ -280,6 +280,82 @@ fn several_photos_change_together() {
     assert_eq!((first.adjust, first.frame.turns), (last.adjust, 0));
 }
 
+/// The buttons that improve a photo, above the sliders.
+const AUTO: [&str; 4] = [
+    "click:1185,149",
+    "click:1254,149",
+    "click:1335,149",
+    "click:1400,149",
+];
+
+#[test]
+fn one_click_improves_a_photo_and_another_takes_that_back() {
+    let (desk, photos) = Desk::empty("improve");
+    // A dark one without any contrast, a blue one, and one that's fine.
+    for (day, level, blue) in [(3, [20, 70], 0), (2, [60, 190], 14), (1, [0, 255], 0)] {
+        let picture = RgbImage::from_fn(1200, 800, |x, _| {
+            let [low, high] = level;
+            let light = (low + (high - low) * x / 1199) as u8;
+            Rgb([light, light, light.saturating_add(blue)])
+        });
+        let name = format!("2026-03-0{day}_10-00-00_000.jpg");
+        picture.save(photos.join(name)).unwrap();
+    }
+    let moved = |steps: &str| -> Vec<Vec<&'static str>> {
+        desk.after(steps);
+        let library = desk.remembers(3);
+        let moved = |photo: &u32| {
+            let edit = library.edit(*photo).map(|edit| (*edit).clone());
+            let adjust = edit.unwrap_or_default().adjust;
+            let sliders = Slider::all().filter(|slider| adjust.get(*slider) != 0.0);
+            sliders.map(Slider::key).collect()
+        };
+        library.view().photos.iter().map(moved).collect()
+    };
+    let has = |moved: &[&str], wanted: &[&str]| wanted.iter().all(|own| moved.contains(own));
+    let first = "right left left left enter";
+
+    // Each by itself, and back.
+    let [all, brightness, contrast, color] = AUTO;
+    let edit = format!("{first} e");
+    let now = moved(&format!("{edit} {brightness}"));
+    assert!(
+        has(&now[0], &["exposure"]) && !has(&now[0], &["whites"]),
+        "{now:?}"
+    );
+    let now = moved(&format!("{edit} {contrast}"));
+    assert!(has(&now[0], &["exposure", "whites"]), "{now:?}");
+    let now = moved(&format!("{edit} {brightness}"));
+    assert!(
+        !has(&now[0], &["exposure"]) && has(&now[0], &["whites"]),
+        "{now:?}"
+    );
+    assert!(moved(&format!("{edit} {contrast}"))[0].is_empty());
+    let now = moved(&format!("{first} right e {color}"));
+    assert!(
+        has(&now[1], &["temperature"]) && !has(&now[1], &["whites"]),
+        "{now:?}"
+    );
+    moved(&format!("{first} right e {color}"));
+
+    // All at once, with the key or the button, and it's brighter then.
+    let before = at(&desk.after(first), PHOTO);
+    let after = at(&desk.after(&format!("{first} a")), PHOTO);
+    assert!(after[0] > before[0] + 25, "{before:?} {after:?}");
+    let now = moved(&format!("{edit} {all}"));
+    assert!(now[0].is_empty(), "{now:?}");
+    // What's fine stays as it is, whoever asks.
+    assert!(moved(&format!("{first} right right a"))[2].is_empty());
+
+    // For all that are selected. One that's improved already doesn't keep the others
+    // from it.
+    desk.after(&format!("{first} a"));
+    let now = moved("cmd-a a");
+    assert!(!now[0].is_empty() && !now[1].is_empty(), "{now:?}");
+    assert!(moved("cmd-a a").iter().all(Vec::is_empty));
+    assert!(moved("cmd-a a cmd-z").iter().all(Vec::is_empty));
+}
+
 #[test]
 fn cropping_cuts_off_what_is_outside() {
     let desk = Desk::new("crop");
@@ -391,7 +467,7 @@ fn scrolling_goes_through_photos_unless_they_are_edited() {
 #[test]
 fn a_look_is_one_click_and_can_be_named() {
     let desk = Desk::new("look");
-    desk.after("right left left left e click:1330,211 click:1220,257 cmd-s M i n e enter");
+    desk.after("right left left left e click:1330,244 click:1220,290 cmd-s M i n e enter");
     let edit = desk.edits()[0].clone().unwrap();
     let look = edit.look.expect("a look was clicked");
     assert_eq!((look.name.as_str(), look.amount), ("Mine", 1.0));
@@ -430,14 +506,14 @@ fn settings_apply_at_once_and_after_a_restart() {
     assert!(is_panel(&picture, panel));
 
     // In the next, too. The second kind of looks is below the first.
-    desk.after(&format!("{first} enter click:1204,476"));
+    desk.after(&format!("{first} enter click:1204,509"));
     let look = desk.edits()[0].clone().and_then(|edit| edit.look);
     assert_eq!(look.expect("a look was clicked").name, "Tri-X 400");
     // With those above folded, there's the mixer.
-    let fold = "click:1190,186 click:1190,218 click:1190,248 click:1190,278";
+    let fold = "click:1190,219 click:1190,251 click:1190,281 click:1190,311";
     desk.after(&format!(
         "{first} enter {fold} {}",
-        drag((1294, 378), (60, 0))
+        drag((1294, 411), (60, 0))
     ));
     let adjust = desk.edits()[0].clone().unwrap().adjust;
     assert!(adjust.get(Slider::mixer(0, 0)) > 0.2);

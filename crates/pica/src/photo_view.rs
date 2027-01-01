@@ -510,7 +510,7 @@ impl Pica {
         let loading = self
             .current()
             .filter(|photo| self.stage.borrow().pictures.is_loading(*photo));
-        let (panel, compare, zoom, table) = {
+        let (panel, compare, zoom, table, width) = {
             let stage = self.stage.borrow();
             let viewer = stage.viewer.as_ref();
             (
@@ -521,6 +521,7 @@ impl Pica {
                     None => format!("{:.0}%", v.lens().scale() * 100.0),
                 }),
                 viewer.is_some_and(|v| v.table.is_some()),
+                stage.room.size.0 as f64 / stage.room.scale,
             )
         };
         let details = self
@@ -534,6 +535,8 @@ impl Pica {
         let cropping = self.editing.crop.is_some();
         let edited = !self.editing.now.is_default();
         let video = self.video().is_some();
+        // In a small window, what's needed least makes room for the rest.
+        let narrow = width < 1200.0 && edited && !cropping && !table;
         div()
             .absolute()
             .top_0()
@@ -586,11 +589,12 @@ impl Pica {
                     chip("compare", "Compare", table)
                         .on_click(cx.listener(|this, _, _, cx| this.compare_photos(cx))),
                 )
-                .child(self.tray_button(cx))
-                .child(
-                    button("collage", "Collage…")
-                        .on_click(cx.listener(|this, _, _, cx| this.make_collage(cx))),
-                )
+                .when(!narrow, |bar| {
+                    bar.child(self.tray_button(cx)).child(
+                        button("collage", "Collage…")
+                            .on_click(cx.listener(|this, _, _, cx| this.make_collage(cx))),
+                    )
+                })
             })
             .when(edited && !cropping && !table, |bar| {
                 let split = matches!(compare, Compare::Split(_));
@@ -604,12 +608,21 @@ impl Pica {
                         cx.listener(|this, _, _, cx| this.compare(Compare::Split(0.5), cx)),
                     ),
                 )
-                .child(
-                    chip("beside", "Side by Side", compare == Compare::SideBySide).on_click(
-                        cx.listener(|this, _, _, cx| this.compare(Compare::SideBySide, cx)),
-                    ),
-                )
+                .when(!narrow, |bar| {
+                    bar.child(
+                        chip("beside", "Side by Side", compare == Compare::SideBySide).on_click(
+                            cx.listener(|this, _, _, cx| this.compare(Compare::SideBySide, cx)),
+                        ),
+                    )
+                })
                 .child(div().w(px(1.0)).h(px(16.0)).bg(rgb(BORDER)))
+            })
+            // The panel has one, too.
+            .when(!panel && !cropping && !table, |bar| {
+                bar.child(
+                    self.auto_button(cx)
+                        .when(video, |button| button.opacity(0.4)),
+                )
             })
             .child(
                 button("turn", "↻")
