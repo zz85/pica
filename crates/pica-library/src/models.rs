@@ -4,9 +4,10 @@
 //! somebody has said so.
 
 use crate::{
-    library::{Shared, room},
+    library::Shared,
     log::{Line, Topic},
     priority,
+    system::room,
 };
 use anyhow::{Context, Result, ensure};
 use pica_cloud::{

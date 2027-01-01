@@ -638,8 +638,7 @@ fn import(dir: &Path, folder: &Path) -> Result<()> {
     let sharp = time(&library, |s, _| s.sources[0].kept && s.unsharp == 0)?;
     println!("all sharp after another {sharp:.1} s");
     for name in ["catalog.db", "tiles", "thumbs"] {
-        use std::os::unix::fs::MetadataExt;
-        let bytes = dir.join(name).metadata()?.blocks() * 512;
+        let bytes = pica_library::on_disk(&dir.join(name));
         println!(
             "{name:<11} {:>7.1} MB, {:>5.1} KB per photo",
             bytes as f64 / 1e6,
@@ -770,7 +769,13 @@ impl pica_cloud::Service for Crowd {
     }
 }
 
+#[cfg(windows)]
+fn used() -> (f64, f64) {
+    (f64::NAN, f64::NAN)
+}
+
 /// Seconds of work so far, and the most memory there ever was, in MB.
+#[cfg(unix)]
 fn used() -> (f64, f64) {
     // SAFETY: it fills in what it's given.
     let usage = unsafe {
@@ -780,7 +785,13 @@ fn used() -> (f64, f64) {
     };
     let seconds = |time: libc::timeval| time.tv_sec as f64 + time.tv_usec as f64 / 1e6;
     let work = seconds(usage.ru_utime) + seconds(usage.ru_stime);
-    (work, usage.ru_maxrss as f64 / (1 << 20) as f64)
+    // Linux counts in KB.
+    let unit = if cfg!(target_os = "macos") {
+        1 << 20
+    } else {
+        1 << 10
+    };
+    (work, usage.ru_maxrss as f64 / f64::from(unit))
 }
 
 /// What it takes to read a list for the first time, and again.

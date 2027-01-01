@@ -13,7 +13,6 @@ anyhow.workspace = true
 blake3 = "1"
 intel_tex_2 = "0.5"
 jiff = "1"
-libc = "0.2"
 md-5 = "0.11"
 memchr = "2"
 memmap2 = "0.9"
@@ -29,6 +28,31 @@ sha1 = "0.11"
 tempfile = "3"
 wgpu.workspace = true
 zeroize = "1"
+
+# What macOS does by itself.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+fast_image_resize = { version = "6.2", default-features = false, features = ["std"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "png", "tiff", "webp"] }
+jpeg-encoder = { version = "0.7", features = ["simd"] }
+libloading = "0.8"
+moxcms = "0.8"
+zune-jpeg = { version = "0.5", features = ["scaled"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_Memory",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
@@ -114,3 +138,12 @@ pica-library = { path = ".", features = ["watch"] }
 pica-cloud = { workspace = true, features = ["pretend"] }
 pica-models = { workspace = true, features = ["pretend"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+
+# Tests compare those with what macOS does.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+fast_image_resize = { version = "6.2", default-features = false, features = ["std"] }
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "png", "tiff", "webp"] }
+jpeg-encoder = { version = "0.7", features = ["simd"] }
+libloading = "0.8"
+moxcms = "0.8"
+zune-jpeg = { version = "0.5", features = ["scaled"] }

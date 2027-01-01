@@ -12,6 +12,7 @@ use crate::{
     media::{self, Reading},
     priority,
     stats::Measure,
+    system::is_private,
     takeout,
     volumes::{self, Volume},
 };
@@ -20,7 +21,6 @@ use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
     collections::{HashMap, HashSet},
     fs::Metadata,
-    os::macos::fs::MetadataExt as _,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -178,7 +178,7 @@ impl Importer<'_> {
         // It may be on a drive that has just been plugged in, or on the one that was there
         // before.
         self.check_drives(false)?;
-        let located = path.canonicalize().ok().and_then(|path| {
+        let located = volumes::resolve(path).ok().and_then(|path| {
             let (volume, inside) = volumes::locate(&self.mounted, &path)?;
             Some((path.clone(), volume.clone(), inside))
         });
@@ -406,7 +406,6 @@ fn walk(folder: &catalog::Source, mount: &Path, library: &Path) -> Walk {
 
 /// Leaves out what isn't the user's own when looking through a whole drive.
 fn worth_entering(path: &Path, info: &Metadata) -> bool {
-    const HIDDEN: u32 = 0x8000;
     // These look like files in Finder, and belong to other apps.
     const PACKAGES: [&str; 6] = [
         "photoslibrary",
@@ -416,13 +415,11 @@ fn worth_entering(path: &Path, info: &Metadata) -> bool {
         "app",
         "bundle",
     ];
-    const SYSTEM: [&str; 3] = ["/System", "/Library", "/Applications"];
     let extension = path.extension().unwrap_or_default();
     let package = PACKAGES.iter().any(|p| extension.eq_ignore_ascii_case(p));
     // Pictures in code are icons and test images.
     let code = path.ends_with("node_modules") || path.join(".git").exists();
-    let system = SYSTEM.iter().any(|s| path == Path::new(s));
-    info.st_flags() & HIDDEN == 0 && !package && !code && !system
+    !package && !code && !is_private(path, info)
 }
 
 struct Outcome {

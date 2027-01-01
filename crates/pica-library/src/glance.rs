@@ -4,21 +4,9 @@
 //! Apple's Vision says most of that. It runs on this Mac, and only numbers are
 //! kept: nothing about who is in a photo.
 
-use crate::{
-    similar::Sketch,
-    subject::{perform, request_error},
-    view::Looks,
-    why::Why,
-};
-use anyhow::{Context as _, Result, ensure};
-use objc2::rc::autoreleasepool;
-use objc2_foundation::NSArray;
-use objc2_vision::{
-    VNCalculateImageAestheticsScoresRequest, VNDetectFaceCaptureQualityRequest, VNElementType,
-    VNGenerateImageFeaturePrintRequest,
-};
+use crate::{similar::Sketch, view::Looks, vision, why::Why};
+use anyhow::Result;
 use pica_edit::Pixels;
-use std::sync::LazyLock;
 
 /// What was found out about a photo.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -152,38 +140,11 @@ impl Print {
         let pairs = self.0.iter().zip(other.0);
         pairs.map(|(a, b)| (a ^ b).count_ones()).sum()
     }
-
-    /// Asks in 256 random directions which way a list of numbers points.
-    fn new(features: &[f32]) -> Self {
-        let mut bits = [0; 4];
-        for (at, signs) in DIRECTIONS.iter().enumerate() {
-            let one = |(value, sign): (&f32, &f32)| value * sign;
-            let sum: f32 = features.iter().zip(signs).map(one).sum();
-            bits[at / 64] |= u64::from(sum > 0.0) << (at % 64);
-        }
-        Self(bits)
-    }
 }
-
-/// How many numbers Vision describes a photo with.
-const FEATURES: usize = 768;
-/// Always the same, because prints are kept.
-static DIRECTIONS: LazyLock<Vec<[f32; FEATURES]>> = LazyLock::new(|| {
-    let mut state = 0x9e37_79b9_7f4a_7c15u64;
-    let mut sign = || {
-        // Xorshift.
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        if state >> 63 == 0 { 1.0 } else { -1.0 }
-    };
-    let mut one = || std::array::from_fn(|_| sign());
-    (0..256).map(|_| one()).collect()
-});
 
 /// Looks at a thumbnail, given as it's stored and as pixels.
 pub fn look(jpeg: &[u8], pixels: &Pixels) -> Result<Glance> {
-    let seen = autoreleasepool(|_| see(jpeg))?;
+    let seen = vision::glance(jpeg)?;
     let grey = Grey::new(pixels);
     Ok(Glance {
         hash: Sketch::new(pixels).hash(),
@@ -191,44 +152,6 @@ pub fn look(jpeg: &[u8], pixels: &Pixels) -> Result<Glance> {
         light: grey.light(),
         ..seen
     })
-}
-
-fn see(jpeg: &[u8]) -> Result<Glance> {
-    // SAFETY: these are made and used on this thread only, and Vision has set
-    // their results by the time it returns.
-    unsafe {
-        let beauty = VNCalculateImageAestheticsScoresRequest::new();
-        let faces = VNDetectFaceCaptureQualityRequest::new();
-        let print = VNGenerateImageFeaturePrintRequest::new();
-        let all = NSArray::from_slice(&[&***beauty, &***faces, &***print]);
-        perform(jpeg, &all).map_err(request_error)?;
-
-        let beauty = beauty.results().and_then(|found| found.firstObject());
-        let beauty = beauty.context("Vision has no opinion")?;
-        let print = print.results().and_then(|found| found.firstObject());
-        let print = print.context("Vision sees nothing")?;
-        ensure!(
-            print.elementType() == VNElementType::Float && print.elementCount() == FEATURES,
-            "Vision describes photos in another way now"
-        );
-        let bytes = print.data().to_vec();
-        let numbers = bytes.as_chunks::<4>().0.iter();
-        let features: Vec<f32> = numbers.map(|n| f32::from_ne_bytes(*n)).collect();
-        let (mut sum, mut weight) = (0.0, 0.0);
-        for face in faces.results().into_iter().flatten() {
-            let height = face.boundingBox().size.height as f32;
-            let quality = face.faceCaptureQuality().map_or(0.0, |q| q.as_f32());
-            sum += quality * height;
-            weight += height;
-        }
-        Ok(Glance {
-            beauty: beauty.overallScore(),
-            is_note: beauty.isUtility(),
-            faces: (weight > 0.0).then(|| sum / weight),
-            print: Print::new(&features),
-            ..Glance::default()
-        })
-    }
 }
 
 /// The brightness of each pixel.
@@ -393,6 +316,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn vision_says_what_a_photo_is_worth() {
         let glance = |pixels: &Pixels| {
             let jpeg = crate::media::from_pixels(pixels.clone()).unwrap().1;

@@ -12,7 +12,9 @@ mod map;
 mod sight;
 mod suggest;
 mod takeout;
+#[cfg(target_os = "macos")]
 mod update;
+#[cfg(target_os = "macos")]
 mod videos;
 mod yearly;
 

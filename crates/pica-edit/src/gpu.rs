@@ -1,24 +1,15 @@
-use anyhow::{Context, Result, ensure};
-use objc2_core_foundation::CFRetained;
-use objc2_io_surface::IOSurfaceRef;
-use objc2_metal::{
-    MTLDevice as _, MTLPixelFormat, MTLTextureDescriptor, MTLTextureType, MTLTextureUsage,
-};
-use std::any::Any;
-use wgpu::hal::{api::Metal, metal::Device};
+use anyhow::{Context, Result};
+pub use surface::Surface;
+
+#[cfg_attr(target_os = "macos", path = "gpu/mac.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "gpu/other.rs")]
+mod surface;
 
 /// The largest picture that can be edited in one piece, on either side.
 pub const LARGEST: u32 = 16384;
 
 /// How the pictures of videos are stored: blue, green, red and 255.
 pub(crate) const SURFACE: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
-
-/// A picture of a video in memory that the graphics card can read, too.
-pub struct Surface {
-    pub memory: CFRetained<IOSurfaceRef>,
-    /// Lets go of it. Something else may be written there after that.
-    pub owner: Box<dyn Any + Send + Sync>,
-}
 
 /// A connection to the graphics card, shared by everything that draws.
 #[derive(Clone)]
@@ -30,23 +21,36 @@ pub struct Gpu {
 }
 
 impl Gpu {
+    /// What a graphics card has to be able to do.
+    pub fn needs() -> (wgpu::Features, wgpu::Limits) {
+        let features = wgpu::Features::TEXTURE_COMPRESSION_BC | wgpu::Features::CLEAR_TEXTURE;
+        let limits = wgpu::Limits {
+            max_texture_array_layers: 2048,
+            max_texture_dimension_2d: LARGEST,
+            // Exports are read back in one piece.
+            max_buffer_size: 1 << 30,
+            ..Default::default()
+        };
+        (features, limits)
+    }
+
     pub fn new() -> Result<Self> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let about = wgpu::InstanceDescriptor::new_without_display_handle();
+        Self::of(wgpu::Instance::new(about), None)
+    }
+
+    /// The fastest graphics card that can draw to a window, if there is one.
+    pub fn of(instance: wgpu::Instance, window: Option<&wgpu::Surface<'_>>) -> Result<Self> {
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: window,
             ..Default::default()
         }))?;
+        let (required_features, required_limits) = Self::needs();
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("pica"),
-            required_features: wgpu::Features::TEXTURE_COMPRESSION_BC
-                | wgpu::Features::CLEAR_TEXTURE,
-            required_limits: wgpu::Limits {
-                max_texture_array_layers: 2048,
-                max_texture_dimension_2d: LARGEST,
-                // Exports are read back in one piece.
-                max_buffer_size: 1 << 30,
-                ..Default::default()
-            },
+            required_features,
+            required_limits,
             ..Default::default()
         }))
         .context("this GPU can't sample BC7 textures")?;
@@ -56,62 +60,5 @@ impl Gpu {
             device,
             queue,
         })
-    }
-
-    /// Lets the graphics card read a picture where it is.
-    pub(crate) fn share(&self, surface: Surface) -> Result<wgpu::Texture> {
-        let Surface { memory, owner } = surface;
-        let (width, height) = (memory.width(), memory.height());
-        let size = wgpu::Extent3d {
-            width: width as u32,
-            height: height as u32,
-            depth_or_array_layers: 1,
-        };
-        ensure!(
-            memory.pixel_format() == u32::from_be_bytes(*b"BGRA"),
-            "its colors are stored in some other way"
-        );
-        // SAFETY: the texture has the size and the format of the picture, and that stays
-        // until nobody uses the texture any more.
-        unsafe {
-            let device = self.device.as_hal::<Metal>().context("there's no Metal")?;
-            let about =
-                MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                    MTLPixelFormat::BGRA8Unorm_sRGB,
-                    width,
-                    height,
-                    false,
-                );
-            about.setUsage(MTLTextureUsage::ShaderRead);
-            let raw = device
-                .raw_device()
-                .newTextureWithDescriptor_iosurface_plane(&about, &memory, 0)
-                .context("the graphics card can't read it")?;
-            let texture = Device::texture_from_raw(
-                raw,
-                SURFACE,
-                MTLTextureType::Type2D,
-                1,
-                1,
-                size.into(),
-                Some(Box::new(move || drop(owner))),
-            );
-            drop(device);
-            let about = wgpu::TextureDescriptor {
-                label: Some("surface"),
-                size,
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: SURFACE,
-                usage: wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            };
-            let now = wgpu::wgt::TextureUses::COPY_SRC;
-            Ok(self
-                .device
-                .create_texture_from_hal::<Metal>(texture, &about, now, true))
-        }
     }
 }

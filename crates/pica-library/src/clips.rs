@@ -3,7 +3,7 @@
 
 use crate::{
     dates,
-    media::{self, Details},
+    media::{self, Details, Picture},
     music::{Song, Tape, named, url},
     priority,
     video::{careful, known, table},
@@ -16,7 +16,6 @@ use objc2::{
 };
 use objc2_av_foundation::*;
 use objc2_core_foundation::{CFRetained, CGAffineTransform, CGSize};
-use objc2_core_graphics::CGImage;
 use objc2_core_media::{CMTime, CMTimeFlags};
 use objc2_core_video::*;
 use objc2_foundation::{NSDate, NSDictionary, NSNumber, NSString};
@@ -169,7 +168,7 @@ fn local(date: &NSDate) -> Option<i64> {
 }
 
 /// A picture from early in a video, no longer than this on either side.
-pub(crate) fn still(path: &Path, longest: u32) -> Result<CFRetained<CGImage>> {
+pub(crate) fn still(path: &Path, longest: u32) -> Result<Picture> {
     let source = Source::open(path)?;
     let at = EARLY.min(source.seconds / 3.0);
     autoreleasepool(|_| {
@@ -186,7 +185,8 @@ pub(crate) fn still(path: &Path, longest: u32) -> Result<CFRetained<CGImage>> {
             maker.copyCGImageAtTime_actualTime_error(time(at), ptr::null_mut())
         })?;
         let picture = picture.map_err(|error| anyhow!("{}", error.localizedDescription()));
-        Ok(picture.map_err(|error| named(path, error))?.into())
+        let picture = picture.map_err(|error| named(path, error))?;
+        Ok(CFRetained::from(picture).into())
     })
 }
 

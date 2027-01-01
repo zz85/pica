@@ -37,7 +37,6 @@ use std::{
     borrow::Cow,
     collections::HashMap,
     fs::Metadata,
-    os::unix::fs::MetadataExt as _,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -277,7 +276,7 @@ impl Stamp {
     pub fn of(info: &Metadata) -> Self {
         Self {
             size: info.len() as i64,
-            modified: info.mtime() * 1_000_000_000 + info.mtime_nsec(),
+            modified: crate::system::modified(info),
         }
     }
 }

@@ -34,6 +34,7 @@ use crate::{
     stacks::Stacks,
     stats::{Measure, Report, Since, Stats},
     subject::{self, Subject},
+    system::{resolve, room},
     texts::Texts,
     thumbs::Thumbs,
     tiles::TileStore,
@@ -526,7 +527,7 @@ impl Library {
     ) -> Result<Self> {
         std::fs::create_dir_all(dir)
             .with_context(|| format!("creating the folder {}", dir.display()))?;
-        let dir = dir.canonicalize()?;
+        let dir = resolve(dir)?;
         let database = dir.join("catalog.db");
         let catalog = Catalog::open(&database)?;
         catalog.forget_removed_albums()?;
@@ -2564,21 +2565,5 @@ impl Shared {
     /// Bytes free where the library is.
     pub fn room(&self) -> u64 {
         room(&self.dir)
-    }
-}
-
-/// Bytes free on the drive a folder is on.
-pub(crate) fn room(folder: &Path) -> u64 {
-    use std::os::unix::ffi::OsStrExt;
-    let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else {
-        return 0;
-    };
-    // SAFETY: `path` ends in a zero, and `info` is filled in before it's read.
-    unsafe {
-        let mut info: libc::statfs = std::mem::zeroed();
-        if libc::statfs(path.as_ptr(), &mut info) != 0 {
-            return 0;
-        }
-        info.f_bavail * info.f_bsize as u64
     }
 }

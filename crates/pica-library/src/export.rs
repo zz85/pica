@@ -446,7 +446,7 @@ fn make(shared: &Shared, collage: &Collage, folder: &Path) -> Result<PathBuf> {
 /// Writes a new file. Never replaces one: a number is added instead.
 fn save(folder: &Path, name: &str, extension: &str, bytes: &[u8]) -> Result<PathBuf> {
     anyhow::ensure!(
-        crate::library::room(folder) > SPARE + bytes.len() as u64,
+        crate::system::room(folder) > SPARE + bytes.len() as u64,
         "the disk is almost full"
     );
     for path in names(folder, name, extension) {
@@ -467,7 +467,7 @@ fn save(folder: &Path, name: &str, extension: &str, bytes: &[u8]) -> Result<Path
 /// Copies a file that may be large. On the same disk, that takes no time and no room.
 fn save_copy(folder: &Path, name: &str, file: &Path) -> Result<PathBuf> {
     anyhow::ensure!(
-        crate::library::room(folder) > SPARE + file.metadata()?.len(),
+        crate::system::room(folder) > SPARE + file.metadata()?.len(),
         "the disk is almost full"
     );
     let extension = file.extension().unwrap_or_default().to_string_lossy();
@@ -478,7 +478,7 @@ fn save_copy(folder: &Path, name: &str, file: &Path) -> Result<PathBuf> {
     let copy = half.path().join("copy");
     std::fs::copy(file, &copy)?;
     for path in names(folder, name, &extension) {
-        match crate::trash::rename_new(&copy, &path) {
+        match crate::system::rename_new(&copy, &path) {
             Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
             renamed => renamed?,
         }

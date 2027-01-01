@@ -9,16 +9,13 @@ use crate::{
     library::{Progress, Reach, Shared},
     marks::Flag,
     review::extra_copies,
+    system::{left_trash, number, rename_new, to_trash},
     view::covers,
 };
 use anyhow::{Context, Result, bail, ensure};
-use objc2::rc::autoreleasepool;
-use objc2_foundation::{NSFileManager, NSString, NSURL};
 use std::{
     collections::{HashMap, HashSet},
-    ffi::{CStr, CString, OsStr},
-    io::{Error, ErrorKind, Read as _},
-    os::{fd::AsRawFd as _, unix::ffi::OsStrExt as _},
+    io::{ErrorKind, Read as _},
     path::{Path, PathBuf},
     sync::mpsc::Sender,
 };
@@ -123,9 +120,8 @@ fn is_like(path: &Path, stamp: Stamp) -> bool {
 /// Whether two paths lead to the same file, as they do when a drive takes capital
 /// letters for small ones, or if it's a hard link.
 fn is_one_file(one: &Path, other: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt as _;
-    let number = |path: &Path| path.metadata().map(|info| (info.dev(), info.ino()));
-    match (number(one), number(other)) {
+    let of = |path: &Path| number(&std::fs::File::open(path)?);
+    match (of(one), of(other)) {
         (Ok(one), Ok(other)) => one == other,
         // When in doubt, it stays.
         _ => true,
@@ -358,75 +354,10 @@ fn move_back(file: &Trashed) -> Result<()> {
         Err(error) if error.kind() == ErrorKind::AlreadyExists => {
             bail!("there's another {name} in its place now")
         }
-        moved => moved.with_context(|| format!("{name} can't leave the Trash")),
+        moved => moved.with_context(|| format!("{name} can't leave the Trash"))?,
     }
-}
-
-/// Moves a file, but never onto another one.
-pub(crate) fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
-    let text = |path: &Path| CString::new(path.as_os_str().as_bytes());
-    let (source, target) = (text(from)?, text(to)?);
-    // SAFETY: both end in a zero.
-    let moved =
-        unsafe { libc::renamex_np(source.as_ptr(), target.as_ptr(), libc::RENAME_EXCL) } == 0;
-    if moved {
-        return Ok(());
-    }
-    let error = Error::last_os_error();
-    if error.raw_os_error() != Some(libc::ENOTSUP) {
-        return Err(error);
-    }
-    // Some drives can't check and move in one go.
-    if to.symlink_metadata().is_ok() {
-        return Err(ErrorKind::AlreadyExists.into());
-    }
-    std::fs::rename(from, to)
-}
-
-/// Returns where the file is now.
-fn to_trash(path: &Path) -> Result<PathBuf> {
-    let file = std::fs::File::open(path);
-    let now = ask_for_trash(path)?;
-    // If something else with the same name goes there in the same moment, macOS
-    // can mix them up.
-    match file {
-        Ok(file) if !is_at(&file, &now) => {
-            let now = place_of(&file).filter(|now| now != path && is_at(&file, now));
-            now.context("it's lost track of")
-        }
-        _ => Ok(now),
-    }
-}
-
-fn is_at(file: &std::fs::File, path: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt as _;
-    let number = |info: &std::fs::Metadata| (info.dev(), info.ino());
-    let (is, there) = (file.metadata(), path.symlink_metadata());
-    matches!((&is, &there), (Ok(is), Ok(there)) if number(is) == number(there))
-}
-
-/// Where an open file is, also after it was moved.
-fn place_of(file: &std::fs::File) -> Option<PathBuf> {
-    let mut path = [0u8; libc::PATH_MAX as usize];
-    // SAFETY: there's room for the longest path there can be.
-    let told = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, path.as_mut_ptr()) };
-    let path = CStr::from_bytes_until_nul(&path).ok()?;
-    (told == 0).then(|| Path::new(OsStr::from_bytes(path.to_bytes())).to_owned())
-}
-
-fn ask_for_trash(path: &Path) -> Result<PathBuf> {
-    autoreleasepool(|_| {
-        let text = path.to_str().context("its name can't be read")?;
-        let url = NSURL::fileURLWithPath(&NSString::from_str(text));
-        let mut now = None;
-        NSFileManager::defaultManager()
-            .trashItemAtURL_resultingItemURL_error(&url, Some(&mut now))
-            .map_err(|error| anyhow::anyhow!("{}", error.localizedDescription()))?;
-        let now = now.and_then(|url| url.path());
-        Ok(PathBuf::from(
-            now.context("it's lost track of")?.to_string(),
-        ))
-    })
+    left_trash(&file.now);
+    Ok(())
 }
 
 /// Counts what went wrong, and remembers the first reason.

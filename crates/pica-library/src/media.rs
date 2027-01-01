@@ -1,29 +1,37 @@
-//! Reads photos with ImageIO, which knows every format a Mac or iPhone makes.
+//! Reads and writes photos.
 //!
 //! Pictures leave here upright and in Display P3, so colors that sRGB can't
 //! show survive all the way to the screen.
 
+#[cfg_attr(target_os = "macos", path = "media/mac.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "media/other.rs")]
+mod codec;
+#[cfg(all(test, target_os = "macos"))]
+mod compared;
+#[cfg(any(test, not(target_os = "macos")))]
+mod exif;
+#[cfg(any(test, not(target_os = "macos")))]
+#[cfg_attr(target_os = "macos", allow(dead_code, reason = "a Mac has ImageIO"))]
+mod heif;
+/// Tests on a Mac compare it with ImageIO.
+#[cfg(all(test, target_os = "macos"))]
+#[path = "media/other.rs"]
+#[allow(dead_code, reason = "not all of it is compared")]
+mod portable;
+
 use crate::{
-    clips, dates,
+    clips,
     export::{Format, Recipe, Says},
+    system::{HAS_VIDEOS, read_at},
     tiles,
 };
 use anyhow::{Context, Result, ensure};
-use objc2::rc::autoreleasepool;
-use objc2_core_foundation::{
-    CFArray, CFBoolean, CFData, CFDictionary, CFMutableData, CFMutableDictionary, CFNumber,
-    CFRetained, CFString, CFType, CFURL, CGPoint, CGRect, CGSize,
-};
-use objc2_core_graphics::{
-    CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpace, CGContext, CGImage,
-    CGImageAlphaInfo, CGInterpolationQuality, kCGColorSpaceDisplayP3,
-};
-use objc2_image_io::*;
+pub use codec::Picture;
+use codec::{Original, tidy};
 use pica_edit::Pixels;
 use std::{
     fs::File,
     io::Read,
-    os::unix::fs::FileExt,
     path::{Path, PathBuf},
 };
 
@@ -39,9 +47,10 @@ const RAW: [&str; 10] = [
     "dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2", "pef", "srw",
 ];
 /// The last is what an Insta360 calls its JPEGs.
-const OTHER: [&str; 11] = [
-    "jpg", "jpeg", "jpe", "png", "tif", "tiff", "webp", "gif", "avif", "bmp", "insp",
+const OTHER: [&str; 10] = [
+    "jpg", "jpeg", "jpe", "png", "tif", "tiff", "webp", "gif", "bmp", "insp",
 ];
+const NEWER: [&str; 1] = ["avif"];
 const VIDEO: [&str; 8] = ["mov", "mp4", "m4v", "qt", "3gp", "avi", "mts", "m2ts"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,14 +74,14 @@ pub fn is_video(path: &Path) -> bool {
     kind(path) == Some(Kind::Video)
 }
 
-/// What a file is, going by its name.
+/// What a file is, going by its name. None if it's nothing that can be shown here.
 pub fn kind(path: &Path) -> Option<Kind> {
     let extension = extension(path);
     let is = |list: &[&str]| list.contains(&extension.as_str());
-    if is(&PREVIEWED) || is(&RAW) || is(&OTHER) {
+    if is(&PREVIEWED) || is(&OTHER) || codec::READS_ALL && (is(&RAW) || is(&NEWER)) {
         Some(Kind::Photo)
     } else {
-        is(&VIDEO).then_some(Kind::Video)
+        (HAS_VIDEOS && is(&VIDEO)).then_some(Kind::Video)
     }
 }
 
@@ -88,11 +97,11 @@ pub fn identity(path: &Path) -> Result<[u8; 16]> {
     hash.update(&size.to_le_bytes());
     let mut bytes = vec![0; size.min(2 * END) as usize];
     if size <= 2 * END {
-        file.read_exact_at(&mut bytes, 0)?;
+        read_at(&file, &mut bytes, 0)?;
     } else {
         let (head, tail) = bytes.split_at_mut(END as usize);
-        file.read_exact_at(head, 0)?;
-        file.read_exact_at(tail, size - END)?;
+        read_at(&file, head, 0)?;
+        read_at(&file, tail, size - END)?;
     }
     hash.update(&bytes);
     Ok(hash.finalize().as_bytes()[..16].try_into()?)
@@ -128,7 +137,7 @@ pub fn clip_of(photo: &Path) -> Option<PathBuf> {
 
 /// Whether a video is the moving part of a photo.
 pub fn are_pair(photo: &Path, clip: &Path) -> bool {
-    let pairing = autoreleasepool(|_| Original::open(photo).ok()?.pairing());
+    let pairing = tidy(|| Original::open(photo).ok()?.pairing());
     let Some((pairing, about)) = pairing.zip(about_movie(clip).ok()) else {
         return false;
     };
@@ -143,7 +152,7 @@ fn about_movie(path: &Path) -> Result<Vec<u8>> {
     let mut at = 0;
     while at + 16 <= end {
         let mut head = [0; 16];
-        file.read_exact_at(&mut head, at)?;
+        read_at(&file, &mut head, at)?;
         let size = match u32::from_be_bytes(head[..4].try_into()?) {
             0 => end - at,
             1 => u64::from_be_bytes(head[8..].try_into()?),
@@ -153,7 +162,7 @@ fn about_movie(path: &Path) -> Result<Vec<u8>> {
         if &head[4..8] == b"moov" {
             ensure!(size <= 64 << 20, "the movie has too much to say");
             let mut about = vec![0; size as usize];
-            file.read_exact_at(&mut about, at)?;
+            read_at(&file, &mut about, at)?;
             return Ok(about);
         }
         at += size;
@@ -215,7 +224,7 @@ pub fn read(path: &Path) -> Result<Reading> {
             thumb: Some(thumb),
         });
     }
-    autoreleasepool(|_| {
+    tidy(|| {
         let original = Original::open(path)?;
         let details = original.details()?;
         let preview = PREVIEWED.contains(&extension(path).as_str());
@@ -246,7 +255,7 @@ pub fn sharpen(path: &Path) -> Result<([Vec<u8>; 3], Vec<u8>)> {
         let details = clips::about(path)?.details;
         return still(path, (details.width, details.height));
     }
-    autoreleasepool(|_| {
+    tidy(|| {
         let original = Original::open(path)?;
         let details = original.details()?;
         original.pictures(path, &details)
@@ -255,7 +264,7 @@ pub fn sharpen(path: &Path) -> Result<([Vec<u8>; 3], Vec<u8>)> {
 
 /// Tiles and a thumbnail of a moment in a video.
 fn still(video: &Path, size: (u32, u32)) -> Result<([Vec<u8>; 3], Vec<u8>)> {
-    let picture = Picture(clips::still(video, thumb_size(size))?);
+    let picture = clips::still(video, thumb_size(size))?;
     Ok((picture.tiles()?, picture.jpeg()?))
 }
 
@@ -268,7 +277,7 @@ fn thumb_size((width, height): (u32, u32)) -> u32 {
 
 /// Makes tiles and a thumbnail from a preview that came from somewhere else.
 pub fn from_preview(image: &[u8]) -> Result<([Vec<u8>; 3], Vec<u8>)> {
-    autoreleasepool(|_| {
+    tidy(|| {
         let original = Original::from_bytes(image)?;
         original.pictures(Path::new(""), &original.details()?)
     })
@@ -288,12 +297,12 @@ pub fn open(path: &Path, longest: u32) -> Result<Opened> {
     if is_video(path) {
         let details = clips::about(path)?.details;
         return Ok(Opened {
-            pixels: Picture(clips::still(path, longest)?).pixels()?,
+            pixels: clips::still(path, longest)?.pixels()?,
             full: (details.width, details.height),
             original: true,
         });
     }
-    autoreleasepool(|_| {
+    tidy(|| {
         let original = Original::open(path)?;
         let details = original.details()?;
         // The JPEG inside sensor data is what the photo has looked like so far.
@@ -315,12 +324,12 @@ pub fn open(path: &Path, longest: u32) -> Result<Opened> {
 
 /// Decodes a thumbnail that was made here.
 pub fn open_thumb(jpeg: &[u8]) -> Result<Pixels> {
-    autoreleasepool(|_| Original::from_bytes(jpeg)?.whole()?.pixels())
+    tidy(|| Original::from_bytes(jpeg)?.whole()?.pixels())
 }
 
 /// Decodes a picture that came from somewhere else.
 pub fn open_picture(image: &[u8], longest: u32) -> Result<Pixels> {
-    autoreleasepool(|_| {
+    tidy(|| {
         let picture = Original::from_bytes(image)?.smaller(longest, Decode::Photo);
         picture.context("the picture is damaged")?.pixels()
     })
@@ -328,7 +337,7 @@ pub fn open_picture(image: &[u8], longest: u32) -> Result<Pixels> {
 
 /// Width and height, without decoding it.
 pub fn dimensions(image: &[u8]) -> Option<(u32, u32)> {
-    let details = autoreleasepool(|_| Original::from_bytes(image)?.details()).ok()?;
+    let details = tidy(|| Original::from_bytes(image)?.details()).ok()?;
     let known = details.width > 0 && details.height > 0;
     known.then_some((details.width, details.height))
 }
@@ -341,12 +350,12 @@ pub fn shape(image: &[u8]) -> Option<f32> {
 
 /// Makes tiles from a thumbnail that was made here.
 pub fn tiles_of_thumb(jpeg: &[u8]) -> Result<[Vec<u8>; 3]> {
-    autoreleasepool(|_| Original::from_bytes(jpeg)?.whole()?.tiles())
+    tidy(|| Original::from_bytes(jpeg)?.whole()?.tiles())
 }
 
 /// Makes tiles and a thumbnail from a picture of that size.
 pub fn from_pixels(pixels: Pixels) -> Result<([Vec<u8>; 3], Vec<u8>)> {
-    autoreleasepool(|_| {
+    tidy(|| {
         let picture = Picture::from_pixels(pixels)?;
         Ok((picture.tiles()?, picture.jpeg()?))
     })
@@ -355,66 +364,19 @@ pub fn from_pixels(pixels: Pixels) -> Result<([Vec<u8>; 3], Vec<u8>)> {
 /// Encodes a picture for other programs, with as much of what the original's
 /// metadata says as the recipe wants.
 pub fn export(pixels: Pixels, original: &Path, recipe: &Recipe) -> Result<Vec<u8>> {
-    autoreleasepool(|_| {
+    tidy(|| {
         let picture = Picture::from_pixels(pixels)?;
-        let encode = |says: Option<&CFDictionary>| {
-            picture.encode(recipe.format, recipe.quality.value(), says)
+        let says = match recipe.says {
+            Says::Nothing => None,
+            says => Original::open(original)?.says(says)?,
         };
-        if recipe.says == Says::Nothing {
-            return encode(None);
-        }
-        let original = Original::open(original)?;
-        // SAFETY: ImageIO returns a dictionary with string keys.
-        let all = unsafe { original.0.properties_at_index(original.index(), None) };
-        match all {
-            Some(all) if recipe.says == Says::NoPlace => {
-                let left = without_place(&all)?;
-                encode(Some(&left))
-            }
-            all => encode(all.as_deref()),
-        }
+        picture.encode(recipe.format, recipe.quality.value(), says.as_ref())
     })
-}
-
-/// What a photo's metadata says, but not where it was taken.
-fn without_place(all: &CFDictionary) -> Result<CFRetained<CFMutableDictionary>> {
-    // SAFETY: the keys are constants set up by the framework, and the values are
-    // retained by the dictionaries they're in.
-    unsafe {
-        let copy = |of: &CFDictionary| {
-            CFMutableDictionary::new_copy(None, 0, Some(of)).context("out of memory")
-        };
-        let remove = |from: &CFMutableDictionary, key: &CFString| {
-            CFMutableDictionary::remove_value(Some(from), (&raw const *key).cast());
-        };
-        let left = copy(all)?;
-        remove(&left, kCGImagePropertyGPSDictionary);
-        let all: &Properties = &*(&raw const *all).cast();
-        let words = all.get(kCGImagePropertyIPTCDictionary);
-        if let Some(words) = words.and_then(|words| words.downcast::<CFDictionary>().ok()) {
-            let words = copy(&words)?;
-            for key in [
-                kCGImagePropertyIPTCCity,
-                kCGImagePropertyIPTCSubLocation,
-                kCGImagePropertyIPTCProvinceState,
-                kCGImagePropertyIPTCCountryPrimaryLocationCode,
-                kCGImagePropertyIPTCCountryPrimaryLocationName,
-                kCGImagePropertyIPTCContentLocationCode,
-                kCGImagePropertyIPTCContentLocationName,
-            ] {
-                remove(&words, key);
-            }
-            let key = &raw const *kCGImagePropertyIPTCDictionary;
-            let words = &raw const *words;
-            CFMutableDictionary::set_value(Some(&left), key.cast(), words.cast());
-        }
-        Ok(left)
-    }
 }
 
 /// Makes a JPEG that says nothing but what it looks like.
 pub fn encode(pixels: Pixels) -> Result<Vec<u8>> {
-    autoreleasepool(|_| Picture::from_pixels(pixels)?.encode(Format::Jpeg, 0.92, None))
+    tidy(|| Picture::from_pixels(pixels)?.encode(Format::Jpeg, 0.92, None))
 }
 
 enum Decode {
@@ -425,202 +387,9 @@ enum Decode {
     Photo,
 }
 
-type Properties = CFDictionary<CFString, CFType>;
-
-struct Original(CFRetained<CGImageSource>);
-
-// SAFETY, for every ImageIO key below: they are constants set up by the framework.
 impl Original {
-    fn open(path: &Path) -> Result<Self> {
-        // ImageIO only says "no", so find out why while we still can.
-        File::open(path)?;
-        let url = CFURL::from_file_path(path).context("bad path")?;
-        let options = CFDictionary::from_slices(
-            &[unsafe { kCGImageSourceShouldCache }],
-            &[CFBoolean::new(false)],
-        );
-        // SAFETY: the options have the types ImageIO documents.
-        let source = unsafe { CGImageSource::with_url(&url, Some(options.as_opaque())) };
-        let source = source.context("not an image")?;
-        ensure!(unsafe { source.count() } > 0, "no picture inside");
-        Ok(Self(source))
-    }
-
-    fn from_bytes(image: &[u8]) -> Result<Self> {
-        let data = CFData::from_bytes(image);
-        // SAFETY: no options, and ImageIO keeps the data for as long as it needs.
-        let source = unsafe { CGImageSource::with_data(&data, None) };
-        Ok(Self(source.context("not an image")?))
-    }
-
-    fn index(&self) -> usize {
-        unsafe { self.0.primary_image_index() }
-    }
-
-    /// What a Live Photo has in common with its clip.
-    fn pairing(&self) -> Option<String> {
-        // SAFETY: ImageIO returns dictionaries with string keys.
-        unsafe {
-            let all = self.0.properties_at_index(self.index(), None)?;
-            let all: CFRetained<Properties> = CFRetained::cast_unchecked(all);
-            let apple = all.get(kCGImagePropertyMakerAppleDictionary)?;
-            let apple = apple.downcast::<CFDictionary>().ok()?;
-            let apple: CFRetained<Properties> = CFRetained::cast_unchecked(apple);
-            let text = apple.get(&CFString::from_static_str("17"))?;
-            let text = text.downcast::<CFString>().ok()?.to_string();
-            (text.len() >= 16).then_some(text)
-        }
-    }
-
-    fn details(&self) -> Result<Details> {
-        // SAFETY: ImageIO returns a dictionary with string keys.
-        let all: CFRetained<Properties> = unsafe {
-            let all = self.0.properties_at_index(self.index(), None);
-            CFRetained::cast_unchecked(all.context("the picture is damaged")?)
-        };
-        let group = |key: &CFString| -> Option<CFRetained<Properties>> {
-            let group = all.get(key)?.downcast::<CFDictionary>().ok()?;
-            // SAFETY: as above.
-            Some(unsafe { CFRetained::cast_unchecked(group) })
-        };
-        let text = |from: &Option<CFRetained<Properties>>, key: &CFString| {
-            let value = from.as_ref()?.get(key)?.downcast::<CFString>().ok()?;
-            let value = value.to_string().trim().to_owned();
-            (!value.is_empty()).then_some(value)
-        };
-        let number = |from: &Option<CFRetained<Properties>>, key: &CFString| {
-            let value = from.as_ref()?.get(key)?.downcast::<CFNumber>().ok()?;
-            value.as_f64().filter(|n| n.is_finite())
-        };
-        unsafe {
-            let top = Some(all.clone());
-            let (exif, tiff, gps) = (
-                group(kCGImagePropertyExifDictionary),
-                group(kCGImagePropertyTIFFDictionary),
-                group(kCGImagePropertyGPSDictionary),
-            );
-            let size = |key| number(&top, key).filter(|&n| n >= 1.0).map(|n| n as u32);
-            let (mut width, mut height) = (
-                size(kCGImagePropertyPixelWidth).context("no width")?,
-                size(kCGImagePropertyPixelHeight).context("no height")?,
-            );
-            if number(&top, kCGImagePropertyOrientation).is_some_and(|o| o >= 5.0) {
-                (width, height) = (height, width);
-            }
-
-            let mut taken = None;
-            let mut zone = None;
-            for (date, fraction, offset) in [
-                (
-                    kCGImagePropertyExifDateTimeOriginal,
-                    kCGImagePropertyExifSubsecTimeOriginal,
-                    kCGImagePropertyExifOffsetTimeOriginal,
-                ),
-                (
-                    kCGImagePropertyExifDateTimeDigitized,
-                    kCGImagePropertyExifSubsecTimeDigitized,
-                    kCGImagePropertyExifOffsetTimeDigitized,
-                ),
-            ] {
-                let fraction = text(&exif, fraction);
-                taken = text(&exif, date).and_then(|d| dates::from_exif(&d, fraction.as_deref()));
-                if taken.is_some() {
-                    zone = text(&exif, offset).and_then(|z| dates::zone(&z));
-                    break;
-                }
-            }
-
-            let camera = camera(
-                text(&tiff, kCGImagePropertyTIFFMake),
-                text(&tiff, kCGImagePropertyTIFFModel),
-            );
-            let place = |value, side, negative: &str, limit: f64| {
-                let sign = if text(&gps, side).as_deref() == Some(negative) {
-                    -1.0
-                } else {
-                    1.0
-                };
-                number(&gps, value)
-                    .map(|n| n * sign)
-                    .filter(|n| n.abs() <= limit)
-            };
-            let latitude = place(
-                kCGImagePropertyGPSLatitude,
-                kCGImagePropertyGPSLatitudeRef,
-                "S",
-                90.0,
-            );
-            let longitude = place(
-                kCGImagePropertyGPSLongitude,
-                kCGImagePropertyGPSLongitudeRef,
-                "W",
-                180.0,
-            );
-            let iso = exif.as_ref().and_then(|exif| {
-                let list = exif.get(kCGImagePropertyExifISOSpeedRatings)?;
-                let list = list.downcast::<CFArray>().ok()?;
-                // SAFETY: a list of numbers, by ImageIO's documentation.
-                let list: CFRetained<CFArray<CFNumber>> = CFRetained::cast_unchecked(list);
-                list.get(0)?.as_i64()
-            });
-            Ok(Details {
-                width,
-                height,
-                taken,
-                zone,
-                camera,
-                lens: text(&exif, kCGImagePropertyExifLensModel),
-                // One without the other is no place at all.
-                latitude: longitude.and(latitude),
-                longitude: latitude.and(longitude),
-                exposure: number(&exif, kCGImagePropertyExifExposureTime),
-                aperture: number(&exif, kCGImagePropertyExifFNumber),
-                iso,
-                focal_length: number(&exif, kCGImagePropertyExifFocalLength),
-                seconds: None,
-            })
-        }
-    }
-
     fn thumbnail(&self, details: &Details, decode: Decode) -> Option<Picture> {
         self.smaller(thumb_size((details.width, details.height)), decode)
-    }
-
-    /// The whole picture, the way it's stored: maybe on its side.
-    fn whole(&self) -> Result<Picture> {
-        // SAFETY: no options.
-        let image = unsafe { self.0.image_at_index(self.index(), None) };
-        Ok(Picture(image.context("the picture is damaged")?))
-    }
-
-    /// An upright picture that isn't larger than this on either side.
-    fn smaller(&self, longest: u32, decode: Decode) -> Option<Picture> {
-        let longest = CFNumber::new_i64(longest as i64);
-        let yes: &CFType = CFBoolean::new(true);
-        // SAFETY: the options have the types ImageIO documents.
-        let image = unsafe {
-            let mut keys = vec![
-                kCGImageSourceCreateThumbnailWithTransform,
-                kCGImageSourceShouldCacheImmediately,
-                kCGImageSourceThumbnailMaxPixelSize,
-            ];
-            let mut values: Vec<&CFType> = vec![yes, yes, &longest];
-            match decode {
-                Decode::Embedded => {}
-                Decode::Either => {
-                    keys.push(kCGImageSourceCreateThumbnailFromImageIfAbsent);
-                    values.push(yes);
-                }
-                Decode::Photo => {
-                    keys.push(kCGImageSourceCreateThumbnailFromImageAlways);
-                    values.push(yes);
-                }
-            }
-            let options = CFDictionary::from_slices(&keys, &values);
-            self.0
-                .thumbnail_at_index(self.index(), Some(options.as_opaque()))
-        };
-        image.map(Picture)
     }
 
     fn pictures(&self, path: &Path, details: &Details) -> Result<([Vec<u8>; 3], Vec<u8>)> {
@@ -636,135 +405,27 @@ impl Original {
     }
 }
 
-struct Picture(CFRetained<CGImage>);
-
 impl Picture {
-    fn size(&self) -> (usize, usize) {
-        let image = Some(&*self.0);
-        (CGImage::width(image), CGImage::height(image))
-    }
-
     fn short_side(&self) -> usize {
         let (width, height) = self.size();
         width.min(height)
     }
 
-    /// Draws into a new Display P3 bitmap, with the picture covering all of it.
-    fn draw(&self, width: usize, height: usize) -> Result<(Vec<u8>, CFRetained<CGImage>)> {
-        let (from_width, from_height) = self.size();
-        let scale = (width as f64 / from_width as f64).max(height as f64 / from_height as f64);
-        let size = CGSize::new(from_width as f64 * scale, from_height as f64 * scale);
-        let corner = CGPoint::new(
-            (width as f64 - size.width) / 2.0,
-            (height as f64 - size.height) / 2.0,
-        );
-        let mut pixels = vec![0u8; width * height * 4];
-        // SAFETY: `pixels` has the size described here and outlives the context.
-        // The image made from the context is a copy.
-        let image = unsafe {
-            let context = bitmap(pixels.as_mut_ptr(), width, height)?;
-            CGContext::set_interpolation_quality(Some(&context), CGInterpolationQuality::High);
-            CGContext::draw_image(Some(&context), CGRect::new(corner, size), Some(&self.0));
-            CGBitmapContextCreateImage(Some(&context)).context("out of memory")?
-        };
-        Ok((pixels, image))
-    }
-
-    fn from_pixels(mut pixels: Pixels) -> Result<Self> {
-        let (width, height) = (pixels.width as usize, pixels.height as usize);
-        ensure!(pixels.rgba.len() == width * height * 4, "bad picture size");
-        // SAFETY: `pixels` has the size described here and outlives the context.
-        // The image made from the context is a copy.
-        unsafe {
-            let context = bitmap(pixels.rgba.as_mut_ptr(), width, height)?;
-            let image = CGBitmapContextCreateImage(Some(&context));
-            Ok(Self(image.context("out of memory")?))
-        }
-    }
-
-    fn pixels(&self) -> Result<Pixels> {
-        let (width, height) = self.size();
-        let (rgba, _) = self.draw(width, height)?;
-        Ok(Pixels {
-            width: width as u32,
-            height: height as u32,
-            rgba,
-        })
-    }
-
     fn tiles(&self) -> Result<[Vec<u8>; 3]> {
         // The last halving is done in linear light, which keeps small bright
         // details from going dark.
-        let size = tiles::SIZES[2] as usize * 2;
-        let (mut pixels, _) = self.draw(size, size)?;
+        let size = tiles::SIZES[2] * 2;
+        let mut pixels = self.cover(size, size)?;
         // The unused fourth channel comes back as anything.
         pixels.iter_mut().skip(3).step_by(4).for_each(|a| *a = 255);
-        Ok(tiles::encode(&tiles::halve(&pixels, size)))
-    }
-
-    fn jpeg(&self) -> Result<Vec<u8>> {
-        let (width, height) = self.size();
-        let (_, image) = self.draw(width, height)?;
-        Self(image).encode(Format::Jpeg, 0.65, None)
-    }
-
-    /// Encodes as a file. Metadata may be that of the original, whose size and
-    /// orientation are replaced.
-    fn encode(
-        &self,
-        format: Format,
-        quality: f64,
-        metadata: Option<&CFDictionary>,
-    ) -> Result<Vec<u8>> {
-        let quality = CFNumber::new_f64(quality);
-        let upright = CFNumber::new_i32(1);
-        // SAFETY: the options have the types ImageIO documents, and are retained
-        // by the dictionary.
-        unsafe {
-            let none = CFDictionary::<CFString, CFType>::empty();
-            let metadata = metadata.unwrap_or(none.as_opaque());
-            let options =
-                CFMutableDictionary::new_copy(None, 0, Some(metadata)).context("out of memory")?;
-            let set = |key: &CFString, value: &CFNumber| {
-                let (key, value) = (&raw const *key, &raw const *value);
-                CFMutableDictionary::set_value(Some(&options), key.cast(), value.cast());
-            };
-            set(kCGImageDestinationLossyCompressionQuality, &quality);
-            set(kCGImagePropertyOrientation, &upright);
-            let data = CFMutableData::new(None, 0).context("out of memory")?;
-            let kind = CFString::from_static_str(format.kind());
-            let failed = || format!("can't write a {}", format.name());
-            let out = CGImageDestination::with_data(&data, &kind, 1, None).with_context(failed)?;
-            out.add_image(&self.0, Some(&options));
-            ensure!(out.finalize(), failed());
-            Ok(data.to_vec())
-        }
-    }
-}
-
-/// A Display P3 bitmap to draw into.
-///
-/// SAFETY: `pixels` must have room for four bytes per pixel, and stay valid for
-/// as long as the context.
-unsafe fn bitmap(pixels: *mut u8, width: usize, height: usize) -> Result<CFRetained<CGContext>> {
-    unsafe {
-        let space = CGColorSpace::with_name(Some(kCGColorSpaceDisplayP3));
-        CGBitmapContextCreate(
-            pixels.cast(),
-            width,
-            height,
-            8,
-            width * 4,
-            space.as_deref(),
-            CGImageAlphaInfo::NoneSkipLast.0,
-        )
-        .context("can't draw at this size")
+        Ok(tiles::encode(&tiles::halve(&pixels, size as usize)))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
     use crate::watch::live_photo;
     use image::{ImageEncoder as _, Rgb, RgbImage, codecs::jpeg::JpegEncoder};
 
@@ -799,6 +460,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "macos")]
     fn a_live_photo_finds_its_own_clip() {
         let folder = std::env::temp_dir().join(format!("pica-live-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();

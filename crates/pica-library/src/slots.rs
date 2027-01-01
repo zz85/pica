@@ -3,13 +3,13 @@
 //! It grows by segments of 16K photos. Within a segment each column has its own
 //! region, so that using one of them leaves the others on the disk.
 
+use crate::system::{need_soon, read_at, write_at};
 use anyhow::{Context, Result, ensure};
-use memmap2::{Advice, Mmap, MmapOptions};
+use memmap2::{Mmap, MmapOptions};
 use rayon::prelude::*;
 use std::{
     fs::{File, OpenOptions},
     ops::Range,
-    os::unix::fs::FileExt,
     path::Path,
     sync::{Mutex, OnceLock},
 };
@@ -42,11 +42,11 @@ impl Slots {
         let length = file.metadata()?.len();
         if length == 0 {
             file.set_len(HEADER)?;
-            file.write_all_at(kind, 0)?;
+            write_at(&file, kind, 0)?;
         } else {
             let mut found = [0; 8];
             ensure!(
-                file.read_exact_at(&mut found, 0).is_ok() && &found == kind,
+                read_at(&file, &mut found, 0).is_ok() && &found == kind,
                 "{} is something else",
                 path.display()
             );
@@ -102,12 +102,12 @@ impl Slots {
     /// A number that belongs to the whole file. 0 at first.
     pub fn note(&self) -> Result<u64> {
         let mut note = [0; 8];
-        self.file.read_exact_at(&mut note, 8)?;
+        read_at(&self.file, &mut note, 8)?;
         Ok(u64::from_le_bytes(note))
     }
 
     pub fn set_note(&self, note: u64) -> Result<()> {
-        Ok(self.file.write_all_at(&note.to_le_bytes(), 8)?)
+        Ok(write_at(&self.file, &note.to_le_bytes(), 8)?)
     }
 
     /// How many photos there's room for at the moment.
@@ -147,7 +147,7 @@ impl Slots {
             let run = (rest.len() / bytes).min(SEGMENT as usize - at);
             let (now, later) = rest.split_at(run * bytes);
             let start = segment * self.region(self.sizes.len()) + self.region(column) + at * bytes;
-            self.file.write_all_at(now, HEADER + start as u64)?;
+            write_at(&self.file, now, HEADER + start as u64)?;
             (photo, rest) = (photo + run as u32, later);
         }
         Ok(())
@@ -193,7 +193,7 @@ impl Slots {
         let size = self.sizes[column];
         let start = self.region(column) + (run.start % SEGMENT) as usize * size;
         let bytes = &map[start..start + run.len() * size];
-        let _ = map.advise_range(Advice::WillNeed, start, bytes.len());
+        need_soon(bytes);
         for page in bytes.chunks(MEMORY_PAGE) {
             // The run may start in the middle of a page, so touch both ends.
             std::hint::black_box((page[0], page[page.len() - 1]));

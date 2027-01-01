@@ -6,16 +6,13 @@
 
 use crate::layout::Area;
 use bytemuck::{Pod, Zeroable};
-use objc2_core_foundation::{
-    CFAttributedString, CFDictionary, CFRetained, CFString, CFType, CGPoint, CGRect, CGSize,
-};
-use objc2_core_graphics::{CGBitmapContextCreate, CGColorSpace, CGContext};
-use objc2_core_text::{
-    CTFont, CTFontUIFontType, CTLine, CTLineTruncationType, kCTFontAttributeName,
-    kCTForegroundColorFromContextAttributeName,
-};
 use pica_edit::{Gpu, paper::Words};
 use std::{collections::HashMap, ops::Range};
+use system::{Canvas, Font, Line, bitmap};
+
+#[cfg_attr(target_os = "macos", path = "text/mac.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "text/other.rs")]
+mod system;
 
 /// Edge of the texture that holds words, in texels.
 const ATLAS: u32 = 2048;
@@ -105,27 +102,22 @@ pub struct Text {
 
 struct Fonts {
     scale: f64,
-    title: CFRetained<CTFont>,
-    detail: CFRetained<CTFont>,
-    count: CFRetained<CTFont>,
+    title: Font,
+    detail: Font,
+    count: Font,
 }
 
 impl Fonts {
     fn new(scale: f64) -> Self {
-        let font = |kind, points: f64| {
-            // SAFETY: neither a language nor anything else is passed.
-            let font = unsafe { CTFont::new_ui_font_for_language(kind, points * scale, None) };
-            font.expect("macOS has these fonts")
-        };
         Self {
             scale,
-            title: font(CTFontUIFontType::EmphasizedSystem, 14.0),
-            detail: font(CTFontUIFontType::System, 12.0),
-            count: font(CTFontUIFontType::EmphasizedSystem, 11.0),
+            title: Font::strong(14.0 * scale),
+            detail: Font::plain(12.0 * scale),
+            count: Font::strong(11.0 * scale),
         }
     }
 
-    fn of(&self, kind: Kind) -> &CTFont {
+    fn of(&self, kind: Kind) -> &Font {
         match kind {
             Kind::Title => &self.title,
             Kind::Detail => &self.detail,
@@ -142,58 +134,22 @@ struct Bitmap {
     pixels: Vec<u8>,
 }
 
-fn line(words: &str, font: &CTFont) -> Option<CFRetained<CTLine>> {
-    // SAFETY: the attributes have the types they're documented to have.
-    unsafe {
-        let yes = objc2_core_foundation::CFBoolean::new(true);
-        let keys = [
-            kCTFontAttributeName,
-            kCTForegroundColorFromContextAttributeName,
-        ];
-        let values: [&CFType; 2] = [font.as_ref(), yes.as_ref()];
-        let attributes = CFDictionary::from_slices(&keys, &values);
-        let words = CFString::from_str(words);
-        let words = CFAttributedString::new(None, Some(&words), Some(attributes.as_opaque()))?;
-        Some(CTLine::with_attributed_string(&words))
-    }
-}
-
-/// How wide a line is, and how far it reaches above and below where letters stand.
-fn measure(line: &CTLine) -> (f64, f64, f64) {
-    let (mut above, mut below) = (0.0, 0.0);
-    // SAFETY: the pointers are to variables that outlive the call. Null means that
-    // the space between lines isn't wanted.
-    let width = unsafe { line.typographic_bounds(&mut above, &mut below, std::ptr::null_mut()) };
-    (width, above, below)
-}
-
 /// The title of a poster, as large as it can be in an area. Everything that belongs
 /// to its line is within that, and there's no room around it.
 pub fn letters(title: &str, (width, height): (f64, f64)) -> Option<Words> {
-    let of_size = |size: f64| {
-        let name = CFString::from_str("AvenirNext-DemiBold");
-        // SAFETY: null means that it isn't transformed.
-        let font = unsafe { CTFont::with_name(&name, size, std::ptr::null()) };
-        line(title, &font)
-    };
-    let sample = of_size(100.0)?;
-    let (wide, above, below) = measure(&sample);
+    let of_size = |size: f64| Line::new(title, &Font::poster(size));
+    let (wide, above, below) = of_size(100.0)?.measure();
     let size = 100.0 * (height / (above + below)).min(width / wide.max(1.0));
     let words = of_size(size)?;
-    let (wide, above, below) = measure(&words);
+    let (wide, above, below) = words.measure();
     let size = (
         (wide.ceil() as u32).max(1),
         ((above + below).ceil() as u32).max(1),
     );
-    let pixels = bitmap(size, |context| {
-        CGContext::set_text_position(Some(context), 0.0, below);
-        // SAFETY: both are valid.
-        unsafe { words.draw(context) };
-    })?;
     Some(Words {
         width: size.0,
         height: size.1,
-        pixels,
+        pixels: bitmap(size, |canvas| canvas.write(&words, 0.0, below))?,
     })
 }
 
@@ -203,65 +159,27 @@ pub fn caption(words: &str, (width, height): (f64, f64)) -> Option<Words> {
     if words.is_empty() || height < 1.0 || width < 1.0 {
         return None;
     }
-    let of_size = |size: f64| {
-        let name = CFString::from_str("AvenirNext-Medium");
-        // SAFETY: null means that it isn't transformed.
-        unsafe { CTFont::with_name(&name, size, std::ptr::null()) }
-    };
-    let (_, above, below) = measure(&*line(words, &of_size(100.0))?);
-    let font = of_size(100.0 * height / (above + below));
-    let whole = line(words, &font)?;
-    let words = shortened(whole, &font, width)?;
-    let (wide, _, below) = measure(&words);
+    let (_, above, below) = Line::new(words, &Font::caption(100.0))?.measure();
+    let font = Font::caption(100.0 * height / (above + below));
+    let words = Line::new(words, &font)?.shortened(&font, width)?;
+    let (wide, _, below) = words.measure();
     let size = (
         (wide.ceil() as u32).clamp(1, width.ceil() as u32),
         (height.ceil() as u32).max(1),
     );
-    let pixels = bitmap(size, |context| {
-        CGContext::set_text_position(Some(context), 0.0, below);
-        // SAFETY: both are valid.
-        unsafe { words.draw(context) };
-    })?;
     Some(Words {
         width: size.0,
         height: size.1,
-        pixels,
+        pixels: bitmap(size, |canvas| canvas.write(&words, 0.0, below))?,
     })
-}
-
-/// A line with dots instead of what's too much for some room.
-fn shortened(words: CFRetained<CTLine>, font: &CTFont, room: f64) -> Option<CFRetained<CTLine>> {
-    if measure(&words).0 <= room {
-        return Some(words);
-    }
-    let dots = line("…", font)?;
-    // SAFETY: both are lines of text.
-    unsafe { words.truncated_line(room, CTLineTruncationType::End, Some(&dots)) }
-}
-
-/// Draws in white. What comes back is how bright each pixel is.
-fn bitmap((width, height): (u32, u32), draw: impl FnOnce(&CGContext)) -> Option<Vec<u8>> {
-    let mut pixels = vec![0; (width * height) as usize];
-    let gray = CGColorSpace::new_device_gray();
-    // SAFETY: the memory is as large as described here and outlives the context.
-    let context = unsafe {
-        let (width, height) = (width as usize, height as usize);
-        let memory = pixels.as_mut_ptr().cast();
-        CGBitmapContextCreate(memory, width, height, 8, width, gray.as_deref(), 0)
-    }?;
-    CGContext::set_should_smooth_fonts(Some(&context), false);
-    CGContext::set_gray_fill_color(Some(&context), 1.0, 1.0);
-    draw(&context);
-    drop(context);
-    Some(pixels)
 }
 
 fn draw(key: &Key, fonts: &Fonts) -> Option<Bitmap> {
     let font = fonts.of(key.kind);
-    let words = line(&key.words, font)?;
-    let (_, above, below) = measure(&words);
-    let words = shortened(words, font, key.room as f64)?;
-    let width = measure(&words).0;
+    let words = Line::new(&key.words, font)?;
+    let (_, above, below) = words.measure();
+    let words = words.shortened(font, key.room as f64)?;
+    let width = words.measure().0;
     let icon = match key.kind {
         Kind::Count => 13.0 * fonts.scale,
         Kind::Length => 11.0 * fonts.scale,
@@ -272,15 +190,13 @@ fn draw(key: &Key, fonts: &Fonts) -> Option<Bitmap> {
         ((width + icon + 2.0 * PAD).ceil() as u32).min(ATLAS),
         (above + below) as u32,
     );
-    let pixels = bitmap(size, |context| {
+    let pixels = bitmap(size, |canvas: &Canvas| {
         match key.kind {
-            Kind::Count => stack(context, below, fonts.scale),
-            Kind::Length => triangle(context, below, fonts.scale),
+            Kind::Count => canvas.stack(below, fonts.scale),
+            Kind::Length => canvas.triangle(below, fonts.scale),
             _ => {}
         }
-        CGContext::set_text_position(Some(context), PAD + icon, below);
-        // SAFETY: both are valid.
-        unsafe { words.draw(context) };
+        canvas.write(&words, PAD + icon, below);
     })?;
     Some(Bitmap {
         width: size.0,
@@ -288,34 +204,6 @@ fn draw(key: &Key, fonts: &Fonts) -> Option<Bitmap> {
         above: above as f32,
         pixels,
     })
-}
-
-/// Draws a square on top of another, standing on a line.
-fn stack(context: &CGContext, bottom: f64, scale: f64) {
-    let context = Some(context);
-    let (size, line) = (6.0 * scale, 1.1 * scale);
-    let at = |x: f64, y: f64| CGPoint::new(PAD + line + x * scale, bottom + line / 2.0 + y * scale);
-    CGContext::set_gray_stroke_color(context, 1.0, 1.0);
-    let front = CGRect::new(at(0.0, 0.0), CGSize::new(size, size));
-    CGContext::stroke_rect_with_width(context, front, line);
-    CGContext::set_line_width(context, line);
-    let edge = [at(2.4, 8.4), at(8.4, 8.4), at(8.4, 2.4)];
-    CGContext::move_to_point(context, edge[0].x, edge[0].y);
-    for to in &edge[1..] {
-        CGContext::add_line_to_point(context, to.x, to.y);
-    }
-    CGContext::stroke_path(context);
-}
-
-/// Draws what's on the button that plays something, standing on a line.
-fn triangle(context: &CGContext, bottom: f64, scale: f64) {
-    let context = Some(context);
-    CGContext::set_gray_fill_color(context, 1.0, 1.0);
-    CGContext::move_to_point(context, PAD, bottom);
-    for (x, y) in [(0.0, 8.0), (7.0, 4.0)] {
-        CGContext::add_line_to_point(context, PAD + x * scale, bottom + y * scale);
-    }
-    CGContext::fill_path(context);
 }
 
 impl Text {

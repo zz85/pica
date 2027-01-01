@@ -4,10 +4,10 @@
 //! thumbnail is, so bytes left behind by a crash are wasted but harmless.
 //! Pixels are Display P3.
 
+use crate::system::{forget_part, read_at, write_at};
 use anyhow::{Context, Result, ensure};
 use std::{
     fs::{File, OpenOptions},
-    os::{fd::AsRawFd, unix::fs::FileExt},
     path::Path,
     sync::{Mutex, RwLock},
 };
@@ -90,7 +90,7 @@ impl Thumbs {
     pub fn append(&self, jpeg: &[u8]) -> Result<Place> {
         let mut end = self.end.lock().unwrap();
         let place = Place::new(*end, jpeg.len())?;
-        self.file.write_all_at(jpeg, *end)?;
+        write_at(&self.file, jpeg, *end)?;
         *end += jpeg.len() as u64;
         Ok(place)
     }
@@ -102,15 +102,8 @@ impl Thumbs {
         let start = offset.next_multiple_of(BLOCK);
         let end = (offset + length) / BLOCK * BLOCK;
         if start < end {
-            let hole = libc::fpunchhole_t {
-                fp_flags: 0,
-                reserved: 0,
-                fp_offset: start as i64,
-                fp_length: (end - start) as i64,
-            };
             // Not every drive can do this. Then the space is wasted, but no more.
-            // SAFETY: the descriptor is open, and `hole` outlives the call.
-            unsafe { libc::fcntl(self.file.as_raw_fd(), libc::F_PUNCHHOLE, &hole) };
+            forget_part(&self.file, start, end);
         }
     }
 
@@ -122,7 +115,7 @@ impl Thumbs {
     /// Reads what's at a place, whichever photo it belongs to.
     pub fn read_at(&self, place: Place) -> Result<Vec<u8>> {
         let mut jpeg = vec![0; (place.0 & 0xff_ffff) as usize];
-        self.file.read_exact_at(&mut jpeg, place.0 >> 24)?;
+        read_at(&self.file, &mut jpeg, place.0 >> 24)?;
         Ok(jpeg)
     }
 }
@@ -155,8 +148,7 @@ mod tests {
         assert!(!again.has(7));
 
         // Freeing one leaves its neighbors alone, and the disk gets it back.
-        use std::os::unix::fs::MetadataExt;
-        let blocks = || std::fs::metadata(&path).unwrap().blocks() * 512;
+        let blocks = || crate::system::on_disk(&path);
         let large = again.append(&[7; 100_000]).unwrap();
         let next = again.append(b"next").unwrap();
         again.file.sync_all().unwrap();

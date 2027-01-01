@@ -1,12 +1,10 @@
 //! Develops small pictures on the GPU and looks at the pixels that come back.
 
-use objc2_core_foundation::{CFDictionary, CFNumber};
-use objc2_io_surface::*;
 use pica_edit::{
-    Channel, Crop, Curve, Developer, Edit, Frame, Gpu, Histogrammer, Original, Pixels, Place,
-    Slider, Surface, Tilt, looks,
+    Channel, Crop, Curve, Developer, Edit, Frame, Gpu, Histogrammer, Pixels, Place, Slider, Tilt,
+    looks,
 };
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
 static DEVELOPER: LazyLock<Developer> =
     LazyLock::new(|| Developer::new(&Gpu::new().unwrap(), wgpu::TextureFormat::Rgba8UnormSrgb));
@@ -680,106 +678,119 @@ fn a_photo_is_seen_again_on_the_floor() {
     assert_eq!(pixel(&picture, 58, 112), [0; 3]);
 }
 
-#[test]
-fn a_video_shows_one_picture_after_another() {
-    let developer = &*DEVELOPER;
-    let size = (150u32, 90u32);
-    let (moving, original) = developer.moving(size, None).unwrap();
-    let mut print = developer.print(&original);
-    let mut look = |(width, height): (u32, u32)| {
-        let place = Place::all(width, height);
-        let draw = |pass: &mut wgpu::RenderPass| {
-            developer.draw(pass, &mut print, &Edit::default(), place);
+/// Only macOS hands out pictures of videos so far.
+#[cfg(target_os = "macos")]
+mod videos {
+    use super::*;
+    use objc2_core_foundation::{CFDictionary, CFNumber};
+    use objc2_io_surface::*;
+    use pica_edit::{Original, Surface};
+    use std::sync::Arc;
+
+    #[test]
+    fn a_video_shows_one_picture_after_another() {
+        let developer = &*DEVELOPER;
+        let size = (150u32, 90u32);
+        let (moving, original) = developer.moving(size, None).unwrap();
+        let mut print = developer.print(&original);
+        let mut look = |(width, height): (u32, u32)| {
+            let place = Place::all(width, height);
+            let draw = |pass: &mut wgpu::RenderPass| {
+                developer.draw(pass, &mut print, &Edit::default(), place);
+            };
+            developer.picture((width, height), draw).unwrap()
         };
-        developer.picture((width, height), draw).unwrap()
-    };
-    assert_eq!(look(size).at(70, 40), [0; 3]);
-    for shift in [0u32, 90] {
-        let color = |x: u32, y: u32| [(x + shift) as u8, (y * 2) as u8, 200 - shift as u8];
-        let (surface, owned) = surface(size, color);
-        developer.show(&moving, surface).unwrap();
-        let seen = look(size);
-        // Whatever it was can be used for something else now.
-        DEVELOPER
-            .gpu()
-            .device
-            .poll(wgpu::PollType::wait_indefinitely())
+        assert_eq!(look(size).at(70, 40), [0; 3]);
+        for shift in [0u32, 90] {
+            let color = |x: u32, y: u32| [(x + shift) as u8, (y * 2) as u8, 200 - shift as u8];
+            let (surface, owned) = surface(size, color);
+            developer.show(&moving, surface).unwrap();
+            let seen = look(size);
+            // Whatever it was can be used for something else now.
+            DEVELOPER
+                .gpu()
+                .device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .unwrap();
+            assert_eq!(Arc::strong_count(&owned), 1);
+            for (x, y) in [(0, 0), (149, 0), (70, 40), (0, 89), (149, 89)] {
+                assert_eq!(seen.at(x, y), color(x, y), "{x} {y}");
+            }
+            // Smaller versions are of the same picture.
+            let small = look((30, 18)).at(15, 9);
+            for (got, want) in small.into_iter().zip(color(77, 47)) {
+                assert!(got.abs_diff(want) <= 3, "{small:?}");
+            }
+        }
+        let (other, _) = surface((90, 90), |_, _| [9; 3]);
+        assert!(developer.show(&moving, other).is_err());
+    }
+
+    #[test]
+    fn what_moves_of_a_photo_has_its_edits() {
+        let developer = &*DEVELOPER;
+        let size = (150u32, 90u32);
+        // Dark on one side, which is what shadows are about.
+        let color = |x: u32, _: u32| [if x < 75 { 30 } else { 200 }; 3];
+        let photo = developer
+            .load(&Pixels::from_fn(size.0, size.1, color))
             .unwrap();
-        assert_eq!(Arc::strong_count(&owned), 1);
-        for (x, y) in [(0, 0), (149, 0), (70, 40), (0, 89), (149, 89)] {
-            assert_eq!(seen.at(x, y), color(x, y), "{x} {y}");
-        }
-        // Smaller versions are of the same picture.
-        let small = look((30, 18)).at(15, 9);
-        for (got, want) in small.into_iter().zip(color(77, 47)) {
-            assert!(got.abs_diff(want) <= 3, "{small:?}");
-        }
-    }
-    let (other, _) = surface((90, 90), |_, _| [9; 3]);
-    assert!(developer.show(&moving, other).is_err());
-}
-
-/// A picture like those that come from videos, and what's gone once nobody reads it.
-#[test]
-fn what_moves_of_a_photo_has_its_edits() {
-    let developer = &*DEVELOPER;
-    let size = (150u32, 90u32);
-    // Dark on one side, which is what shadows are about.
-    let color = |x: u32, _: u32| [if x < 75 { 30 } else { 200 }; 3];
-    let photo = developer
-        .load(&Pixels::from_fn(size.0, size.1, color))
-        .unwrap();
-    let edit = edit(&[(Slider::SHADOWS, 1.0)]);
-    let look = |original: &Original| {
-        let mut print = developer.print(original);
-        let draw = |pass: &mut wgpu::RenderPass| {
-            developer.draw(pass, &mut print, &edit, Place::all(size.0, size.1));
+        let edit = edit(&[(Slider::SHADOWS, 1.0)]);
+        let look = |original: &Original| {
+            let mut print = developer.print(original);
+            let draw = |pass: &mut wgpu::RenderPass| {
+                developer.draw(pass, &mut print, &edit, Place::all(size.0, size.1));
+            };
+            developer.picture(size, draw).unwrap()
         };
-        developer.picture(size, draw).unwrap()
-    };
-    let (moving, original) = developer.moving(size, Some(&photo)).unwrap();
-    developer.show(&moving, surface(size, color).0).unwrap();
-    let (still, moved) = (look(&photo), look(&original));
-    assert!(still.at(20, 40)[0] > 50, "{:?}", still.at(20, 40));
-    for x in [5, 40, 70, 80, 140] {
-        let (still, moved) = (still.at(x, 40), moved.at(x, 40));
-        assert!(still[0].abs_diff(moved[0]) <= 1, "{x}: {still:?} {moved:?}");
-    }
-}
-
-fn surface((width, height): (u32, u32), color: impl Fn(u32, u32) -> [u8; 3]) -> (Surface, Arc<()>) {
-    let number = |value: u32| CFNumber::new_i64(value.into());
-    let bytes_per_row = (width * 4).next_multiple_of(256) + 256;
-    let owned = Arc::new(());
-    // SAFETY: the keys have the values they're documented to have, and only what's inside
-    // of the picture is written to.
-    unsafe {
-        let about = CFDictionary::from_slices(
-            &[
-                kIOSurfaceWidth,
-                kIOSurfaceHeight,
-                kIOSurfaceBytesPerElement,
-                kIOSurfaceBytesPerRow,
-                kIOSurfacePixelFormat,
-            ],
-            &[
-                &*number(width),
-                &*number(height),
-                &*number(4),
-                &*number(bytes_per_row),
-                &*number(u32::from_be_bytes(*b"BGRA")),
-            ],
-        );
-        let memory = IOSurfaceRef::new(about.as_opaque()).unwrap();
-        memory.lock(IOSurfaceLockOptions::empty(), std::ptr::null_mut());
-        let start = memory.base_address().cast::<[u8; 4]>();
-        for (x, y) in (0..height).flat_map(|y| (0..width).map(move |x| (x, y))) {
-            let [r, g, b] = color(x, y);
-            let at = memory.bytes_per_row() / 4 * y as usize + x as usize;
-            start.add(at).write([b, g, r, 255]);
+        let (moving, original) = developer.moving(size, Some(&photo)).unwrap();
+        developer.show(&moving, surface(size, color).0).unwrap();
+        let (still, moved) = (look(&photo), look(&original));
+        assert!(still.at(20, 40)[0] > 50, "{:?}", still.at(20, 40));
+        for x in [5, 40, 70, 80, 140] {
+            let (still, moved) = (still.at(x, 40), moved.at(x, 40));
+            assert!(still[0].abs_diff(moved[0]) <= 1, "{x}: {still:?} {moved:?}");
         }
-        memory.unlock(IOSurfaceLockOptions::empty(), std::ptr::null_mut());
-        let owner = Box::new(owned.clone());
-        (Surface { memory, owner }, owned)
+    }
+
+    /// A picture like those that come from videos, and what's gone once nobody reads it.
+    fn surface(
+        (width, height): (u32, u32),
+        color: impl Fn(u32, u32) -> [u8; 3],
+    ) -> (Surface, Arc<()>) {
+        let number = |value: u32| CFNumber::new_i64(value.into());
+        let bytes_per_row = (width * 4).next_multiple_of(256) + 256;
+        let owned = Arc::new(());
+        // SAFETY: the keys have the values they're documented to have, and only what's inside
+        // of the picture is written to.
+        unsafe {
+            let about = CFDictionary::from_slices(
+                &[
+                    kIOSurfaceWidth,
+                    kIOSurfaceHeight,
+                    kIOSurfaceBytesPerElement,
+                    kIOSurfaceBytesPerRow,
+                    kIOSurfacePixelFormat,
+                ],
+                &[
+                    &*number(width),
+                    &*number(height),
+                    &*number(4),
+                    &*number(bytes_per_row),
+                    &*number(u32::from_be_bytes(*b"BGRA")),
+                ],
+            );
+            let memory = IOSurfaceRef::new(about.as_opaque()).unwrap();
+            memory.lock(IOSurfaceLockOptions::empty(), std::ptr::null_mut());
+            let start = memory.base_address().cast::<[u8; 4]>();
+            for (x, y) in (0..height).flat_map(|y| (0..width).map(move |x| (x, y))) {
+                let [r, g, b] = color(x, y);
+                let at = memory.bytes_per_row() / 4 * y as usize + x as usize;
+                start.add(at).write([b, g, r, 255]);
+            }
+            memory.unlock(IOSurfaceLockOptions::empty(), std::ptr::null_mut());
+            let owner = Box::new(owned.clone());
+            (Surface { memory, owner }, owned)
+        }
     }
 }

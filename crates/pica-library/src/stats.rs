@@ -4,12 +4,16 @@
 //! tenth at most, a million times take as much room as ten, and two days are put
 //! together by adding up their buckets. All of it stays in the catalog.
 
-use crate::{dates, library::Shared, log::Log};
+use crate::{
+    dates,
+    library::Shared,
+    log::Log,
+    system::{memory, on_disk},
+};
 use anyhow::Result;
 use std::{
     borrow::Cow,
     collections::BTreeMap,
-    path::Path,
     sync::Mutex,
     time::{Duration, Instant, SystemTime},
 };
@@ -349,25 +353,6 @@ impl Stats {
 /// The day it is here, counted from 1970.
 fn today() -> i32 {
     dates::day(dates::from_file_time(SystemTime::now()))
-}
-
-/// Files can have holes, which take no room.
-fn on_disk(path: &Path) -> u64 {
-    use std::os::unix::fs::MetadataExt as _;
-    path.metadata().map_or(0, |info| info.blocks() * 512)
-}
-
-/// What Activity Monitor calls the app's memory.
-fn memory() -> u64 {
-    // SAFETY: it's plain numbers, and exactly what this version of the call fills.
-    unsafe {
-        let mut usage: libc::rusage_info_v2 = std::mem::zeroed();
-        let to = (&raw mut usage).cast();
-        match libc::proc_pid_rusage(std::process::id() as i32, libc::RUSAGE_INFO_V2, to) {
-            0 => usage.ri_phys_footprint,
-            _ => 0,
-        }
-    }
 }
 
 #[cfg(test)]

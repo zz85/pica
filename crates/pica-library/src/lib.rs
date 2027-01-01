@@ -4,11 +4,14 @@
 //! own threads and says when something changed. Everything the UI calls on it
 //! returns at once, except where noted.
 
+#[cfg(not(target_os = "macos"))]
+mod absent;
 mod advice;
 mod cache;
 mod captions;
 pub mod catalog;
 mod changes;
+#[cfg(target_os = "macos")]
 pub mod clips;
 mod closeup;
 mod cloud;
@@ -29,6 +32,7 @@ mod lookout;
 pub mod marks;
 pub mod media;
 mod models;
+#[cfg(target_os = "macos")]
 pub mod music;
 pub mod people;
 mod photo_set;
@@ -43,23 +47,31 @@ mod slots;
 mod stacks;
 pub mod stats;
 pub mod subject;
+mod system;
 mod takeout;
 mod texts;
 pub mod thumbs;
 pub mod tiles;
 mod transfers;
 mod trash;
+#[cfg(target_os = "macos")]
 pub mod update;
 mod versions;
+#[cfg(target_os = "macos")]
 pub mod video;
 mod view;
+#[cfg_attr(target_os = "macos", path = "vision/mac.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "vision/other.rs")]
+mod vision;
 pub mod volumes;
-#[cfg(feature = "watch")]
+#[cfg(all(feature = "watch", target_os = "macos"))]
 pub mod watch;
 mod whereabouts;
 mod why;
 mod yearly;
 
+#[cfg(not(target_os = "macos"))]
+pub use absent::{clips, music, update, video};
 pub use advice::Advice;
 pub use catalog::{Album, Before, Contents, Copy, Description};
 pub use changes::{Did, Done, OWN};
@@ -76,6 +88,7 @@ pub use pica_cloud::{About, Change, Kind, Service};
 pub use pica_models::{Caption, Place, THINGS, files::Model};
 pub use review::{Fault, Faulty, Review, Scope, Search};
 pub use search::{Findings, Found};
+pub use system::{HAS_TRASH, HAS_VIDEOS, HAS_VISION, on_disk};
 pub use thumbs::Thumbs;
 pub use tiles::TileStore;
 pub use transfers::Journey;

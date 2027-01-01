@@ -3,9 +3,8 @@
 
 use crate::{
     export::{SPARE, file_name, names},
-    library::room,
     music::{self, Songs},
-    trash::rename_new,
+    system::{rename_new, room},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use objc2::{

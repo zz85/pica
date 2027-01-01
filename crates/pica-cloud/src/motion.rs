@@ -3,9 +3,8 @@
 
 use std::{
     fs::File,
-    io::{self, Read},
+    io::{self, Read, Seek, SeekFrom},
     ops::Range,
-    os::unix::fs::FileExt,
     path::Path,
 };
 
@@ -14,7 +13,7 @@ const ABOUT: u64 = 256 << 10;
 
 /// Where the moving part of a photo is in its file, if it's there.
 pub fn inside(photo: &Path) -> io::Result<Option<Range<u64>>> {
-    let file = File::open(photo)?;
+    let mut file = File::open(photo)?;
     let end = file.metadata()?.len();
     let mut about = Vec::new();
     (&file).take(ABOUT).read_to_end(&mut about)?;
@@ -24,7 +23,8 @@ pub fn inside(photo: &Path) -> io::Result<Option<Range<u64>>> {
     };
     // Apps that change a photo may leave the movie out, but not what's said about it.
     let mut head = [0; 8];
-    let is_movie = file.read_exact_at(&mut head, start).is_ok() && &head[4..] == b"ftyp";
+    file.seek(SeekFrom::Start(start))?;
+    let is_movie = file.read_exact(&mut head).is_ok() && &head[4..] == b"ftyp";
     Ok(is_movie.then_some(start..end))
 }
 

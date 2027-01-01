@@ -1,25 +1,18 @@
 //! Thread priorities, so background work never delays a frame.
 
+use crate::system::{Priority, set_priority};
+
 /// Drawing waits for this thread.
 pub fn drawing() {
-    #[cfg(target_os = "macos")]
-    set(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE);
+    set_priority(Priority::Drawing);
 }
 
 /// Someone is waiting to see this, but frames come first.
 pub fn loading() {
-    #[cfg(target_os = "macos")]
-    set(libc::qos_class_t::QOS_CLASS_USER_INITIATED);
+    set_priority(Priority::Loading);
 }
 
 /// Nobody is waiting for this.
 pub fn background() {
-    #[cfg(target_os = "macos")]
-    set(libc::qos_class_t::QOS_CLASS_UTILITY);
-}
-
-#[cfg(target_os = "macos")]
-fn set(class: libc::qos_class_t) {
-    // SAFETY: only changes the calling thread's scheduling.
-    unsafe { libc::pthread_set_qos_class_self_np(class, 0) };
+    set_priority(Priority::Background);
 }

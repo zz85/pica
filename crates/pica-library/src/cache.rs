@@ -1,9 +1,12 @@
 //! Large pictures of photos in the cloud, kept on the disk after somebody has looked
 //! at them. Each is a file, so any of them can go at any time.
 
-use crate::{catalog::Stamp, sharpen::File, sharpen::SPARE};
+use crate::{
+    catalog::Stamp,
+    sharpen::{File, SPARE},
+    system::keep_out_of_backups,
+};
 use anyhow::{Context, Result};
-use objc2_foundation::{NSNumber, NSString, NSURL, NSURLIsExcludedFromBackupKey};
 use pica_cloud::Size;
 use std::{
     collections::HashMap,
@@ -293,16 +296,6 @@ impl Cache {
     pub fn bytes(&self) -> u64 {
         self.change(|kept| kept.bytes)
     }
-}
-
-/// Everything in there can be fetched again.
-pub fn keep_out_of_backups(dir: &Path) {
-    let Some(path) = dir.to_str() else { return };
-    let url = NSURL::fileURLWithPath(&NSString::from_str(path));
-    let yes = NSNumber::new_bool(true);
-    // Not every drive can note that, and then it's only a larger backup.
-    // SAFETY: this key wants a number that's true or false.
-    let _ = unsafe { url.setResourceValue_forKey_error(Some(&yes), NSURLIsExcludedFromBackupKey) };
 }
 
 #[cfg(test)]
