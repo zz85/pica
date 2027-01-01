@@ -99,8 +99,8 @@ impl Viewer {
             };
             (around.photo, around.globe) = (photo, globe);
             around.gaze = match around.gaze.is_planet() {
-                true => Gaze::planet(),
-                false => Gaze::default(),
+                true => Gaze::planet(globe.kind),
+                false => Gaze::at(globe.kind),
             };
         }
         around.nearest = nearest(room.photo);
@@ -140,8 +140,8 @@ impl Pica {
                 }
                 (_, Some(globe)) => {
                     let gaze = match planet {
-                        true => Gaze::planet(),
-                        false => Gaze::default(),
+                        true => Gaze::planet(globe.kind),
+                        false => Gaze::at(globe.kind),
                     };
                     viewer.enter_around(globe, gaze);
                     true

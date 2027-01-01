@@ -85,9 +85,9 @@ fn around(photo: &Pixels, to: &str) -> Result<()> {
     let mut sheet = RgbaImage::new(3 * size.0, 2 * size.1);
     for i in 0..6 {
         let mut gaze = if i < 4 {
-            Gaze::default()
+            Gaze::at(globe.kind)
         } else {
-            Gaze::planet()
+            Gaze::planet(globe.kind)
         };
         match i {
             0..4 => gaze.move_by(-FRAC_PI_2 / gaze.reach() * i as f32, 0.0),
@@ -222,8 +222,11 @@ fn speed(photo: &Pixels) -> Result<()> {
         report(&format!("everything changes, {name}"), all);
     }
     let edits: Vec<Edit> = (0..300).map(heavy).collect();
-    if original.globe.is_some() {
-        for (name, start) in [("around", Gaze::default()), ("a planet", Gaze::planet())] {
+    if let Some(globe) = &original.globe {
+        for (name, start) in [
+            ("around", Gaze::at(globe.kind)),
+            ("a planet", Gaze::planet(globe.kind)),
+        ] {
             for (what, edit) in [("no edit", None), ("everything changes", Some(&edits))] {
                 let mut gaze = start;
                 let run = |i: usize| {

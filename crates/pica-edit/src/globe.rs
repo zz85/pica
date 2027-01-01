@@ -30,6 +30,9 @@ pub enum Kind {
     Map,
     /// As two lenses saw it, back to back: two circles, both on their side.
     Lenses,
+    /// As one lens saw it that looks up, and a bit down on all sides: a circle that's cut
+    /// off where the picture ends.
+    Dome,
 }
 
 /// A photo of everything around the camera.
@@ -48,6 +51,18 @@ pub(crate) struct Glass {
     pub scale: f32,
     pub bend: f32,
 }
+
+/// The lens of a 360fly. Measured on a photo of a room and one of houses, where straight
+/// things have to be straight and corners square. The horizon gets more room than the sky.
+pub(crate) const DOME: Glass = Glass {
+    middle: [0.5, 0.5],
+    scale: 0.204,
+    bend: 0.0641,
+};
+/// The angle from straight ahead where that one sees nothing but itself.
+pub(crate) const RIM: f32 = 1.96;
+/// What's less than this angle away from there gets darker.
+pub(crate) const FADE: f32 = 0.05;
 
 /// The lenses of an Insta360. Measured on photos of distant things that both of them saw.
 pub(crate) const GLASSES: [Glass; 2] = [
@@ -107,20 +122,20 @@ impl Globe {
     /// else about themselves.
     pub fn of(pixels: &Pixels) -> Option<Self> {
         let (width, height) = (pixels.width, pixels.height);
-        if width.abs_diff(2 * height) > 2 || width < 256 {
-            return None;
-        }
-        if has_circles(pixels) {
-            let level = upright(find_up(pixels));
-            return Some(Self {
-                kind: Kind::Lenses,
-                level,
-            });
-        }
-        closes(pixels).then_some(Self {
-            kind: Kind::Map,
-            level: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-        })
+        let kind = match width.abs_diff(2 * height) <= 2 {
+            _ if width < 256 => return None,
+            true if has_circles(pixels) => Kind::Lenses,
+            true if closes(pixels) => Kind::Map,
+            false if width.abs_diff(height) <= 2 && has_dome(pixels) => Kind::Dome,
+            _ => return None,
+        };
+        let level = match kind {
+            Kind::Map => upright([0.0, 1.0, 0.0]),
+            Kind::Lenses => upright(find_up(pixels, kind)),
+            // That looks up, so ahead is what's on top in the picture.
+            Kind::Dome => level_with(find_up(pixels, kind), [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
+        };
+        Some(Self { kind, level })
     }
 
     /// Turns what's in view around its middle, clockwise, for photos that aren't level.
@@ -153,29 +168,42 @@ impl Globe {
 /// What's right, up and ahead, given what's up. Ahead is what the first lens saw, or what
 /// was above the camera if that looked up or down.
 fn upright(up: Vector) -> [Vector; 3] {
+    level_with(up, [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0]])
+}
+
+/// The same, where ahead is as near as possible to the first of two directions, or to the
+/// other one if that's nearly up or down.
+fn level_with(up: Vector, [first, second]: [Vector; 2]) -> [Vector; 3] {
     let level = |axis: Vector| add(axis, up, -dot(axis, up));
-    let mut ahead = level([0.0, 0.0, 1.0]);
+    let mut ahead = level(first);
     if dot(ahead, ahead) < 0.1 {
-        ahead = level([0.0, 1.0, 0.0]);
+        ahead = level(second);
     }
     let ahead = unit(ahead);
     [cross(up, ahead), up, ahead]
 }
 
-/// Where a direction is in a photo of two lenses, and how much of it is from the first.
-fn in_lenses(direction: Vector) -> ([f32; 2], [f32; 2]) {
-    let [x, y, z] = direction;
-    let aside = x.hypot(y).max(1e-9);
-    let place = |glass: &Glass, side: f32| {
-        let angle = aside.atan2(z * side);
-        let away = glass.scale * (angle + glass.bend * angle.powi(3)) / aside;
-        // The picture is twice as wide as high.
-        [
-            glass.middle[0] + side * away * y / 2.0,
-            glass.middle[1] + away * x,
-        ]
+/// Where a direction is in a photo that's straight from a lens, unless none saw it.
+fn through_lens(kind: Kind, [x, y, z]: Vector) -> Option<[f32; 2]> {
+    let (glass, side) = match kind {
+        Kind::Map => return None,
+        Kind::Dome => (&DOME, 1.0),
+        Kind::Lenses if z > 0.0 => (&GLASSES[0], 1.0),
+        Kind::Lenses => (&GLASSES[1], -1.0),
     };
-    (place(&GLASSES[0], 1.0), place(&GLASSES[1], -1.0))
+    let aside = x.hypot(y).max(1e-9);
+    let angle = aside.atan2(z * side);
+    let away = glass.scale * (angle + glass.bend * angle.powi(3)) / aside;
+    let [across, down] = match kind {
+        Kind::Dome if angle > RIM => return None,
+        Kind::Dome => [x, -y],
+        // On its side, and the picture is twice as wide as high.
+        _ => [side * y / 2.0, x],
+    };
+    Some([
+        glass.middle[0] + away * across,
+        glass.middle[1] + away * down,
+    ])
 }
 
 fn color(pixels: &Pixels, x: f32, y: f32) -> [f32; 3] {
@@ -210,6 +238,33 @@ fn has_circles(pixels: &Pixels) -> bool {
         }
     }
     dark as f32 > 0.93 * corners as f32 && lit > AROUND
+}
+
+/// Whether there's a circle that goes on a bit beyond all four edges, and nothing in the
+/// corners.
+fn has_dome(pixels: &Pixels) -> bool {
+    const AROUND: usize = 96;
+    // How bright it is all around the middle, as far as that's in the picture.
+    let ring = |away: f32| -> Vec<f32> {
+        let places = (0..AROUND).map(|i| {
+            let angle = (i as f32 + 0.5) / AROUND as f32 * std::f32::consts::TAU;
+            (0.5 + angle.cos() * away, 0.5 + angle.sin() * away)
+        });
+        let inside = places.filter(|(x, y)| (0.0..1.0).contains(x) && (0.0..1.0).contains(y));
+        inside.map(|(x, y)| luma(color(pixels, x, y))).collect()
+    };
+    let corners = [0.6, 0.62, 0.64, 0.66].map(ring).concat();
+    let black = corners.iter().copied().fold(0.0, f32::max);
+    let brighter = |away: f32| {
+        let ring = ring(away);
+        let lit = ring.iter().filter(|&&bright| bright > black + 0.01).count();
+        lit as f32 / ring.len() as f32
+    };
+    // Other round things end at the edges, or before.
+    black < 0.05 && [0.3, 0.4, 0.47].map(brighter).iter().all(|&lit| lit > 0.6) && {
+        let beyond = [0.51, 0.52, 0.53].map(brighter);
+        beyond.iter().sum::<f32>() / 3.0 > 0.5
+    }
 }
 
 /// Whether the left edge goes on at the right one, and both others are a single place.
@@ -272,12 +327,12 @@ struct Edge {
     strong: f32,
 }
 
-/// Finds out what was up when two lenses took a photo.
+/// Finds out what was up when a photo was taken that's straight from a lens.
 ///
 /// What's upright in the world, such as trees and houses, would meet straight above if it
 /// went on. The horizon and roofs lie across that. Neither says which end is up, but the
 /// sky is brighter, bluer and plainer than the ground.
-fn find_up(pixels: &Pixels) -> Vector {
+fn find_up(pixels: &Pixels, kind: Kind) -> Vector {
     const WIDTH: usize = 256;
     const HEIGHT: usize = 128;
     const MOST: usize = 4000;
@@ -288,15 +343,18 @@ fn find_up(pixels: &Pixels) -> Vector {
     };
     // As a map of the world. It's small, so each place is the average of a few.
     let mut map = vec![[0.0f32; 3]; WIDTH * HEIGHT];
-    for (i, place) in map.iter_mut().enumerate() {
+    let mut known = vec![true; WIDTH * HEIGHT];
+    for (i, (place, known)) in map.iter_mut().zip(&mut known).enumerate() {
         const FINE: usize = 4;
         for fine in 0..FINE * FINE {
             let part = |n: usize| (n as f32 + 0.5) / FINE as f32;
             let x = (i % WIDTH) as f32 + part(fine % FINE);
             let y = (i / WIDTH) as f32 + part(fine / FINE);
             let ((sin, cos), (up, level)) = angles(x, y);
-            let (first, second) = in_lenses([sin * level, up, cos * level]);
-            let [x, y] = if cos > 0.0 { first } else { second };
+            let Some([x, y]) = through_lens(kind, [sin * level, up, cos * level]) else {
+                *known = false;
+                break;
+            };
             let color = color(pixels, x, y);
             *place = [0, 1, 2].map(|c| place[c] + color[c] / (FINE * FINE) as f32);
         }
@@ -317,6 +375,11 @@ fn find_up(pixels: &Pixels) -> Vector {
     let (mut middle, mut area) = ([0.0; 3], 0.0);
     for (i, [red, _, blue]) in map.iter().enumerate() {
         let (x, y) = (i % WIDTH, i / WIDTH);
+        // What's next to the unknown would look like an edge.
+        let near = |y: usize| (WIDTH - 2..=WIDTH + 2).all(|by| known[y * WIDTH + (x + by) % WIDTH]);
+        if !(y.saturating_sub(2)..=(y + 2).min(HEIGHT - 1)).all(near) {
+            continue;
+        }
         let ((sin, cos), (up, level)) = angles(x as f32 + 0.5, y as f32 + 0.5);
         let place = [sin * level, up, cos * level];
         let value = |x: usize, y: usize| blurred[y.min(HEIGHT - 1) * WIDTH + x % WIDTH];
@@ -356,9 +419,18 @@ fn find_up(pixels: &Pixels) -> Vector {
         });
         let [bright, blue, plain] = [0, 1, 2].map(|i| dot(up, sky[i]));
         let sky = 0.3 * bright + 0.5 * blue + plain;
-        // Cameras on a stick are tipped forward or back, but hardly ever to the side.
-        let aside = 0.2 * up[0] * up[0];
-        (votes.sum::<f32>() / strength - aside, sky)
+        let sky = if kind == Kind::Dome { 2.0 * sky } else { sky };
+        (votes.sum::<f32>() / strength, sky)
+    };
+    // How unlikely it is that somebody held it like that. Cameras on a stick are tipped
+    // forward or back, but hardly ever to the side. Most that look up do so nearly straight,
+    // and if they don't, they can look anywhere.
+    let odd = |up: Vector| match kind {
+        Kind::Dome => {
+            let off = add(up, [0.0, 0.0, 1.0], -1.0);
+            0.06 * (dot(off, off).sqrt() / 0.9).min(1.0)
+        }
+        _ => 0.2 * up[0] * up[0],
     };
     // Edges say the same about both ends, so one half of all directions will do.
     const DIRECTIONS: usize = 900;
@@ -369,8 +441,12 @@ fn find_up(pixels: &Pixels) -> Vector {
         let level = (1.0 - high * high).sqrt();
         let up = [level * around.cos(), high, level * around.sin()];
         let (votes, sky) = score(up);
-        if votes + sky.abs() > best.1 {
-            best = (up.map(|v| v * sky.signum()), votes + sky.abs());
+        for end in [1.0, -1.0] {
+            let up = up.map(|v| v * end);
+            let sum = votes + sky * end - odd(up);
+            if sum > best.1 {
+                best = (up, sum);
+            }
         }
     }
     // Then closer and closer.
@@ -379,8 +455,9 @@ fn find_up(pixels: &Pixels) -> Vector {
         for (x, y) in (-1..=1).flat_map(|x| (-1..=1).map(move |y| (x as f32, y as f32))) {
             let up = unit(add(add(best.0, right, x * step), ahead, y * step));
             let (votes, sky) = score(up);
-            if votes + sky > best.1 {
-                best = (up, votes + sky);
+            let sum = votes + sky - odd(up);
+            if sum > best.1 {
+                best = (up, sum);
             }
         }
     }
@@ -392,6 +469,8 @@ fn find_up(pixels: &Pixels) -> Vector {
 pub struct Gaze {
     now: Look,
     going_to: Option<Look>,
+    /// How far up they look on the ground.
+    ahead: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -413,14 +492,26 @@ impl Default for Gaze {
                 reach: USUAL,
             },
             going_to: None,
+            ahead: 0.0,
         }
     }
 }
 
 impl Gaze {
-    /// From so far above that the ground is a ball.
-    pub fn planet() -> Self {
+    /// Where to look first in a photo of this kind.
+    pub fn at(kind: Kind) -> Self {
         let mut gaze = Self::default();
+        if kind == Kind::Dome {
+            // Just so far down as there's something to see.
+            gaze.ahead = USUAL.atan() - (RIM - FADE - STEEPEST);
+            gaze.now.rise = gaze.ahead;
+        }
+        gaze
+    }
+
+    /// From so far above that the ground is a ball.
+    pub fn planet(kind: Kind) -> Self {
+        let mut gaze = Self::at(kind);
         (gaze.now.rise, gaze.now.reach) = (-STEEPEST, PLANET);
         gaze
     }
@@ -437,19 +528,19 @@ impl Gaze {
 
     /// Goes up until it's a planet.
     pub fn rise(&mut self) {
-        let turn = self.now.turn;
         self.going_to = Some(Look {
-            turn,
-            ..Self::planet().now
+            turn: self.now.turn,
+            rise: -STEEPEST,
+            reach: PLANET,
         });
     }
 
     /// Comes back to the ground, and looks at the horizon.
     pub fn land(&mut self) {
-        let turn = self.now.turn;
         self.going_to = Some(Look {
-            turn,
-            ..Self::default().now
+            turn: self.now.turn,
+            rise: self.ahead,
+            reach: USUAL,
         });
     }
 
@@ -572,21 +663,33 @@ mod tests {
         dot(add(a, b, -1.0), add(a, b, -1.0)).sqrt() < 1e-3
     }
 
-    /// What a camera with two lenses makes of a world, given what's up for it.
-    fn taken(up: Vector, world: impl Fn(Vector) -> [u8; 3]) -> Pixels {
+    /// What a camera makes of a world, given what's up for it.
+    fn taken(kind: Kind, up: Vector, world: impl Fn(Vector) -> [u8; 3]) -> Pixels {
         let level = upright(unit(up));
-        Pixels::from_fn(1024, 512, |x, y| {
-            let (x, y) = ((x as f32 + 0.5) / 1024.0, (y as f32 + 0.5) / 512.0);
-            let second = x > 0.5;
-            let (glass, side) = (&GLASSES[second as usize], if second { -1.0 } else { 1.0 });
-            let (high, right) = ((x - glass.middle[0]) * 2.0 * side, y - glass.middle[1]);
+        let (width, height) = (if kind == Kind::Dome { 512 } else { 1024 }, 512);
+        Pixels::from_fn(width, height, |x, y| {
+            let (x, y) = (
+                (x as f32 + 0.5) / width as f32,
+                (y as f32 + 0.5) / height as f32,
+            );
+            let second = kind == Kind::Lenses && x > 0.5;
+            let (glass, side) = match kind {
+                Kind::Dome => (&DOME, 1.0),
+                _ => (&GLASSES[second as usize], if second { -1.0 } else { 1.0 }),
+            };
+            let [across, down] = [x - glass.middle[0], y - glass.middle[1]];
+            let (right, high) = match kind {
+                Kind::Dome => (across, -down),
+                _ => (down, across * 2.0 * side),
+            };
             let away = high.hypot(right);
             // The other way around, step by step.
             let mut angle = away / glass.scale;
-            for _ in 0..20 {
+            for _ in 0..40 {
                 angle = away / glass.scale / (1.0 + glass.bend * angle * angle);
             }
-            if away > 0.49 || angle > 1.9 {
+            let end = if kind == Kind::Dome { 2.1 } else { 1.9 };
+            if (kind == Kind::Lenses && away > 0.49) || angle > end {
                 return [0; 3];
             }
             let (aside, ahead) = (angle.sin() / away.max(1e-6), angle.cos() * side);
@@ -613,7 +716,7 @@ mod tests {
             [0.0, 0.2, -1.0],
             [0.7, 0.7, 0.1],
         ] {
-            let globe = Globe::of(&taken(up, posts)).expect("two circles");
+            let globe = Globe::of(&taken(Kind::Lenses, up, posts)).expect("two circles");
             assert_eq!(globe.kind, Kind::Lenses);
             let off = dot(globe.level[1], unit(up)).acos().to_degrees();
             assert!(
@@ -621,6 +724,35 @@ mod tests {
                 "{up:?} is {:?}, {off} degrees off",
                 globe.level[1]
             );
+        }
+    }
+
+    #[test]
+    fn one_lens_that_looks_up_is_recognized_by_its_circle() {
+        for up in [[0.0, 0.0, 1.0], [0.2, 0.1, 1.0], [-0.3, 0.2, 1.0]] {
+            let globe = Globe::of(&taken(Kind::Dome, up, posts)).expect("a circle");
+            assert_eq!(globe.kind, Kind::Dome);
+            let off = dot(globe.level[1], unit(up)).acos().to_degrees();
+            assert!(off < 3.0, "{up:?} is {:?}", globe.level[1]);
+            // On top of the picture is ahead.
+            assert!(globe.level[2][1] > 0.9, "{:?}", globe.level);
+        }
+        // Not those that end within the picture, or that have something in the corners.
+        let round = |radius: f32, corner: u8| {
+            Pixels::from_fn(512, 512, move |x, y| {
+                let away = (x as f32 - 255.5).hypot(y as f32 - 255.5) / 512.0;
+                let inside = [90, 120, (x / 4) as u8 + 60];
+                if away < radius { inside } else { [corner; 3] }
+            })
+        };
+        assert!(Globe::of(&round(0.54, 0)).is_some());
+        for other in [
+            round(0.5, 0),
+            round(0.45, 0),
+            round(0.54, 60),
+            round(0.8, 0),
+        ] {
+            assert_eq!(Globe::of(&other), None);
         }
     }
 
@@ -677,10 +809,19 @@ mod tests {
             level: upright(tipped),
         };
         let (width, height) = (300, 200);
-        for (picture, globe) in [(map, straight), (taken(tipped, colors), lenses)] {
+        let held = unit([0.2, 0.1, 1.0]);
+        let dome = Globe {
+            kind: Kind::Dome,
+            level: upright(held),
+        };
+        for (picture, globe) in [
+            (map, straight),
+            (taken(Kind::Lenses, tipped, colors), lenses),
+            (taken(Kind::Dome, held, colors), dome),
+        ] {
             let original = developer.load(&picture).unwrap();
             // To all sides, so that every seam is in view once, then a planet and the sky.
-            let mut gazes = vec![Gaze::planet(), Gaze::planet()];
+            let mut gazes = vec![Gaze::planet(Kind::Map), Gaze::planet(Kind::Map)];
             gazes[1].move_by(0.0, 100.0);
             for i in 0..8 {
                 let mut gaze = Gaze::default();
@@ -707,6 +848,11 @@ mod tests {
                     let sideways = add(right.map(|v| v * across), down, along);
                     let way = add(ahead.map(|v| v * far), sideways, aside / away);
                     let (found, wanted) = (seen.at(x, y), colors(way));
+                    if globe.kind == Kind::Dome && globe.in_photo(way)[2] < (RIM - FADE).cos() {
+                        // Nobody saw that, but it isn't a hole either.
+                        assert!(found.iter().all(|&v| v > 10), "{x}, {y}: {found:?}");
+                        continue;
+                    }
                     let alike = found.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 4);
                     assert!(alike, "{:?} {x}, {y}: {found:?} {wanted:?}", globe.kind);
                 }
@@ -732,6 +878,12 @@ mod tests {
         gaze.land();
         while gaze.tick(1.0 / 120.0) {}
         assert!(!gaze.is_planet() && gaze.now.rise == 0.0);
+        // Where one lens saw too little of the ground, they look further up.
+        let mut gaze = Gaze::planet(Kind::Dome);
+        gaze.land();
+        while gaze.tick(1.0 / 120.0) {}
+        assert_eq!(gaze, Gaze::at(Kind::Dome));
+        assert!((0.1..0.4).contains(&gaze.now.rise), "{gaze:?}");
         // Not further than straight up, or out of this world.
         gaze.move_by(0.0, 100.0);
         assert_eq!(gaze.now.rise, STEEPEST);
@@ -759,8 +911,8 @@ mod tests {
 
     #[test]
     fn a_planet_spins_with_the_mouse() {
-        for mut gaze in [Gaze::planet(), {
-            let mut up = Gaze::planet();
+        for mut gaze in [Gaze::planet(Kind::Map), {
+            let mut up = Gaze::planet(Kind::Map);
             up.move_by(0.0, 100.0);
             up
         }] {

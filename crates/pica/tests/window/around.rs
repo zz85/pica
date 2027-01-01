@@ -118,3 +118,31 @@ fn a_planet_can_be_edited() {
     let (dark, light) = (at(&before, middle), at(&after, middle));
     assert!(light[1] > dark[1] + 25, "{dark:?} {light:?}");
 }
+
+#[test]
+fn one_lens_that_looked_up_has_a_ground_as_well() {
+    let desk = meadow("dome");
+    let photos = desk.dir.join("photos");
+    // The horizon is a circle around the sky, and the corners are black.
+    let picture = RgbImage::from_fn(1024, 1024, |x, y| {
+        let away = (x as f32 - 511.5).hypot(y as f32 - 511.5) / 1024.0;
+        Rgb(match away {
+            _ if away > 0.54 => [0; 3],
+            _ if away > 0.371 => GRASS,
+            _ => SKY,
+        })
+    });
+    fs::remove_file(photos.join("2026-03-09_10-00-00_000.insp")).unwrap();
+    let photo = photos.join("2026-03-09_10-00-00_000.jpg");
+    picture.save_with_format(photo, ImageFormat::Jpeg).unwrap();
+    let ahead = desk.after("right left left left enter o");
+    assert!(is(&ahead, (200, 100), SKY) && is(&ahead, MIDDLE, SKY) && is(&ahead, BELOW, GRASS));
+    let planet = desk.after("right left left left enter shift-o");
+    assert!(is(&planet, (200, 435), SKY) && is(&planet, (720, 290), GRASS));
+    // Nobody saw what's in the middle. It's green there, too, and darker.
+    let middle = at(&planet, MIDDLE);
+    assert!(
+        middle[1] > middle[0] + 15 && middle[1] > 50 && middle[1] < 120,
+        "{middle:?}"
+    );
+}

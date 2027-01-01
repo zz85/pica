@@ -5,7 +5,7 @@ use crate::{
     Affine, Gpu, Pixels,
     base::Base,
     edit::{Edit, Slider},
-    globe::{GLASSES, Gaze, Globe, Kind},
+    globe::{DOME, FADE, GLASSES, Gaze, Glass, Globe, Kind, RIM},
     gpu::{LARGEST, SURFACE, Surface},
     recipe::{Recipe, TABLE},
 };
@@ -152,15 +152,20 @@ impl Settings {
         self.globe = match globe.kind {
             Kind::Map => 1,
             Kind::Lenses => 2,
+            Kind::Dome => 3,
         };
         self.behind = gaze.behind();
         self.gaze_right = long(right, width);
         self.gaze_down = long(down, height);
         self.gaze_ahead = [x, y, z, 0.0];
-        self.glasses = GLASSES.map(|glass| {
+        let numbers = |glass: Glass| {
             let [x, y] = glass.middle;
             [x, y, glass.scale, glass.bend]
-        });
+        };
+        self.glasses = match globe.kind {
+            Kind::Dome => [numbers(DOME), [RIM, FADE, 0.0, 0.0]],
+            _ => GLASSES.map(numbers),
+        };
         // In the middle. Both kinds have about as many pixels for each angle.
         let angle = gaze.reach() / nearest;
         self.detail = (self.original[0] / std::f32::consts::TAU * angle).log2();

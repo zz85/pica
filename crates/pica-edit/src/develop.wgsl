@@ -45,7 +45,9 @@ struct Settings {
     gaze_right: vec3f,
     gaze_down: vec3f,
     gaze_ahead: vec3f,
-    glasses: array<vec4f, 2>,   // the middle of each lens, its scale, and how that bends
+    // The middle of each lens, its scale, and how that bends. With only one, the second has
+    // the angle where that ends, and how long before that it gets darker.
+    glasses: array<vec4f, 2>,
 }
 
 
@@ -65,6 +67,8 @@ const FLOOR = 0.22;         // light that a shiny floor throws back
 // Kinds of globes.
 const MAP = 1u;             // like a map of the world
 const LENSES = 2u;          // two circles, as two lenses saw it
+const DOME = 3u;            // one circle, as a lens saw it that looks up
+const BELOW = 16u;          // reads for what's below a camera that looks up
 const SEAM = 0.05;          // how far to both sides one lens gives way to the other
 
 @group(0) @binding(0) var<uniform> settings: Settings;
@@ -319,6 +323,9 @@ fn on_picture(way: vec3f, lens: u32) -> vec2f {
     let aside = max(length(way.xy), 1e-6);
     let angle = atan2(aside, way.z * side);
     let away = glass.z * (angle + glass.w * angle * angle * angle) / aside;
+    if settings.globe == DOME {
+        return glass.xy + away * vec2f(way.x, -way.y);
+    }
     return glass.xy + away * vec2f(0.5 * side * way.y, way.x);
 }
 
@@ -348,9 +355,44 @@ fn look(at: vec2f, lens: u32) -> Seen {
     return out;
 }
 
+// What's below a camera that only looks up. Nobody knows, so it's what's around that, and
+// the less of it can be told the further down it is.
+fn below(way: vec3f, beyond: f32) -> Seen {
+    let rim = settings.glasses[1];
+    let wide = smoothstep(0.0, 3.1415927 - rim.x, beyond);
+    let middle = atan2(way.y, way.x);
+    let step = 6.2831853 * wide / f32(BELOW);
+    // Pixels from one read to the next. All of them have to stay within the circle.
+    let size = settings.original.x;
+    let apart = max(0.4 * size * step, 0.01 * size);
+    let last = rim.x - rim.y - 0.15 * smoothstep(0.0, 0.1, wide);
+    var out: Seen;
+    for (var i = 0u; i < BELOW; i++) {
+        let around = middle + (f32(i) - 0.5 * f32(BELOW - 1u)) * step;
+        let place = on_picture(vec3f(sin(last) * vec2f(cos(around), sin(around)), cos(last)), 0u);
+        out.light += textureSampleLevel(original, smooth_clamp, place, log2(apart)).rgb / f32(BELOW);
+    }
+    out.light *= 1.0 - 0.5 * wide;
+    out.place = on_picture(vec3f(sin(last) * normalize(way.xy), cos(last)), 0u);
+    return out;
+}
+
 fn look_around(at: vec2f) -> Seen {
     if settings.globe == MAP {
         return look(at, 0u);
+    }
+    if settings.globe == DOME {
+        let way = direction(at);
+        let rim = settings.glasses[1];
+        let beyond = atan2(length(way.xy), way.z) - rim.x;
+        if beyond >= 0.0 {
+            return below(way, beyond);
+        }
+        var out = look(at, 0u);
+        if beyond > -rim.y {
+            out.light = mix(out.light, below(way, 0.0).light, smoothstep(-rim.y, 0.0, beyond));
+        }
+        return out;
     }
     let first = smoothstep(-SEAM, SEAM, direction(at).z);
     if first >= 1.0 {

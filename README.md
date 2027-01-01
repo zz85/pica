@@ -14,7 +14,7 @@ A fast photo browser and editor for large libraries on a Mac, and on Linux and W
 - **Collect**: albums for trips, special days and the best of each year are suggested, already narrowed down to the good shots
 - **Edit** without touching the original: light, color, curves, film looks, crop, on one photo or hundreds
 - **Watch** videos right where they are, between the photos of that day, and have Live Photos move
-- **Look around** in 360° photos, even those straight from an Insta360, or turn them into a tiny planet
+- **Look around** in 360° photos, even those straight from an Insta360 or a 360fly, or turn them into a tiny planet
 - **Play** an event, an album, the highlights or what's selected, videos included, with effects that suit each photo
 - **Combine** several photos in one: a mosaic, one large photo with others around it, a grid, or prints on a table
 - **Export** finished photos as new JPEG, HEIC or PNG files, with or without what they say about where they were taken, or copy them for any other app
