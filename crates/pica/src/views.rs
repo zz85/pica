@@ -155,7 +155,7 @@ pub fn list(view: &Arc<View>) -> List {
         details: Some(timeline::details(view)),
         together: Some(map::together(view)),
         doubtful: clean::doubtful(&view.part),
-        remarks: why::remarks(&view.part),
+        remarks: why::remarks(view),
         ..List::from(&**view)
     };
     if let Show::Event(_) = view.show {

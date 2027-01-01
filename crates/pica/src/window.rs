@@ -16,6 +16,7 @@ use crate::{
     photo_view::Gesture,
     play::{Playback, Sign, sign},
     player::{Projector, SKIP},
+    prompt::Prompting,
     settings::Setting,
     shelf::Shelf,
     sign_in::Signing,
@@ -42,7 +43,7 @@ use objc2_app_kit::{NSView, NSWindow};
 use pica_edit::Curve;
 use pica_grid::{Style, Touch};
 use pica_library::{
-    Change, Description, Door, EVERYTHING, Flag, Library, Part, Service, Show, Source, Stack,
+    Auto, Change, Description, Door, EVERYTHING, Flag, Library, Part, Service, Show, Source, Stack,
     Status, View,
 };
 use std::{
@@ -227,6 +228,11 @@ pub struct Stars(pub u8);
 #[action(namespace = pica, no_json)]
 pub struct ShowOnly(pub Flag);
 
+/// Shows only what Pica would pick or reject.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = pica, no_json)]
+pub struct ShowAuto(pub Auto);
+
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = pica, no_json)]
 pub struct ShowStars(pub u8);
@@ -275,6 +281,7 @@ pub struct Pica {
     pub projector: Projector,
     pub movie: Movie,
     pub suggesting: Suggesting,
+    pub prompting: Prompting,
     pub people: People,
     pub workshop: Workshop,
     pub shelf: Shelf,
@@ -352,6 +359,7 @@ impl Pica {
             projector: Projector::default(),
             movie: Movie::default(),
             suggesting: Suggesting::default(),
+            prompting: Prompting::default(),
             people: People::default(),
             workshop: Workshop::default(),
             shelf: Shelf::default(),
@@ -511,7 +519,10 @@ impl Pica {
         }
         self.sync_table();
         self.count_suggestions();
+        self.count_advice();
         self.follow_suggestions(cx);
+        self.point_again(cx);
+        self.follow_prompt(cx);
         self.follow_days(true, cx);
         self.go_on_searching(cx);
         self.compare_unfolded(cx);
@@ -579,6 +590,7 @@ impl Pica {
         };
         // It's most likely the next one to be opened.
         self.stage.borrow_mut().expect(only);
+        self.follow_prompt(cx);
         let Some(photo) = self.current().or(only) else {
             (self.details, self.looking_up) = (None, None);
             self.library.describe_soon(None);
@@ -650,6 +662,7 @@ impl Pica {
 
     /// Moves to another photo.
     pub fn step(&mut self, step: Step, extend: bool, cx: &mut Context<Self>) {
+        self.leave_mouse();
         self.with_stage(cx, |stage| {
             let grid = &stage.grid;
             let (count, style) = (grid.camera.count(), grid.camera.style());
@@ -786,6 +799,7 @@ impl Pica {
                 stage.grid.camera.scroll_by((delta * scale) as f64);
             }
         });
+        self.point_at(Some(event.position), cx);
     }
 
     fn pinch(&mut self, event: &PinchEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -990,6 +1004,7 @@ impl Pica {
             || self.lock.is_asking()
             || self.editing.previews.is_busy()
             || self.is_suggesting()
+            || self.prompting.is_busy()
             || self.workshop.is_busy()
             || self.shelf.is_busy()
             || self.library.is_drawing()
@@ -1152,8 +1167,8 @@ impl Render for Pica {
             stage.tray = self.tray.height();
             // The bar with suggestions is always there.
             let covered = match suggest::page_of(&self.view.part) {
-                Some(Page::CleanUp | Page::Idea | Page::Picks) => BAR * window.scale_factor(),
-                None if has_bar => BAR * window.scale_factor(),
+                Some(Page::CleanUp | Page::Idea) => BAR * window.scale_factor(),
+                None if has_bar || self.view.advice.is_some() => BAR * window.scale_factor(),
                 _ if matches!(self.view.part, Part::OnDay(_)) => BAR * window.scale_factor(),
                 _ => 0.0,
             };
@@ -1423,7 +1438,7 @@ impl Pica {
             ToggleStacks => |this, cx| this.toggle_stacks(cx);
             TrashRejected => |this, cx| this.trash_unwanted(cx);
             CleanUp => |this, cx| this.clean_up(cx);
-            AutoPick => |this, cx| this.auto_pick(cx);
+            AutoPick => |this, cx| this.follow_auto(Auto::Best, cx);
             RejectAll => |this, cx| this.reject_all(cx);
             KeepSuggested => |this, cx| this.keep_suggested(cx);
             SuggestAlbums => |this, cx| this.suggest_albums(cx);
@@ -1480,6 +1495,9 @@ impl Pica {
                 this.choose_home(|homes| homes.choose(*number as usize), cx);
             }))
             .on_action(cx.listener(|this, Stars(n): &Stars, _, cx| this.give_stars(*n, cx)))
+            .on_action(cx.listener(|this, ShowAuto(auto): &ShowAuto, _, cx| {
+                this.show_auto(*auto, cx);
+            }))
             .on_action(cx.listener(|this, ShowOnly(flag): &ShowOnly, _, cx| {
                 this.show_flag(*flag, cx);
             }))
@@ -1544,25 +1562,29 @@ impl Pica {
         let (cleaning, ideas) = (page == Some(Page::CleanUp), page == Some(Page::Albums));
         // In a small window, what's needed least makes room for the rest.
         let filter = self.library.filter();
-        let mut room = self.stage.borrow().grid_width() - 636.0;
+        let mut room = self.stage.borrow().grid_width() - 660.0;
         for (there, width) in [
             (looking.is_some(), 170.0),
             (self.way_out().is_some(), 60.0),
             (self.places().len() > 1, 60.0),
             (!filter.is_off(), 80.0),
             (filter.flag == Some(Flag::Reject), 120.0),
+            (self.is_timeline(), 100.0),
             (self.person_shown().is_some(), 80.0),
             (self.own_album_shown().is_some(), 80.0),
         ] {
             room -= if there { width } else { 0.0 };
         }
+        let has_order = room >= 0.0;
         let mut fits = |width: f32| {
             room -= width;
             room >= 0.0
         };
+        let has_autos = !self.view.part.is_suggested() && self.albums_shown().is_none();
+        let autos = has_autos && fits(200.0);
         let stars = fits(95.0) || filter.stars > 0;
         let long = count.chars().count() as f32 * 6.5;
-        let (zoom, count) = (fits(70.0), fits(long.max(170.0)).then_some(count));
+        let (count, zoom) = (fits(long.max(160.0)).then_some(count), fits(70.0));
         div()
             .h(px(TOOLBAR))
             .flex_none()
@@ -1594,10 +1616,12 @@ impl Pica {
                 .when(self.albums_shown().is_none() && !cleaning, |bar| {
                     bar.child(self.arrangements(cx))
                 })
-                .when(self.can_turn_around(), |bar| bar.child(self.order(cx)))
+                .when(has_order && self.can_turn_around(), |bar| {
+                    bar.child(self.order(cx))
+                })
                 .when(self.is_timeline(), |bar| bar.child(self.gaps(cx)))
                 .when(!ideas && !cleaning, |bar| {
-                    bar.child(self.filter_bar(stars, cx))
+                    bar.child(self.filter_bar((autos, stars), cx))
                 })
             })
             .children(self.name_button(cx))
@@ -1646,6 +1670,19 @@ impl Pica {
                     .on_pinch(cx.listener(Self::pinch))
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::click))
                     .on_mouse_down(MouseButton::Right, cx.listener(Self::click_right))
+                    .when(!self.is_free(), |photos| {
+                        photos
+                            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                                if event.pressed_button.is_none() {
+                                    this.point_at(Some(event.position), cx);
+                                }
+                            }))
+                            .on_hover(cx.listener(|this, here: &bool, _, cx| {
+                                if !here {
+                                    this.point_at(None, cx);
+                                }
+                            }))
+                    })
                     .when(self.is_free(), |photos| {
                         photos
                             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
@@ -1676,13 +1713,18 @@ impl Pica {
                 )
             })
             .when(empty, |photos| photos.child(self.nothing_here(cx)))
+            .children(self.prompt(cx))
             .map(|photos| match self.gathering_bar(cx) {
                 Some(bar) => photos.child(bar),
                 None => photos
                     .children(self.bottom_bar(cx))
                     .children(self.suggestion_bar(cx))
-                    .children(self.day_bar(cx))
-                    .children(self.sight_bar(cx))
+                    .map(|photos| match self.advice_bar(cx) {
+                        Some(bar) => photos.child(bar),
+                        None => photos
+                            .children(self.day_bar(cx))
+                            .children(self.sight_bar(cx)),
+                    })
                     .children(self.people_bar(cx))
                     .children(self.albums_bar(cx)),
             })
@@ -1748,6 +1790,7 @@ impl Pica {
         let message = match (self.status.ready, scanning) {
             (false, _) => return div().into_any_element(),
             _ if suggested.is_some() => suggested.unwrap_or_default(),
+            _ if let Some(words) = self.nothing_advised() => words,
             _ if let Part::Found(found) = &self.view.part => self.nothing_found(found),
             _ if hidden => "No photos like that here",
             (_, true) => "Looking for photos…",

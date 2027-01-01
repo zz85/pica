@@ -103,7 +103,9 @@ fn a_place_on_the_map_opens_what_was_taken_there() {
     // And back, where nothing has moved.
     let back = desk.after(&format!("double:{x},{y} escape"));
     assert_eq!(find(&back, GREEN).unwrap().0, tokyo);
-    assert_eq!(find(&back, RED).unwrap().0, lisbon);
+    // The mouse is still on this one, so it's larger, with its stars at the bottom.
+    let (again, _) = find(&back, RED).unwrap();
+    assert!(again.0 == lisbon.0 && again.1.abs_diff(lisbon.1) <= 1);
     // A single one is opened at once.
     let (x, y) = tokyo;
     let open = desk.after(&format!("double:{x},{y}"));
@@ -176,7 +178,7 @@ fn from_the_map_a_photo_can_be_shown_in_every_view() {
     tokyo_first(&desk);
     // Somewhere else than where it begins, to see whether it stays there. Each time it
     // starts as it was left, which isn't always the grid.
-    let map = "click:515,20 click:736,20";
+    let map = "click:410,20 click:632,20";
     let (x, y) = find(&desk.after(map), GREEN).unwrap().0;
     let hold = format!("{map} hold:{x},{y}>{},640", x - 90);
     let moved = desk.after(&hold);
@@ -186,12 +188,14 @@ fn from_the_map_a_photo_can_be_shown_in_every_view() {
     // Its event is the first, and a list of photos rather than another map.
     let only = |steps: &str| {
         let picture = desk.after(&format!("{away} {steps}"));
-        assert_eq!(find(&picture, RED), None, "{steps}");
-        // What's selected has a blue line around it.
-        assert!(
-            find(&picture, BLUE).is_none_or(|(_, size)| size < 6000),
-            "{steps}"
-        );
+        // What's selected has a blue line around it, and says that it's empty.
+        for (color, most) in [(RED, 600), (BLUE, 6000)] {
+            let seen = find(&picture, color);
+            assert!(
+                seen.is_none_or(|(_, size)| size < most),
+                "{steps}: {seen:?}"
+            );
+        }
         find(&picture, GREEN).unwrap().1
     };
     let (grid, gallery) = (only("1"), only("right 1"));
@@ -225,10 +229,10 @@ fn what_was_found_on_the_map_is_in_sight_in_other_views() {
     for color in [RED, GREEN] {
         let ((x, y), _) = find(&map, color).unwrap();
         for view in ["Grid", "Gallery"] {
-            let at = if view == "Grid" { 515 } else { 565 };
+            let at = if view == "Grid" { 410 } else { 459 };
             let shown = desk.after(&format!("z click:{x},{y} click:{at},20"));
             assert!(find(&shown, color).is_some(), "{view}");
-            desk.after("click:736,20");
+            desk.after("click:632,20");
         }
     }
 }

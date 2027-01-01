@@ -39,11 +39,12 @@ const PHOTO: (u32, u32) = (574, 435);
 const EXPOSURE: (u32, u32) = (1295, 513);
 
 /// What can be switched in the settings, from the top.
-const SWITCHES: [&str; 9] = [
+const SWITCHES: [&str; 10] = [
     "edit at once",
     "film strip",
     "scroll through",
     "docked info",
+    "prompts",
     "all looks",
     "all sections",
     "fisheye",
@@ -54,12 +55,12 @@ const SWITCHES: [&str; 9] = [
 /// Clicks a switch in the settings.
 fn switch(name: &str) -> String {
     let number = SWITCHES.iter().position(|s| *s == name).expect(name);
-    format!("click:896,{}", 192 + number * 575 / 10)
+    format!("click:896,{}", 163 + number * 575 / 10)
 }
 
 /// Clicks how long a stack can take: the first choice is 0.
 fn span(choice: u32) -> String {
-    format!("click:{},717", [567, 655, 739, 822][choice as usize])
+    format!("click:{},746", [567, 655, 739, 822][choice as usize])
 }
 
 struct Desk {
@@ -72,6 +73,8 @@ struct Desk {
     updates: Option<PathBuf>,
     /// What day it is. The one it really is, if it's none.
     today: Option<&'static str>,
+    /// How large the window is: "1000x560". If it's none, 1440 by 900 points.
+    size: Option<&'static str>,
 }
 
 impl Desk {
@@ -100,6 +103,7 @@ impl Desk {
             program: env!("CARGO_BIN_EXE_pica").into(),
             updates: None,
             today: None,
+            size: None,
         }
     }
 
@@ -134,6 +138,7 @@ impl Desk {
                     .flat_map(|from| ["--updates".as_ref(), from.as_os_str()]),
             )
             .args(self.today.iter().flat_map(|day| ["--today", day]))
+            .args(self.size.iter().flat_map(|size| ["--window", size]))
             .args(["--press", steps, "--shot"])
             .arg(&picture)
             .output()
@@ -232,6 +237,20 @@ fn a_slider_changes_one_photo_and_undo_takes_it_back() {
     let contrast = drag((EXPOSURE.0, EXPOSURE.1 + 36), (60, 0));
     desk.after(&format!("right left left left e {contrast} cmd-z cmd-z"));
     assert_eq!(desk.edits(), edits);
+}
+
+#[test]
+fn all_settings_can_be_reached_in_the_smallest_window() {
+    let mut desk = Desk::new("low-settings");
+    desk.size = Some("1000x560");
+    let stacks = |steps: &str| {
+        desk.after(&format!("cmd-, {steps} enter"));
+        desk.remembers(4).setting("stacks")
+    };
+    // The last one is further down.
+    assert_eq!(stacks("click:675,403"), None);
+    let off = stacks("scroll:500,300>0,-900 click:675,403");
+    assert_eq!(off.as_deref(), Some("off"));
 }
 
 #[test]

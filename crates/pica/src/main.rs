@@ -14,8 +14,9 @@
 //! `--cloud amazon=<folder>` uses a folder in place of a cloud service. What's in
 //! there is described in `pica-cloud/src/pretend.rs`. `--updates <folder>` has a
 //! newer Pica come from there, as in `pica-cloud/src/release.rs`. `--today 2026-03-04`
-//! takes that day for today.
+//! takes that day for today, and `--window 1000x560` makes it as large as that.
 
+mod advice;
 mod albums;
 mod browse;
 mod clean;
@@ -48,6 +49,7 @@ mod pictures;
 mod play;
 mod player;
 mod previews;
+mod prompt;
 mod reel;
 mod settings;
 mod shelf;
@@ -118,7 +120,7 @@ fn options(args: impl Iterator<Item = String>) -> Result<Options> {
                 options.library = args.next().context("--library needs a folder")?.into()
             }
             #[cfg(feature = "shot")]
-            "--shot" | "--press" | "--after" | "--cloud" | "--updates" | "--today" => {
+            "--shot" | "--press" | "--after" | "--cloud" | "--updates" | "--today" | "--window" => {
                 let value = args.next().context("missing value")?;
                 options.shot.set(&arg, value)?;
             }

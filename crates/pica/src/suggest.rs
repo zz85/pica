@@ -1,10 +1,12 @@
-//! Pages with suggestions: what could go, what to pick, and what could be an album.
+//! Pages with suggestions: what could go, and what could be an album. Also keeps up
+//! with what Pica would pick or reject of any photos, which is in [`crate::advice`].
 //!
 //! The first time, Pica has to look at all photos, which takes a while. So what's
 //! on a page changes until that's done, but never under the user's hands. What to
 //! do with photos that could go is in [`crate::clean`].
 
 use crate::{
+    advice::Left,
     dialog::chip,
     editing::Step,
     text,
@@ -14,8 +16,7 @@ use gpui::{
     AppContext as _, Context, Div, IntoElement, SharedString, Stateful, Task, div, prelude::*, px,
 };
 use pica_library::{
-    Fault, Filter, Flag, Given, Idea, Ideas, Kind, Part, Review, Scope, Search, Share, Show, Stack,
-    dates,
+    Advice, Auto, Fault, Filter, Idea, Ideas, Kind, Part, Review, Scope, Search, Share, Show, dates,
 };
 use std::{
     sync::Arc,
@@ -24,7 +25,7 @@ use std::{
 
 /// Previews of no more photos than this are fetched without asking. If no more than
 /// this were never looked at, that also doesn't need a question.
-const FEW: usize = 500;
+pub const FEW: usize = 500;
 /// What a preview is, on average.
 const PREVIEW: u64 = 50_000;
 
@@ -35,8 +36,6 @@ pub enum Page {
     Albums,
     /// One of them.
     Idea,
-    /// The best of some photos, to be picked.
-    Picks,
 }
 
 /// What's suggested, and for which photos.
@@ -57,10 +56,15 @@ pub struct Suggesting {
     /// How many are rejected already.
     pub rejected: u32,
     pub ideas: Option<Ideas>,
-    given: Given,
-    /// Whether there will be a better answer to what to pick. None if there's no
-    /// answer yet.
-    is_choosing: Option<bool>,
+    /// What the latest advice was about, and how far Pica went for it.
+    advised: Option<(Scope, Search)>,
+    /// Whether there will be a better one.
+    is_advising: bool,
+    /// How many photos there were then, without what Pica thinks of them.
+    of: Option<u32>,
+    /// The question that's being answered comes from something the user has decided.
+    was_decided: bool,
+    pub left: Left,
     pub asking: Option<Task<()>>,
     /// There'll be an answer in a moment.
     is_answering: bool,
@@ -76,7 +80,7 @@ enum Found {
     Review(Review),
     Ideas(Ideas),
     Idea(Idea),
-    Picks(Idea, bool),
+    Advice(Advice),
 }
 
 /// The part of the library that a page shows.
@@ -84,7 +88,6 @@ pub fn page_of(part: &Part) -> Option<Page> {
     match part {
         Part::Faulty(_) => Some(Page::CleanUp),
         Part::Ideas(_) => Some(Page::Albums),
-        Part::Idea(idea, _) if idea.is_picks => Some(Page::Picks),
         Part::Idea(..) => Some(Page::Idea),
         _ => None,
     }
@@ -104,7 +107,6 @@ pub fn is_same_page(one: &Part, other: &Part) -> bool {
 /// What to call an idea: its name, or else its days.
 pub fn title(idea: &Idea) -> String {
     match idea.name.is_empty() {
-        _ if idea.is_picks => format!("Best of {}", idea.name),
         true => text::days((dates::day(idea.span.0), dates::day(idea.span.1))),
         false => idea.name.clone(),
     }
@@ -130,7 +132,7 @@ impl Pica {
         let (source, shown, how) = self.library.shown();
         let mut next = match page_of(&shown) {
             // From one page to another. What was left out here isn't there either.
-            Some(Page::CleanUp | Page::Albums | Page::Picks) => Suggesting {
+            Some(Page::CleanUp | Page::Albums) => Suggesting {
                 scope: self.suggesting.scope.clone(),
                 about: self.suggesting.about.clone(),
                 ..Suggesting::default()
@@ -143,6 +145,7 @@ impl Pica {
                         Show::Event(_) => how,
                         _ => Show::Photos,
                     },
+                    filter: Filter::default(),
                 },
                 about: self.heading().0,
                 ..Suggesting::default()
@@ -156,70 +159,21 @@ impl Pica {
         self.follow_suggestions(cx);
     }
 
-    /// Suggests which photos to pick: of those that are selected, or of all on screen.
-    /// On that page, picks them.
-    pub fn auto_pick(&mut self, cx: &mut Context<Self>) {
-        if self.page() == Some(Page::Picks) {
-            return self.pick_suggested(cx);
-        }
-        let chosen = self.is_choice() && !self.is_overview();
-        // A page has its own reasons for what's on it, and cards stand for others.
-        let all = self.page().is_some() || self.is_overview() || self.library.filter().is_off();
-        let given = match chosen || !all {
-            true => {
-                let grid = &self.stage.borrow().grid;
-                let photos = match chosen {
-                    true => grid.selection.among(grid.photos()),
-                    false => grid.photos().to_vec(),
-                };
-                let is_folded = |photo: &u32| matches!(self.stack_at(*photo), Stack::Folded(_));
-                let folded = photos.iter().copied().filter(is_folded).collect();
-                Given { photos, folded }
-            }
-            false => Given::default(),
-        };
-        let nothing = Idea {
-            is_picks: true,
-            ..Idea::default()
-        };
-        let page = |idea: &Idea| Part::Idea(Arc::new(idea.clone()), Share::Best);
-        self.show_page(page(&nothing), Show::Photos, cx);
-        if chosen {
-            self.suggesting.about = text::photos(given.photos.len() as u32).into();
-        }
-        self.suggesting.given = given;
-        self.turn_to(page(&Idea {
-            name: self.suggesting.about.to_string(),
-            ..nothing
-        }));
-    }
-
-    /// Those of the best that the user hasn't said anything about.
-    fn open_picks(&self, idea: &Idea, share: Share) -> impl Iterator<Item = u32> {
-        let marks = self.library.marks();
-        let photos = idea.photos(share).iter().copied();
-        photos.filter(|photo| marks.get(*photo).flag() == Flag::Undecided)
-    }
-
-    fn pick_suggested(&mut self, cx: &mut Context<Self>) {
-        let Some((idea, share)) = self.idea().filter(|(_, share)| *share != Share::All) else {
-            return;
-        };
-        let photos: Vec<u32> = self.open_picks(&idea, share).collect();
-        if !photos.is_empty() {
-            let words = format!(
-                "✓ {} picked. ⌘Z undoes that",
-                text::photos(photos.len() as u32)
-            );
-            self.mark_these(photos, cx, |mark| mark.with_flag(Flag::Pick));
-            self.say(words, cx);
-        }
-    }
-
     /// The user thinks differently about some photos now.
-    pub fn weigh_again(&mut self) {
-        if self.page() == Some(Page::Picks) {
+    pub fn weigh_again(&mut self, cx: &mut Context<Self>) {
+        self.prompting.is_stale = true;
+        if self.auto().is_some() {
             (self.suggesting.is_stale, self.suggesting.is_outdated) = (true, true);
+            self.follow_soon(cx);
+        }
+    }
+
+    /// Asks again in a moment, and not only when it's time for that. Somebody who
+    /// decides one photo after another gets one answer for all of them.
+    pub fn follow_soon(&mut self, cx: &mut Context<Self>) {
+        if !self.suggesting.is_answering {
+            self.suggesting.asking = None;
+            self.follow_after(SOON, cx);
         }
     }
 
@@ -229,15 +183,26 @@ impl Pica {
         let was_looking = std::mem::replace(&mut self.suggesting.was_looking, looking);
         let is_over = was_looking && !looking;
         self.suggesting.is_stale |= is_over;
-        if self.page().is_none() {
+        if self.page().is_none() && self.auto().is_none() {
             (self.suggesting.asking, self.suggesting.is_answering) = (None, false);
             return;
         }
-        if self.suggesting.asking.is_some() && !is_over {
+        // The same about other photos can't wait until it's time for that.
+        let is_new = !self.suggesting.is_answering && self.is_unadvised();
+        if self.suggesting.asking.is_some() && !is_over && !is_new {
             return;
         }
+        self.follow_after(Duration::ZERO, cx);
+    }
+
+    fn follow_after(&mut self, rest: Duration, cx: &mut Context<Self>) {
+        self.suggesting.is_answering = false;
         self.suggesting.asking = Some(cx.spawn(async move |this, cx| {
+            let mut rest = rest;
             loop {
+                if !rest.is_zero() {
+                    cx.background_executor().timer(rest).await;
+                }
                 let started = Instant::now();
                 match this.update(cx, Self::ask) {
                     Ok(Some(asked)) => {
@@ -250,9 +215,14 @@ impl Pica {
                     Ok(None) => {}
                     Err(_) => break,
                 }
-                // A large library takes longer, and shouldn't keep a Mac busy.
-                let rest = (started.elapsed() * 20).clamp(FEWEST_REST, LONGEST_REST);
-                cx.background_executor().timer(rest).await;
+                // A large library takes longer, and shouldn't keep a Mac busy. But the
+                // user can see what has changed if it was their doing.
+                let took = started.elapsed();
+                let is_outdated = this.read_with(cx, |this, _| this.suggesting.is_outdated);
+                rest = match is_outdated {
+                    Ok(true) => (took * 3).clamp(SOON, FEWEST_REST * 3),
+                    _ => (took * 20).clamp(FEWEST_REST, LONGEST_REST),
+                };
             }
         }));
     }
@@ -270,8 +240,9 @@ impl Pica {
         let is_busy = match self.page() {
             Some(Page::CleanUp) => suggesting.review.as_ref().is_none_or(|r| r.is_busy),
             Some(Page::Albums) => suggesting.ideas.as_ref().is_none_or(|i| i.is_busy),
-            Some(Page::Picks) => suggesting.is_choosing != Some(false),
-            _ => return false,
+            Some(Page::Idea) => return false,
+            None if self.auto().is_none() => return false,
+            None => self.is_unadvised() || suggesting.is_advising && !self.is_page_in_use(),
         };
         is_busy || suggesting.is_answering || suggesting.is_stale && !self.is_page_in_use()
     }
@@ -279,9 +250,12 @@ impl Pica {
     /// Finds out more about what's on the page, if there is more.
     fn ask(&mut self, cx: &mut Context<Self>) -> Option<Task<anyhow::Result<Found>>> {
         let part = self.library.shown().1;
+        let Some(page) = page_of(&part) else {
+            return self.ask_advice(cx);
+        };
         let in_use = self.is_page_in_use();
         let suggesting = &mut self.suggesting;
-        let (is_new, is_busy) = match page_of(&part)? {
+        let (is_new, is_busy) = match page {
             Page::CleanUp => {
                 let review = suggesting.review.as_ref();
                 (review.is_none(), review.is_some_and(|r| r.is_busy))
@@ -290,24 +264,12 @@ impl Pica {
                 let ideas = suggesting.ideas.as_ref();
                 (ideas.is_none(), ideas.is_some_and(|i| i.is_busy))
             }
-            Page::Picks => {
-                let choosing = suggesting.is_choosing;
-                (choosing.is_none(), choosing == Some(true))
-            }
             Page::Idea => (false, false),
         };
         if !is_new && (in_use || !is_busy && !suggesting.is_stale) {
             return None;
         }
         (suggesting.is_stale, suggesting.is_outdated) = (false, false);
-        if page_of(&part) == Some(Page::Picks) {
-            let pick = self.library.picker();
-            let (scope, given) = (suggesting.scope.clone(), suggesting.given.clone());
-            return Some(cx.background_spawn(async move {
-                let (idea, is_busy) = pick(&scope, &given)?;
-                Ok(Found::Picks(idea, is_busy))
-            }));
-        }
         if let Part::Idea(idea, _) = part {
             let choose = self.library.chooser();
             return Some(cx.background_spawn(async move { choose(&idea).map(Found::Idea) }));
@@ -336,13 +298,101 @@ impl Pica {
         })
     }
 
+    /// What the next advice has to be about, and how far to go for it.
+    fn wanted(&self) -> Option<(Scope, Search)> {
+        let search = match self.auto()? {
+            Auto::Rejects if !self.suggesting.is_thorough => Search::SameTime(FEW as u32),
+            // Without having looked at all of them, there's no telling which are best.
+            _ => Search::Everything,
+        };
+        Some((self.library.scope(), search))
+    }
+
+    /// Whether the photos on screen were only chosen by what was known by chance.
+    fn is_unadvised(&self) -> bool {
+        let wanted = self.wanted();
+        wanted.is_some() && wanted != self.suggesting.advised
+    }
+
+    /// Finds out more about what Pica would pick or reject, if there is more.
+    fn ask_advice(&mut self, cx: &mut Context<Self>) -> Option<Task<anyhow::Result<Found>>> {
+        let (scope, search) = self.wanted()?;
+        let in_use = self.is_page_in_use();
+        let advice = self.view.advice.as_ref();
+        let of = advice.filter(|advice| advice.scope == scope);
+        let of = of.map(|_| self.view.all);
+        let suggesting = &mut self.suggesting;
+        let advised = suggesting.advised.as_ref();
+        if advised.is_none_or(|advised| advised.0 != scope) {
+            (suggesting.has_fetched, suggesting.of) = (false, None);
+        }
+        // Some may have come or gone.
+        suggesting.is_stale |= suggesting.of.is_some() && of.is_some() && suggesting.of != of;
+        let is_new = advised.is_none_or(|advised| (&advised.0, advised.1) != (&scope, search));
+        let waits = in_use && !suggesting.is_outdated;
+        if !is_new && (waits || !suggesting.is_advising && !suggesting.is_stale) {
+            return None;
+        }
+        suggesting.was_decided = std::mem::take(&mut suggesting.is_outdated);
+        (suggesting.is_stale, suggesting.of) = (false, of.or(suggesting.of));
+        let advise = self.library.adviser();
+        Some(cx.background_spawn(async move { advise(&scope, search).map(Found::Advice) }))
+    }
+
+    /// Goes by new advice, unless the user has moved on or is in the middle of
+    /// something.
+    fn follow_advice(&mut self, advice: anyhow::Result<Advice>, cx: &mut Context<Self>) {
+        let Some((scope, search)) = self.wanted() else {
+            return;
+        };
+        let in_use = self.is_page_in_use();
+        let suggesting = &mut self.suggesting;
+        let is_first = suggesting.advised.as_ref() != Some(&(scope.clone(), search));
+        let is_late = suggesting.is_outdated || in_use && !suggesting.was_decided;
+        match advice {
+            // It's about what was there before.
+            Ok(advice) if advice.scope != scope => {}
+            Ok(_) if is_late && !is_first => suggesting.is_stale = true,
+            Ok(advice) => {
+                let review = &advice.review;
+                let few = [&review.unseen, &review.likely];
+                let few = few.into_iter().find(|photos| photos.len() <= FEW);
+                if let Some(few) = few.filter(|few| !few.is_empty())
+                    && !suggesting.has_fetched
+                {
+                    self.library.fetch(few);
+                }
+                suggesting.has_fetched = true;
+                suggesting.is_advising = review.is_busy;
+                suggesting.advised = Some((scope, search));
+                self.library.follow_advice(Arc::new(advice));
+            }
+            Err(error) => {
+                // Asking the same again wouldn't help.
+                suggesting.is_advising = false;
+                suggesting.advised = Some((scope, search));
+                self.say(format!("{error:#}"), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Whether there's better advice to come.
+    pub fn is_still_looking(&self) -> bool {
+        self.suggesting.is_advising || self.is_unadvised()
+    }
+
     /// Shows what was found, unless the user has moved on.
     fn found(&mut self, found: anyhow::Result<Found>, cx: &mut Context<Self>) {
         self.suggesting.is_answering = false;
         let (_, part, _) = self.library.shown();
+        let found = match found {
+            Ok(Found::Advice(advice)) => return self.follow_advice(Ok(advice), cx),
+            Err(error) if page_of(&part).is_none() => return self.follow_advice(Err(error), cx),
+            found => found,
+        };
         let is_first = match page_of(&part) {
             Some(Page::CleanUp) => self.suggesting.review.is_none(),
-            Some(Page::Picks) => self.suggesting.is_choosing.is_none(),
             _ => self.suggesting.ideas.is_none(),
         };
         if !is_first && (self.suggesting.is_outdated || self.is_page_in_use()) {
@@ -374,21 +424,10 @@ impl Pica {
             (Ok(Found::Idea(idea)), Part::Idea(old, share)) if old.span == idea.span => {
                 self.turn_to(Part::Idea(Arc::new(idea), share));
             }
-            (Ok(Found::Picks(idea, is_busy)), Part::Idea(old, share)) if old.is_picks => {
-                let has_few = (1..=FEW).contains(&(idea.unseen as usize));
-                if !is_busy && has_few && !self.suggesting.has_fetched {
-                    self.suggesting.has_fetched = true;
-                    self.library.fetch(&idea.all);
-                }
-                self.suggesting.is_choosing = Some(is_busy);
-                let name = old.name.clone();
-                self.turn_to(Part::Idea(Arc::new(Idea { name, ..idea }), share));
-            }
             (Err(error), _) => {
                 // Asking the same again wouldn't help.
                 self.suggesting.review.get_or_insert_default().is_busy = false;
                 self.suggesting.ideas.get_or_insert_default().is_busy = false;
-                self.suggesting.is_choosing = Some(false);
                 self.say(format!("{error:#}"), cx);
             }
             _ => {}
@@ -447,6 +486,7 @@ impl Pica {
     pub fn next_suggestions(&mut self, by: isize, cx: &mut Context<Self>) {
         match self.idea() {
             _ if self.day_shown().is_some() => self.next_day(by, cx),
+            _ if self.auto().is_some() => self.other_share(cx),
             Some((idea, share)) => {
                 let shares = idea.shares();
                 let now = shares.iter().position(|own| *own == share).unwrap_or(0);
@@ -468,8 +508,6 @@ impl Pica {
     pub fn decline_ideas(&mut self, cx: &mut Context<Self>) {
         let open = self.idea();
         let ideas: Vec<Arc<Idea>> = match (&open, &self.view.part) {
-            // That was the user's idea.
-            (Some((idea, _)), _) if idea.is_picks => return,
             (Some((idea, _)), _) => vec![idea.clone()],
             (None, Part::Ideas(ideas)) => {
                 let grid = &self.stage.borrow().grid;
@@ -549,10 +587,6 @@ impl Pica {
                 ideas.is_none_or(|ideas| ideas.is_busy),
                 "There's no idea for an album here",
             ),
-            Page::Picks => (
-                suggesting.is_choosing != Some(false),
-                "There's nothing to pick here",
-            ),
             Page::Idea => (false, "No photos here"),
         };
         Some(if is_busy {
@@ -573,37 +607,9 @@ impl Pica {
         let (words, buttons) = match page {
             Page::CleanUp => self.clean_bar(cx),
             Page::Albums => self.ideas_bar(),
-            Page::Idea | Page::Picks => self.idea_bar(cx),
+            Page::Idea => self.idea_bar(cx),
         };
-        if words.is_empty() && buttons.is_empty() {
-            return None;
-        }
-        let words = words.into_iter().enumerate().map(|(at, words)| {
-            div()
-                .whitespace_nowrap()
-                .when(at > 0, |s| s.text_color(gpui::rgb(SECONDARY)))
-                .child(words)
-        });
-        Some(
-            overlay()
-                .bottom(px(10.0))
-                .left(px(10.0))
-                .right(px(10.0))
-                .flex()
-                .items_center()
-                .gap_3()
-                .occlude()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .flex()
-                        .gap_4()
-                        .children(words),
-                )
-                .children(buttons),
-        )
+        bar_of(words, buttons)
     }
 
     fn ideas_bar(&self) -> (Vec<String>, Vec<Stateful<Div>>) {
@@ -631,8 +637,6 @@ impl Pica {
         let mut words = Vec::new();
         if self.status.fetch.is_some() {
             buttons.push(self.stop_fetching(cx));
-        } else if idea.is_picks && self.suggesting.is_choosing != Some(false) {
-            words.push("Pica is still looking at these, so there may be better ones".into());
         } else if idea.unseen as usize > FEW {
             words.push(format!(
                 "Pica knows {} only by their dates",
@@ -643,29 +647,14 @@ impl Pica {
                 idea.map_or(Vec::new(), |(idea, _)| idea.all.clone())
             }));
         }
-        if !idea.is_picks {
-            buttons.push(
-                button("decline", "Not Interested")
-                    .on_click(cx.listener(|this, _, _, cx| this.decline_ideas(cx))),
-            );
-        }
         buttons.push(
-            chip("save idea", "Save as Album…", !idea.is_picks)
+            button("decline", "Not Interested")
+                .on_click(cx.listener(|this, _, _, cx| this.decline_ideas(cx))),
+        );
+        buttons.push(
+            chip("save idea", "Save as Album…", true)
                 .on_click(cx.listener(|this, _, _, cx| this.save_idea(cx))),
         );
-        if idea.is_picks && *now != Share::All && !idea.best.is_empty() {
-            match self.open_picks(idea, *now).count() as u32 {
-                0 => words.push("All of these are picked".into()),
-                open => buttons.push(
-                    chip(
-                        "pick these",
-                        format!("Pick These {}", text::thousands(open)),
-                        true,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.pick_suggested(cx))),
-                ),
-            }
-        }
         (words, buttons)
     }
 
@@ -696,9 +685,44 @@ impl Pica {
     }
 }
 
+/// A bar across the bottom of the photos: what there is to say, and to do.
+pub fn bar_of(words: Vec<String>, buttons: Vec<Stateful<Div>>) -> Option<Div> {
+    if words.is_empty() && buttons.is_empty() {
+        return None;
+    }
+    let words = words.into_iter().enumerate().map(|(at, words)| {
+        div()
+            .whitespace_nowrap()
+            .when(at > 0, |s| s.text_color(gpui::rgb(SECONDARY)))
+            .child(words)
+    });
+    Some(
+        overlay()
+            .bottom(px(10.0))
+            .left(px(10.0))
+            .right(px(10.0))
+            .flex()
+            .items_center()
+            .gap_3()
+            .occlude()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .flex()
+                    .gap_4()
+                    .children(words),
+            )
+            .children(buttons),
+    )
+}
+
 /// Between two questions.
 const FEWEST_REST: Duration = Duration::from_secs(1);
 const LONGEST_REST: Duration = Duration::from_secs(10);
+/// After the user has decided something.
+const SOON: Duration = Duration::from_millis(300);
 
 #[cfg(test)]
 mod tests {

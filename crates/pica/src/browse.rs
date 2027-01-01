@@ -181,11 +181,11 @@ impl Pica {
         };
         let scope = &self.suggesting.scope;
         let (part, show, name) = match (part, show) {
-            (Part::Idea(idea, _), _) if !idea.is_picks => {
+            (Part::Idea(..), _) => {
                 let name = "Suggested Albums".into();
                 (self.known_ideas(), Show::Albums(Kind::Album), name)
             }
-            (Part::Faulty(_) | Part::Ideas(_) | Part::Idea(..), _) => {
+            (Part::Faulty(_) | Part::Ideas(_), _) => {
                 let show = match scope.show {
                     Show::Photos => all,
                     show => show,

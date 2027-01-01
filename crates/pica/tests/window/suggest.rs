@@ -338,12 +338,12 @@ fn the_best_are_picked_once_the_user_says_so() {
     desk.after(suggest);
     assert_eq!(desk.decided(all), (0, 0));
     // The same key picks them, or the button. Many of these photos look alike.
-    desk.after(&format!("{suggest} {suggest} cmd-z escape {suggest}"));
+    desk.after(&format!("{suggest} {suggest} cmd-z"));
     assert_eq!(desk.decided(all), (0, 0));
     desk.after(&format!("{suggest} {suggest} {suggest}"));
     let best = desk.decided(all);
     assert!(best.0 == 0 && (10..=27).contains(&best.1), "{best:?}");
-    desk.after(&format!("{suggest} escape cmd-a u"));
+    desk.after("cmd-a u");
     assert_eq!(desk.decided(all), (0, 0));
     desk.after("click:60,313 click:1318,874");
     assert_eq!(desk.decided(all), best);
@@ -354,14 +354,120 @@ fn the_best_are_picked_once_the_user_says_so() {
     ));
     let (rejected, few) = desk.decided(all);
     assert!(rejected == 0 && (1..=3).contains(&few), "{few}");
-    desk.after(&format!("alt-p {suggest} cmd-a x"));
-    let (rejected, left) = desk.decided(all);
-    assert!(rejected > 0 && rejected + left == few, "{rejected} {left}");
-    // Rejects aren't among the best, and neither is one that's rejected there.
-    let one = "right left left left x escape wait:3";
-    desk.after(&format!("{suggest} {one} {suggest}"));
-    let before = rejected;
+    // One that's rejected there is gone, and another may be the best of what's left.
+    desk.after("cmd-a u");
+    desk.after(&format!("{suggest} home right x wait:1 {suggest}"));
     let (rejected, picked) = desk.decided(all);
-    assert_eq!(rejected, before + 1);
+    assert_eq!(rejected, 1);
     assert!((10..=27).contains(&picked), "{picked}");
+}
+
+/// Two shots of the same thing on each of three days, and another photo on a fourth.
+fn two_of_each(name: &str) -> Desk {
+    let (desk, photos) = Desk::empty(name);
+    for (day, shots) in [(1, 2), (2, 2), (3, 2), (4, 1)] {
+        for shot in 0..shots {
+            let name = format!("2026-04-0{day}_10-00-0{}_000.jpg", shot * 4);
+            scene(&photos.join(name), [60, 90, 200], day, shot * 9);
+        }
+    }
+    desk
+}
+
+#[test]
+fn what_pica_would_do_is_a_filter_in_every_view() {
+    let desk = two_of_each("auto-views");
+    let apart = format!("cmd-, {} enter", switch("stacks"));
+    let decides = |keys: &str, wanted| {
+        desk.after(&format!("{apart} {keys}"));
+        assert_eq!(desk.decided(7), wanted, "{keys}");
+        fs::remove_dir_all(desk.dir.join("library")).unwrap();
+    };
+    for view in ["", "v", "v v v"] {
+        decides(&format!("{view} alt-shift-x cmd-a x"), (3, 0));
+        decides(&format!("{view} alt-shift-p cmd-a p"), (0, 4));
+    }
+    // Once more, and it's off.
+    decides("alt-shift-p alt-shift-p cmd-a p", (0, 7));
+    // One of the two at a time, and no others with them.
+    decides("alt-shift-x alt-shift-p cmd-a p", (0, 4));
+    decides("alt-p alt-shift-x cmd-a x", (3, 0));
+    decides("alt-shift-x alt-p cmd-a x", (0, 0));
+}
+
+#[test]
+fn what_could_go_is_decided_one_by_one_or_at_once() {
+    let desk = two_of_each("auto-rejects");
+    let all = "cmd-shift-x cmd-shift-x";
+    // Those in stacks are shown, too.
+    desk.after("cmd-shift-x");
+    assert_eq!(desk.decided(7), (0, 0));
+    desk.after(all);
+    assert_eq!(desk.decided(7), (3, 0));
+    // They're no longer there, and come back.
+    let places = [278, 395, 512, 629].map(|x| (x, 97));
+    let shown = |picture: &RgbaImage| {
+        let there = places.map(|place| !near(at(picture, place), [26; 3]));
+        there.iter().filter(|there| **there).count()
+    };
+    assert_eq!(shown(&desk.after("cmd-shift-x")), 0);
+    desk.after(&format!("cmd-, {} enter cmd-a u", switch("stacks")));
+    assert_eq!(shown(&desk.after("cmd-shift-x")), 3);
+    assert_eq!(shown(&desk.after(&format!("{all} cmd-z"))), 3);
+    assert_eq!(desk.decided(7), (0, 0));
+    // One goes and one stays, which is never asked again.
+    let seen = desk.after("cmd-shift-x right left left left x k wait:1");
+    assert_eq!(shown(&seen), 1);
+    assert_eq!(desk.decided(7), (1, 0));
+    desk.after(all);
+    assert_eq!(desk.decided(7), (2, 0));
+}
+
+/// How much is drawn in the colors of a pick and of a reject.
+fn prompted(picture: &RgbaImage) -> (usize, usize) {
+    let spots = (40..840).flat_map(|y| (222..1380).map(move |x| (x, y)));
+    spots.fold((0, 0), |(picks, rejects), spot| {
+        let color = at(picture, spot);
+        let is_green = near(color, [0x34, 0xc7, 0x59]);
+        (
+            picks + usize::from(is_green),
+            rejects + usize::from(is_orange(color)),
+        )
+    })
+}
+
+#[test]
+fn a_photo_says_what_pica_would_do_with_it() {
+    let desk = two_of_each("prompts");
+    desk.after(&format!("v cmd-, {} enter", switch("stacks")));
+    // One that there's only one of, and two of the same.
+    let [single, worse, best] = [340, 628, 949].map(|x| format!("move:{x},180"));
+    let agree = |x: u32| format!("click:{x},268");
+    let seen = |steps: &str| prompted(&desk.after(steps));
+    assert_eq!(seen(&single), (0, 0));
+    let (picks, rejects) = seen(&worse);
+    assert!(picks == 0 && rejects > 1000, "{picks} {rejects}");
+    let (picks, rejects) = seen(&best);
+    assert!(picks > 1000 && rejects == 0, "{picks} {rejects}");
+    // Only as long as the mouse is there, or if it's the one that's selected.
+    assert_eq!(seen(&format!("{worse} move:800,800")), (0, 0));
+    let (picks, rejects) = seen(&format!("{worse} right right"));
+    assert!(picks + rejects > 50 && picks + rejects < 1000);
+
+    // Nothing happens before a click, and then only to this one.
+    assert_eq!(desk.decided(7), (0, 0));
+    desk.after(&format!("{best} {}", agree(949)));
+    assert_eq!(desk.decided(7), (0, 1));
+    desk.after(&format!("{worse} {}", agree(628)));
+    assert_eq!(desk.decided(7), (1, 1));
+    desk.after(&format!("{worse} {} cmd-a u", agree(628)));
+    // It can also stay, and then that isn't said again.
+    desk.after(&format!("{worse} {}", agree(725)));
+    assert_eq!((desk.decided(7), seen(&worse)), ((0, 0), (0, 0)));
+
+    // Without any of that.
+    fs::remove_dir_all(desk.dir.join("library")).unwrap();
+    let off = ["prompts", "stacks"].map(switch).join(" ");
+    desk.after(&format!("v cmd-, {off} enter"));
+    assert_eq!((seen(&best), seen("right right")), ((0, 0), (0, 0)));
 }

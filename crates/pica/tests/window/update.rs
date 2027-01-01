@@ -9,7 +9,7 @@ const NO: &str = "click:152,783";
 const UPDATE: &str = "click:175,783";
 const LATER: &str = "click:194,761";
 /// Looking for newer ones, in the settings of a copy that can be replaced.
-const SWITCH: &str = "cmd-, click:896,622 escape";
+const SWITCH: &str = "cmd-, click:896,651 escape";
 
 /// What the card is about.
 #[derive(Debug, PartialEq)]

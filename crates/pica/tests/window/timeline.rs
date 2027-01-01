@@ -153,7 +153,7 @@ fn a_timeline_can_leave_out_the_time_between_trips() {
     let again = desk.after("");
     assert!(seen(&again, 1).unwrap().middle().abs_diff(green.middle()) < 3);
     // The words in the toolbar do the same as the key.
-    let back = desk.after("click:808,19");
+    let back = desk.after("click:799,19");
     assert!(seen(&back, 1).unwrap().middle().abs_diff(before.middle()) < 3);
 }
 

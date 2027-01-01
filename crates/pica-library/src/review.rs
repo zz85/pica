@@ -160,6 +160,8 @@ pub struct Review {
 /// How far to go to find what could go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Search {
+    /// Nothing is looked at for it. What's known by now has to do.
+    Known,
     /// Photos that a camera took in the same second are compared. That leaves out
     /// nearly all, and most duplicates are among them. If no more than this are
     /// left after that, or somebody has asked for everything before, all are.
@@ -174,6 +176,7 @@ pub struct Scope {
     pub source: Option<i64>,
     pub part: Part,
     pub show: Show,
+    pub filter: Filter,
 }
 
 /// A photo and what's known about it.
@@ -767,14 +770,14 @@ fn why_extra(copy: &str, kept: &str) -> Vec<Why> {
 }
 
 impl Shared {
-    /// All photos in a scope, without a filter and with every shot of a stack. Of
-    /// several versions of a shot, only the best one is there.
+    /// All photos in a scope, with every shot of a stack. Of several versions of a
+    /// shot, only the best one is there.
     pub(crate) fn in_scope(&self, scope: &Scope) -> Result<View> {
         self.view_photos(&Wish {
             source: scope.source,
             part: scope.part.clone(),
             show: scope.show,
-            filter: Filter::default(),
+            filter: scope.filter,
             ..Wish::default()
         })
     }
@@ -879,6 +882,15 @@ impl Shared {
     /// Finds what could go of some photos, and begins to look at those that nobody
     /// has looked at yet, as far as the search goes.
     pub(crate) fn review(&self, scope: &Scope, search: Search) -> Result<Review> {
+        Ok(self.look_through(scope, search)?.1)
+    }
+
+    /// The same, with all photos there are and what's known about them, in no order.
+    pub(crate) fn look_through(
+        &self,
+        scope: &Scope,
+        search: Search,
+    ) -> Result<(Vec<Shot>, Review)> {
         let all = self.in_scope(scope)?.photos;
         let rejected = all.iter().copied();
         let rejected = rejected.filter(|photo| self.marks.get(*photo).flag() == Flag::Reject);
@@ -888,11 +900,11 @@ impl Shared {
         let photos: Vec<u32> = photos.filter(|photo| !videos.contains_key(photo)).collect();
         let mut is_thorough = search == Search::Everything || self.glances.is_thorough();
         // What's found out after this isn't in the answer.
-        let mut is_busy = match is_thorough {
+        let mut is_busy = match is_thorough && search != Search::Known {
             true => self.look_closer(&photos),
             false => self.stacks.is_busy() || self.glances.is_busy(),
         };
-        let (mut shots, papers) = self.shots(scope.source, &all)?;
+        let (shots, papers) = self.shots(scope.source, &all)?;
         let mounted: HashSet<i64> = {
             let online = self.online.read().unwrap();
             let mounted = online
@@ -903,10 +915,14 @@ impl Shared {
         let here = papers.iter();
         let here = here.filter(|paper| mounted.contains(&paper.volume));
         let copied = copied(&shots, &here.cloned().collect::<Vec<_>>());
-        shots.retain(|shot| !videos.contains_key(&shot.photo));
+        let is_video = |shot: &Shot| videos.contains_key(&shot.photo);
+        let (films, mut shots): (Vec<Shot>, Vec<Shot>) = shots.into_iter().partition(is_video);
         let (mut waiting, unseen) = self.unseen(&shots, &papers);
         let likely = same_time(&shots);
         let mut rest = 0;
+        if search == Search::Known && !is_thorough {
+            rest = std::mem::take(&mut waiting);
+        }
         if let Search::SameTime(few) = search
             && !is_thorough
         {
@@ -924,7 +940,7 @@ impl Shared {
         }
         let [doubles, similar, blurry, notes] = review(&shots, &self.glances.same());
         let reachable: HashSet<u32> = unseen.iter().copied().collect();
-        Ok(Review {
+        let review = Review {
             rejected: rejected.collect(),
             faulty: [copied, doubles, similar, blurry, notes].map(Arc::new),
             photos: all.len() as u32,
@@ -936,7 +952,9 @@ impl Shared {
                 .filter(|photo| reachable.contains(photo))
                 .collect(),
             unseen,
-        })
+        };
+        shots.extend(films);
+        Ok((shots, review))
     }
 }
 

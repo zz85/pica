@@ -32,6 +32,7 @@ pub enum Setting {
     FilmStrip,
     ScrollThrough,
     DockedInfo,
+    Prompts,
     /// Only where that's possible.
     Updates,
     /// Has a key of its own, so it isn't among the settings.
@@ -39,11 +40,12 @@ pub enum Setting {
 }
 
 impl Setting {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::EditAtOnce,
         Self::FilmStrip,
         Self::ScrollThrough,
         Self::DockedInfo,
+        Self::Prompts,
         Self::AllLooks,
         Self::AllSections,
         Self::Fisheye,
@@ -65,6 +67,7 @@ impl Setting {
             Self::FilmStrip => "film strip",
             Self::ScrollThrough => "scroll through",
             Self::DockedInfo => "docked info",
+            Self::Prompts => "prompts",
             Self::Updates => "updates",
             Self::Info => "info",
         }
@@ -81,6 +84,7 @@ impl Setting {
             Self::FilmStrip => "Show a strip of photos below an open one",
             Self::ScrollThrough => "Scroll through open photos",
             Self::DockedInfo => "Show Info above the histogram",
+            Self::Prompts => "Say on photos what Pica would pick or reject",
             Self::Updates => "Look for newer versions of Pica",
             Self::Info => "Show all about a photo",
         }
@@ -97,6 +101,7 @@ impl Setting {
             Self::FilmStrip => "Scroll over it to go past many. V shows or hides it.",
             Self::ScrollThrough => "Up and down goes to the next ones. Without this, it zooms.",
             Self::DockedInfo => "While editing, instead of over the photo. I shows or hides it.",
+            Self::Prompts => "While the mouse rests on one, or one is selected.",
             Self::Updates => "Once a day, at GitHub. It learns nothing about your photos.",
             Self::Info => "Where it is, and what's known about it there.",
         }
@@ -105,7 +110,7 @@ impl Setting {
     /// What it is until the user says otherwise.
     fn is_on_at_first(self) -> bool {
         use Setting::*;
-        matches!(self, Stacks | Fisheye | FilmStrip | ScrollThrough)
+        matches!(self, Stacks | Fisheye | FilmStrip | ScrollThrough | Prompts)
     }
 }
 
@@ -137,6 +142,7 @@ impl Pica {
             }
             Setting::AllSections => self.unfold_sections(),
             Setting::Stacks => self.fold_stacks(),
+            Setting::Prompts => self.follow_prompt(cx),
             Setting::Fisheye => self.bend_timeline(),
             Setting::Hidden => self.lock_hidden(cx),
             Setting::FilmStrip => self.stage.borrow_mut().film.go(on),
@@ -190,15 +196,20 @@ impl Pica {
     pub fn settings(&self, cx: &mut Context<Self>) -> Div {
         let mut all = Setting::ALL.to_vec();
         all.retain(|setting| *setting != Setting::Updates || self.updates.is_possible());
-        div()
-            .mx(px(-8.0))
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .children(all.into_iter().map(|setting| self.setting(setting, cx)))
-            .when(self.has(Setting::Stacks), |all| {
-                all.child(self.span_choices(cx))
-            })
+        // In a low window, they can be scrolled.
+        div().min_h_0().mx(px(-8.0)).flex().flex_col().child(
+            div()
+                .id("settings")
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .children(all.into_iter().map(|setting| self.setting(setting, cx)))
+                .when(self.has(Setting::Stacks), |all| {
+                    all.child(self.span_choices(cx))
+                }),
+        )
     }
 
     /// Belongs to the setting above it.
@@ -209,6 +220,7 @@ impl Pica {
                 .on_click(cx.listener(move |this, _, _, cx| this.set_stack_span(seconds, cx)))
         };
         div()
+            .flex_none()
             .px(px(8.0))
             .pb(px(8.0))
             .flex()
@@ -226,6 +238,7 @@ impl Pica {
     fn setting(&self, setting: Setting, cx: &mut Context<Self>) -> Stateful<Div> {
         div()
             .id(setting.name())
+            .flex_none()
             .p(px(8.0))
             .flex()
             .items_center()

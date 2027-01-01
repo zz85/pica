@@ -16,10 +16,10 @@ use gpui::{
 };
 use pica_edit::history::Change;
 use pica_grid::Bits;
-use pica_library::{Filter, Flag, Mark, Stack};
+use pica_library::{Auto, Filter, Flag, Mark, Stack};
 use std::time::Duration;
 
-const GREEN: u32 = 0x34c759;
+pub const GREEN: u32 = 0x34c759;
 const EMPTY: u32 = 0x5a5a5a;
 
 /// What to do when a star is clicked.
@@ -68,7 +68,7 @@ impl Pica {
         let set = changes.iter().map(|c| (c.photo, c.after)).collect();
         self.editing.history.push(Step::Marks(changes));
         self.library.set_marks(set);
-        self.weigh_again();
+        self.weigh_again(cx);
         self.count_highlights();
         cx.notify();
     }
@@ -392,6 +392,7 @@ impl Pica {
     pub fn show_flag(&mut self, flag: Flag, cx: &mut Context<Self>) {
         self.change_filter(cx, |filter| {
             filter.flag = (filter.flag != Some(flag)).then_some(flag);
+            filter.auto = None;
         });
     }
 
@@ -450,13 +451,38 @@ impl Pica {
             )
     }
 
-    /// Chooses which photos are shown.
-    pub fn filter_bar(&self, stars: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Chooses which photos are shown. What needs most room can be left out.
+    pub fn filter_bar(
+        &self,
+        (autos, stars): (bool, bool),
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let filter = self.library.filter();
         let flag = |id: &'static str, label: &'static str, flag: Flag| {
             part(id, label, filter.flag == Some(flag))
                 .on_click(cx.listener(move |this, _, _, cx| this.show_flag(flag, cx)))
         };
+        let auto = |id: &'static str, label: &'static str, auto: Auto, on: bool| {
+            part(id, label, on).on_click(cx.listener(move |this, _, _, cx| {
+                this.show_auto(auto, cx);
+            }))
+        };
+        let autos = autos.then(|| {
+            let is_picks = matches!(filter.auto, Some(Auto::Best | Auto::Each));
+            let is_rejects = filter.auto == Some(Auto::Rejects);
+            div()
+                .flex()
+                .rounded_md()
+                .border_1()
+                .border_color(rgb(BORDER))
+                .child(auto("auto picks", "Auto Picks", Auto::Best, is_picks))
+                .child(auto(
+                    "auto rejects",
+                    "Auto Rejects",
+                    Auto::Rejects,
+                    is_rejects,
+                ))
+        });
         div()
             .flex()
             .flex_none()
@@ -488,6 +514,7 @@ impl Pica {
                             .on_click(cx.listener(|this, _, _, cx| this.show_edited(cx))),
                     ),
             )
+            .children(autos)
             .when(self.places().len() > 1, |bar| {
                 bar.child(
                     part("where", "Where", by_place(&filter))

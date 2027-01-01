@@ -41,7 +41,8 @@ export CARGO_TARGET_DIR=/tmp/pica-hidden CARGO_BUILD_BUILD_DIR=$PWD/target
 cargo run --release --features shot --bin pica -- test-photos --library /tmp/pica-try --shot /tmp/pica.png --press "right enter e"
 
 # With pretend cloud libraries, which are folders (see crates/pica-cloud/src/pretend.rs).
-# Runs with --shot never connect to real ones. With --today 2026-03-04, it's that day
+# Runs with --shot never connect to real ones. With --today 2026-03-04, it's that day,
+# and --window 1000x560 makes it the smallest window there can be
 cargo run --release --features shot --bin pica -- --library /tmp/pica-try --cloud amazon=/tmp/some-folder --shot /tmp/pica.png
 
 # Speed. The first makes a library of 1,048,576 photos (5.4 GB); add a number for fewer.

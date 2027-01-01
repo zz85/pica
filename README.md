@@ -84,12 +84,14 @@ Cloud libraries appear in the sidebar with their albums, people, places and favo
 | Option with those keys, or `E` | Show only photos like that. Option-`0` shows all |
 | `C` | Compare the selected photos, or similar shots |
 | `⇧X` | Clean Up: what could go of the photos on screen. Each says why, such as Blurry, Smaller or Extra copy, and what stays instead says why, too. Open one for all of it, and `C` shows it next to what it was compared with. There, `⇧X` selects the next group, and then rejects what's marked in it |
-| `K`, Cmd-`⇧X` | In Clean Up: these stay and are never suggested again, or reject all that's suggested |
-| Cmd-`⇧P` | Auto Picks: the best of the photos on screen, or of those that are selected. There, it picks them |
+| `⌥⇧P`, `⌥⇧X` | Auto Picks and Auto Rejects: show only what Pica would pick or reject, in any view, or everything again. They follow each of your decisions |
+| Cmd-`⇧P`, Cmd-`⇧X` | The same, or only of the selected photos. Pressed again, it picks or rejects all of them. In Clean Up, Cmd-`⇧X` rejects all that's suggested |
+| Mouse on a photo | If Pica would pick or reject it, it says so and why. A click on that agrees, and **Keep** says no. It's also there on the one that's selected. The settings can turn it off |
+| `K` | In Clean Up and Auto Rejects: these stay and are never suggested again |
 | `⇧B` | Suggested albums. `B` saves one, `⌫` says no to it |
-| `L` | In Clean Up: look at everything, and not only at photos taken at the same time |
+| `L` | In Clean Up and Auto Rejects: look at everything, and not only at photos taken at the same time |
 | `⇧T` | On This Day: what was taken on today's date in the years before. `Tab` and `⇧Tab` go to the next and the previous day that has something |
-| `Tab` | The next list in Clean Up. In a suggested album or Auto Picks: the best photos, one of each thing, or all of them. `⇧` goes the other way |
+| `Tab` | The next list in Clean Up. In Auto Picks: the best photos, or one of each thing. In a suggested album: these, or all of them. `⇧` goes the other way |
 | `E` | Adjustments |
 | `A` | Auto |
 | `R`, `[` `]`, `M` | Crop, rotate, mirror |

@@ -1,15 +1,16 @@
 //! Suggests albums: trips, busy days, and the best of each year, already narrowed
-//! down to the photos worth looking at again. Does the same for any photos that the
-//! user wants to pick from.
+//! down to the photos worth looking at again. [`crate::advice`] chooses what to pick
+//! in the same way.
 //!
 //! What belongs together comes from [`crate::events`]. An idea is only that until
-//! the user makes an album of it, or picks its photos.
+//! the user makes an album of it.
 
 use crate::{
     dates,
     glance::Glance,
     library::Shared,
     marks::Flag,
+    photo_set::PhotoSet,
     review::{Scope, Shot},
     view::Event,
 };
@@ -32,20 +33,10 @@ pub struct Idea {
     pub each: Vec<u32>,
     /// The best of all.
     pub cover: u32,
-    /// All that aren't blurry, or notes. For picks, those too.
+    /// All that aren't blurry, or notes.
     pub all: Vec<u32>,
     /// How many of all nobody has looked at yet, so they may not deserve it.
     pub unseen: u32,
-    /// The user asked which of all to pick. It isn't about an album.
-    pub is_picks: bool,
-}
-
-/// Photos to pick from. If there are none, that's all of a scope.
-#[derive(Clone, Debug, Default)]
-pub struct Given {
-    pub photos: Vec<u32>,
-    /// Those that stand for their stacks.
-    pub folded: Vec<u32>,
 }
 
 /// How many of an idea's photos.
@@ -154,9 +145,9 @@ pub(crate) fn ideas(
         let by_hour = |shot: &Shot| shot.taken.div_euclid(3_600_000);
         let good = good(shots);
         let want = want(good.len()).min(LARGEST);
-        let (best, each) = match days {
-            1 => choose(&good, by_hour, want, false),
-            _ => choose(&good, by_day, want, false),
+        let Chosen { best, each, .. } = match days {
+            1 => choose(&good, score, by_hour, want, false),
+            _ => choose(&good, score, by_day, want, false),
         };
         let idea = Idea {
             name: name.or(event.near.clone()).unwrap_or_default(),
@@ -166,7 +157,6 @@ pub(crate) fn ideas(
             span,
             best,
             each,
-            is_picks: false,
         };
         if idea.best.len() < FEWEST {
             continue;
@@ -188,7 +178,8 @@ pub(crate) fn ideas(
         let begin = |year: i16| dates::millis(jiff::civil::date(year, 1, 1).at(0, 0, 0, 0));
         // Weeks, so that one trip isn't all of it.
         let by_week = |shot: &Shot| dates::day(shot.taken) as i64 / 7;
-        let (best, each) = choose(&good, by_week, want(good.len()).min(LARGEST), false);
+        let want = want(good.len()).min(LARGEST);
+        let Chosen { best, each, .. } = choose(&good, score, by_week, want, false);
         let idea = Idea {
             name: format!("Best of {year}"),
             cover: cover(&good),
@@ -197,7 +188,6 @@ pub(crate) fn ideas(
             each,
             unseen: unseen(&good),
             all: good.iter().map(|shot| shot.photo).collect(),
-            is_picks: false,
         };
         let mut there: HashMap<usize, usize> = HashMap::new();
         for event in idea.best.iter().filter_map(|photo| in_events.get(photo)) {
@@ -224,12 +214,12 @@ fn is_same(one: (i64, i64), other: (i64, i64)) -> bool {
     both >= 0 && both * 2 >= all
 }
 
-fn unseen(shots: &[&Shot]) -> u32 {
+pub(crate) fn unseen(shots: &[&Shot]) -> u32 {
     shots.iter().filter(|shot| shot.glance.is_none()).count() as u32
 }
 
 /// Leaves out what nobody would put in an album.
-fn good(shots: &[Shot]) -> Vec<&Shot> {
+pub(crate) fn good(shots: &[Shot]) -> Vec<&Shot> {
     let good = |shot: &&Shot| {
         shot.mark.flag() != Flag::Reject && (shot.is_liked() || !shot.is_empty() && !shot.is_note())
     };
@@ -258,19 +248,60 @@ fn want(shots: usize) -> usize {
     (4.0 * (shots as f64).sqrt()) as usize
 }
 
-/// The best photos of some, given from new to old, and one of each thing. The best
-/// are `want` of those, with some of every part of the time, going by a number that's
-/// the same for all photos in one. What the user has picked can stay in any case.
+/// Which photos to choose of some, from new to old.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Chosen {
+    /// The best, with some of every part of the time.
+    pub best: Vec<u32>,
+    /// One of each thing.
+    pub each: Vec<u32>,
+    /// How many photos there are of each of these things.
+    pub alike: Vec<u32>,
+}
+
+/// Chooses the best of any photos, given from new to old, without some that could go.
+/// What the user has picked is among them.
+pub(crate) fn picks(shots: &[&Shot], rejects: &PhotoSet) -> Chosen {
+    let could_go = |photo: u32| rejects.contains(photo);
+    let score = |shot: &Shot| score(shot) - if could_go(shot.photo) { 100.0 } else { 0.0 };
+    let want = want(shots.iter().filter(|shot| !could_go(shot.photo)).count());
+    let all = choose(shots, score, by_time(shots), want, true);
+    // They count for what there's a better one of, but there may be none nearby.
+    let each = all.each.into_iter().zip(all.alike);
+    let (each, alike) = each.filter(|own| !could_go(own.0)).unzip();
+    let best = all.best.into_iter().filter(|photo| !could_go(*photo));
+    Chosen {
+        best: best.collect(),
+        each,
+        alike,
+    }
+}
+
+/// Divides the time that photos were taken in: a day into hours, a trip into days, and
+/// anything longer into weeks.
+fn by_time(shots: &[&Shot]) -> impl Fn(&Shot) -> i64 + use<> {
+    let days: HashSet<i32> = shots.iter().map(|shot| dates::day(shot.taken)).collect();
+    move |shot| match days.len() {
+        1 => shot.taken.div_euclid(3_600_000),
+        2..=60 => dates::day(shot.taken) as i64,
+        _ => dates::day(shot.taken) as i64 / 7,
+    }
+}
+
+/// Chooses `want` photos of some, given from new to old, by how good each is. A part of the time has the
+/// same number for all photos in it. What the user has picked can stay in any case.
 fn choose(
     shots: &[&Shot],
+    score: impl Fn(&Shot) -> f32,
     part: impl Fn(&Shot) -> i64,
     want: usize,
     keeps_picks: bool,
-) -> (Vec<u32>, Vec<u32>) {
+) -> Chosen {
     let mut order: Vec<usize> = (0..shots.len()).collect();
     order.sort_by(|a, b| score(shots[*b]).total_cmp(&score(shots[*a])).then(a.cmp(b)));
     // From the best to the worst, each keeps others of the same thing out.
     let mut is_in = vec![false; shots.len()];
+    let mut alike = vec![1u32; shots.len()];
     for at in order.iter().copied() {
         let shot = shots[at];
         let is_alike = |other: usize| {
@@ -287,13 +318,13 @@ fn choose(
             .rev()
             .take_while(near)
             .chain((at + 1..shots.len()).take_while(near));
-        is_in[at] = !around.any(|other| is_in[other] && is_alike(other));
+        match around.find(|other| is_in[*other] && is_alike(*other)) {
+            Some(better) => alike[better] += 1,
+            None => is_in[at] = true,
+        }
     }
     let photo = |at: usize| shots[at].photo;
-    let each: Vec<u32> = (0..shots.len())
-        .filter(|at| is_in[*at])
-        .map(photo)
-        .collect();
+    let each: Vec<usize> = (0..shots.len()).filter(|at| is_in[*at]).collect();
     let stays = |at: usize| keeps_picks && shots[at].mark.flag() == Flag::Pick;
     let mut parts: HashMap<i64, Vec<usize>> = HashMap::new();
     for at in order.into_iter().filter(|at| is_in[*at]) {
@@ -321,7 +352,11 @@ fn choose(
     }
     let mut chosen: Vec<usize> = parts.into_iter().flat_map(|(_, photos)| photos).collect();
     chosen.sort_unstable();
-    (chosen.into_iter().map(photo).collect(), each)
+    Chosen {
+        best: chosen.into_iter().map(photo).collect(),
+        alike: each.iter().map(|at| alike[*at]).collect(),
+        each: each.into_iter().map(photo).collect(),
+    }
 }
 
 impl Shared {
@@ -349,61 +384,16 @@ impl Shared {
         let (mut shots, _) = self.shots(Some(crate::EVERYTHING), &idea.all)?;
         shots.sort_by_key(|shot| std::cmp::Reverse((shot.taken, shot.photo)));
         let good = good(&shots);
-        let days: HashSet<i32> = good.iter().map(|shot| dates::day(shot.taken)).collect();
-        let part = |shot: &Shot| match days.len() {
-            1 => shot.taken.div_euclid(3_600_000),
-            2..=60 => dates::day(shot.taken) as i64,
-            _ => dates::day(shot.taken) as i64 / 7,
-        };
-        let want = match idea.is_picks {
-            true => want(good.len()),
-            false => want(good.len()).min(LARGEST),
-        };
-        let (best, each) = choose(&good, part, want, idea.is_picks);
+        let want = want(good.len()).min(LARGEST);
+        let Chosen { best, each, .. } = choose(&good, score, by_time(&good), want, false);
         Ok(Idea {
             cover: cover(&good),
             best,
             each,
             unseen: unseen(&good),
-            all: match idea.is_picks {
-                true => shots.iter().map(|shot| shot.photo).collect(),
-                false => good.iter().map(|shot| shot.photo).collect(),
-            },
+            all: good.iter().map(|shot| shot.photo).collect(),
             ..idea.clone()
         })
-    }
-
-    /// Chooses which photos to pick. Begins to look at those that nobody has looked at
-    /// yet, and returns whether that will take a moment.
-    pub(crate) fn picks(&self, scope: &Scope, given: &Given) -> Result<(Idea, bool)> {
-        let all = match given.photos.is_empty() {
-            true => self.in_scope(scope)?.photos.to_vec(),
-            false => self.with_stacks(given),
-        };
-        let is_busy = self.look_closer(&all);
-        let idea = Idea {
-            all,
-            is_picks: true,
-            ..Idea::default()
-        };
-        Ok((self.choose_again(&idea)?, is_busy))
-    }
-
-    /// Photos together with the others of their stacks, unless those are hidden.
-    fn with_stacks(&self, given: &Given) -> Vec<u32> {
-        let stacks = self.stacks.all();
-        let stack = |photo: &u32| stacks.get(*photo as usize).copied().flatten();
-        let folded: HashSet<_> = given.folded.iter().filter_map(stack).collect();
-        let columns = self.columns.read().unwrap();
-        let others = (0..).zip(stacks.iter()).filter(|(photo, stack)| {
-            let is_shown = columns.shown.get(*photo as usize).copied().unwrap_or(false);
-            is_shown && stack.is_some_and(|stack| folded.contains(&stack))
-        });
-        let mut all: Vec<u32> = others.map(|(photo, _)| photo).collect();
-        all.extend(&given.photos);
-        all.sort_unstable();
-        all.dedup();
-        all
     }
 }
 
@@ -557,15 +547,17 @@ mod tests {
             })
             .collect();
         let good: Vec<&Shot> = shots.iter().collect();
-        let (chosen, each) = choose(&good, |_| 0, 30, false);
-        assert_eq!(chosen.len(), 10);
-        assert_eq!(chosen, each);
-        assert!(chosen.iter().all(|photo| photo % 3 == 2), "{chosen:?}");
+        let chosen = choose(&good, score, |_| 0, 30, false);
+        assert_eq!((chosen.best.len(), &chosen.best), (10, &chosen.each));
+        let is_best = |photo: &u32| photo % 3 == 2;
+        assert!(chosen.best.iter().all(is_best), "{chosen:?}");
+        assert_eq!(chosen.alike, [3; 10]);
         // The same again an hour later is something else.
         let mut shots = shots;
         shots.push(shot(30, 100 * MINUTE, 0.0, 10));
         let good: Vec<&Shot> = shots.iter().collect();
-        assert_eq!(choose(&good, |_| 0, 30, false).1.len(), 11);
+        let again = choose(&good, score, |_| 0, 30, false);
+        assert_eq!((again.each.len(), again.alike[10]), (11, 1));
     }
 
     #[test]
@@ -577,10 +569,10 @@ mod tests {
         }
         let good: Vec<&Shot> = shots.iter().collect();
         let day = |shot: &Shot| dates::day(shot.taken) as i64;
-        let (best, each) = choose(&good, day, 30, true);
-        assert_eq!((best, each.len()), (picked, 60));
+        let chosen = choose(&good, score, day, 30, true);
+        assert_eq!((chosen.best, chosen.each.len()), (picked, 60));
         // For an album, there would be too many.
-        assert_eq!(choose(&good, day, 30, false).0.len(), 30);
+        assert_eq!(choose(&good, score, day, 30, false).best.len(), 30);
     }
 
     #[test]

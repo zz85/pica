@@ -7,7 +7,7 @@ use crate::{
     window::{ACCENT, BORDER, HOVER, PANEL, Pica, SECONDARY, button},
 };
 use gpui::{AnyElement, Context, Div, SharedString, Stateful, div, prelude::*, px, relative, rgb};
-use pica_library::{EVERYTHING, Part, Progress, Source};
+use pica_library::{Auto, EVERYTHING, Part, Progress, Source};
 
 impl Pica {
     pub fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -70,6 +70,7 @@ impl Pica {
                         |list| {
                             let page = suggest::page_of(&self.view.part);
                             let is_idea = matches!(page, Some(Page::Albums | Page::Idea));
+                            let is_picks = matches!(self.auto(), Some(Auto::Best | Auto::Each));
                             let count = Some(self.yearly.count()).filter(|count| *count > 0);
                             let is_day = matches!(self.view.part, Part::OnDay(_));
                             let quiet = rgb(if is_day { 0xffffff } else { SECONDARY });
@@ -92,14 +93,11 @@ impl Pica {
                                             }
                                         })),
                                 )
-                                .child(
-                                    row("auto picks", "Auto Picks", page == Some(Page::Picks))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            if this.page() != Some(Page::Picks) {
-                                                this.auto_pick(cx);
-                                            }
-                                        })),
-                                )
+                                .child(row("auto picks", "Auto Picks", is_picks).on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.show_auto(Auto::Best, cx);
+                                    }),
+                                ))
                                 .child(row("ideas", "Albums", is_idea).on_click(
                                     cx.listener(|this, _, _, cx| this.suggest_albums(cx)),
                                 ))

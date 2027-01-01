@@ -1,7 +1,7 @@
 //! Which photos to show, and in what order.
 
 use crate::{
-    Filter, Mark,
+    Advice, Filter, Mark,
     catalog::Source,
     dates,
     events::{self, Group, Name},
@@ -60,7 +60,7 @@ pub enum Part {
     Faulty(Arc<Faulty>),
     /// Albums there could be, with [`Show::Albums`].
     Ideas(Arc<[Arc<Idea>]>),
-    /// One of those, or what to pick, with only the best photos or more of them.
+    /// One of those, with only the best photos or more of them.
     Idea(Arc<Idea>, Share),
 }
 
@@ -83,13 +83,16 @@ pub struct Folder {
 }
 
 impl Part {
+    /// Whether it's something that Pica suggests, so that there's no point in asking
+    /// what it thinks of these.
+    pub fn is_suggested(&self) -> bool {
+        matches!(self, Self::Faulty(_) | Self::Ideas(_) | Self::Idea(..))
+    }
+
     /// Whether its photos were chosen one by one, so that none of them can stand
     /// for others.
     pub(crate) fn is_chosen(&self) -> bool {
-        matches!(
-            self,
-            Self::Faulty(_) | Self::Ideas(_) | Self::Idea(..) | Self::Tray(_)
-        )
+        self.is_suggested() || matches!(self, Self::Tray(_))
     }
 }
 
@@ -201,6 +204,8 @@ pub struct View {
     pub name: Option<String>,
     /// Which of its photos are shown.
     pub filter: Filter,
+    /// What that went by, if it's about what Pica would pick or reject.
+    pub advice: Option<Arc<Advice>>,
     pub show: Show,
     pub oldest_first: bool,
     /// How many there are without the filter.
@@ -263,6 +268,9 @@ pub struct Shots {
     /// Which of these are only a guess, in order.
     pub guessed: Vec<u32>,
     pub marks: Vec<Mark>,
+    /// Whether each is what Pica would pick or reject, if that matters. Empty if it
+    /// doesn't.
+    pub advised: Vec<bool>,
     /// Where each is, or another version of it.
     pub places: Vec<u64>,
     /// Photos with the same number belong to one stack. None if it's alone.
@@ -386,7 +394,11 @@ impl View {
             .marks
             .iter()
             .zip(&shots.places)
-            .map(|(mark, places)| wish.filter.accepts(*mark, *places))
+            .enumerate()
+            .map(|(at, (mark, places))| {
+                let is_advised = shots.advised.get(at).copied().unwrap_or(true);
+                is_advised && wish.filter.accepts(*mark, *places)
+            })
             .collect();
         let piles = match wish.fold {
             true => Piles::new(shots, &shown, &wish.unfolded),
@@ -511,6 +523,7 @@ impl View {
             part: wish.part.clone(),
             name: None,
             filter: wish.filter,
+            advice: None,
             show: wish.show,
             oldest_first,
             all,
@@ -600,6 +613,7 @@ impl View {
             part: wish.part.clone(),
             name: None,
             filter: wish.filter,
+            advice: None,
             show: wish.show,
             oldest_first,
             all: albums.len() as u32,
@@ -684,6 +698,7 @@ mod tests {
             spots: Vec::new(),
             guessed: Vec::new(),
             marks: vec![Mark::default(); count],
+            advised: Vec::new(),
             places: vec![1; count],
             stacks: vec![None; count],
             looks: vec![Looks::Unknown; count],

@@ -2,7 +2,7 @@
 
 use crate::{views::Arrangement, window::*};
 use gpui::{KeyBinding, Menu, MenuItem};
-use pica_library::Flag;
+use pica_library::{Auto, Flag};
 
 /// Keys work in the places named last: the grid, an open photo, or anywhere
 /// that nothing is being typed or asked.
@@ -263,6 +263,8 @@ pub fn keys() -> Vec<KeyBinding> {
             // The keys for judging photos show only those like that.
             "alt-p" ShowOnly(Flag::Pick);
             "alt-x" ShowOnly(Flag::Reject);
+            "alt-shift-p" ShowAuto(Auto::Best);
+            "alt-shift-x" ShowAuto(Auto::Rejects);
             "alt-u" ShowOnly(Flag::Undecided);
             "alt-e" ShowEdited;
             "alt-0" ShowAll;
@@ -339,7 +341,7 @@ pub fn menus() -> Vec<Menu> {
             ])),
             MenuItem::action("Move Rejected to Trash…", TrashRejected),
             MenuItem::submenu(Menu::new("Suggestions").items([
-                MenuItem::action("Pick What's Suggested", AutoPick),
+                MenuItem::action("Pick All That's Suggested", AutoPick),
                 MenuItem::action("Reject What's Suggested in This Group", CleanUp),
                 MenuItem::action("Reject All That's Suggested", RejectAll),
                 MenuItem::action("Keep, and Never Suggest Again", KeepSuggested),
@@ -423,6 +425,8 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Only Undecided", ShowOnly(Flag::Undecided)),
             MenuItem::action("Only Rejects", ShowOnly(Flag::Reject)),
             MenuItem::action("Only Edited", ShowEdited),
+            MenuItem::action("Auto Picks", ShowAuto(Auto::Best)),
+            MenuItem::action("Auto Rejects", ShowAuto(Auto::Rejects)),
             MenuItem::action("Only in Some Places…", Places),
             MenuItem::submenu(Menu::new("At Least").items([
                 MenuItem::action("★", ShowStars(1)),
@@ -450,7 +454,6 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Compare Photos", ComparePhotos),
             MenuItem::separator(),
             MenuItem::action("Clean Up", CleanUp),
-            MenuItem::action("Auto Picks", AutoPick),
             MenuItem::action("Suggested Albums", SuggestAlbums),
             MenuItem::separator(),
             MenuItem::action("Newest", First),

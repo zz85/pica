@@ -12,7 +12,7 @@ use crate::{
 };
 use gpui::{AppContext as _, Context, Div, IntoElement, Stateful, div, prelude::*, px, rgb};
 use pica_grid::Bits;
-use pica_library::{Change, Fault, Faulty, Flag, Mark, Part, Review, Show, View};
+use pica_library::{Auto, Change, Fault, Faulty, Flag, Mark, Part, Review, Show, View};
 use std::{ops::Range, sync::Arc};
 
 /// What a kind of suggestion is called, and what it's about.
@@ -74,6 +74,10 @@ impl Pica {
 
     /// Goes through everything, and not only through what was taken at the same time.
     pub fn look_at_everything(&mut self, cx: &mut Context<Self>) {
+        if self.auto() == Some(Auto::Rejects) {
+            self.suggesting.is_thorough = true;
+            return self.follow_suggestions(cx);
+        }
         let review = self.suggesting.review.as_mut();
         if let Some(review) = review.filter(|review| !review.is_thorough) {
             // There's more to come from now on.
@@ -221,8 +225,12 @@ impl Pica {
         self.next_group(cx);
     }
 
-    /// Rejects all that's suggested on this page.
+    /// Rejects all that's suggested on this page. Anywhere else, that's what Pica would
+    /// reject of the photos there.
     pub fn reject_all(&mut self, cx: &mut Context<Self>) {
+        if self.page() != Some(Page::CleanUp) {
+            return self.follow_auto(Auto::Rejects, cx);
+        }
         let faulty = self.faulty().filter(|f| f.fault != Fault::Copied);
         if faulty.is_none() {
             return;
@@ -243,6 +251,9 @@ impl Pica {
     /// Keeps the selected photos, or all of their group if none of them could go.
     /// They are never suggested again.
     pub fn keep_suggested(&mut self, cx: &mut Context<Self>) {
+        if self.page() != Some(Page::CleanUp) {
+            return self.keep_advised(cx);
+        }
         let Some(before) = self.faulty().filter(|f| f.fault != Fault::Copied).cloned() else {
             return;
         };
@@ -271,8 +282,7 @@ impl Pica {
         self.say(format!("{count} {stay}. ⌘Z undoes that"), cx);
         self.editing.history.push(Step::Spare {
             photos,
-            before,
-            after,
+            page: Some((before, after)),
         });
     }
 
@@ -445,31 +455,7 @@ impl Pica {
             words.push(about(faulty.fault).1.into());
         }
         words.extend(self.blind_spot(review));
-        let mut buttons = Vec::new();
-        if !review.is_thorough && !review.is_busy {
-            buttons.push(
-                button("everything", "Look at Everything")
-                    .on_click(cx.listener(|this, _, _, cx| this.look_at_everything(cx))),
-            );
-        }
-        if self.status.fetch.is_some() {
-            buttons.push(self.stop_fetching(cx));
-        } else if !review.unseen.is_empty() {
-            let (likely, all) = (review.likely.len() as u32, review.unseen.len() as u32);
-            if likely > 0 && likely < all {
-                let what = "Look at Likely Duplicates";
-                buttons.push(self.fetch_button(what, likely, cx, |this| {
-                    let review = this.suggesting.review.as_ref();
-                    review.map_or(Vec::new(), |review| review.likely.clone())
-                }));
-            }
-            if review.is_thorough {
-                buttons.push(self.fetch_button("Look at All", all, cx, |this| {
-                    let review = this.suggesting.review.as_ref();
-                    review.map_or(Vec::new(), |review| review.unseen.clone())
-                }));
-            }
-        }
+        let mut buttons = self.look_buttons(review, cx);
         let trash = |label: String| {
             button("trash them", label)
                 .on_click(cx.listener(|this, _, _, cx| this.trash_unwanted(cx)))
@@ -498,8 +484,44 @@ impl Pica {
         (words, buttons)
     }
 
+    /// What the latest suggestions are made of.
+    fn review(&self) -> Option<&Review> {
+        let advice = self.view.advice.as_ref().map(|advice| &advice.review);
+        advice.or(self.suggesting.review.as_ref())
+    }
+
+    /// Buttons to find out more about the photos that this is about.
+    pub fn look_buttons(&self, review: &Review, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let mut buttons = Vec::new();
+        if !review.is_thorough && !review.is_busy {
+            buttons.push(
+                button("everything", "Look at Everything")
+                    .on_click(cx.listener(|this, _, _, cx| this.look_at_everything(cx))),
+            );
+        }
+        if self.status.fetch.is_some() {
+            buttons.push(self.stop_fetching(cx));
+        } else if !review.unseen.is_empty() {
+            let (likely, all) = (review.likely.len() as u32, review.unseen.len() as u32);
+            if likely > 0 && likely < all {
+                let what = "Look at Likely Duplicates";
+                buttons.push(self.fetch_button(what, likely, cx, |this| {
+                    let review = this.review();
+                    review.map_or(Vec::new(), |review| review.likely.clone())
+                }));
+            }
+            if review.is_thorough {
+                buttons.push(self.fetch_button("Look at All", all, cx, |this| {
+                    let review = this.review();
+                    review.map_or(Vec::new(), |review| review.unseen.clone())
+                }));
+            }
+        }
+        buttons
+    }
+
     /// What Pica can't tell yet.
-    fn blind_spot(&self, review: &Review) -> Option<String> {
+    pub fn blind_spot(&self, review: &Review) -> Option<String> {
         let unseen = review.unseen.len() as u32;
         if self.status.fetch.is_some() || review.is_busy {
             return Some("Still looking".into());

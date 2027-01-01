@@ -8,15 +8,25 @@ use crate::{
 };
 use gpui::{Context, FontWeight, IntoElement, div, prelude::*, px, rgb};
 use pica_grid::{Remark, Remarks};
-use pica_library::{Fault, Flag, Part, Verdict, Why};
+use pica_library::{Auto, Fault, Flag, Part, Verdict, View, Why};
 use std::sync::Arc;
 
 /// The color of the mark on photos that could go.
-const DOUBTFUL: u32 = 0xff9f0a;
+pub const DOUBTFUL: u32 = 0xff9f0a;
 
-/// What to write on the photos of a page.
-pub fn remarks(part: &Part) -> Option<Remarks> {
-    let Part::Faulty(faulty) = part else {
+/// What to write on the photos of a page, or on those that Pica would reject.
+pub fn remarks(view: &View) -> Option<Remarks> {
+    if let (Some(Auto::Rejects), Some(advice)) = (view.filter.auto, &view.advice) {
+        let advice = advice.clone();
+        return Some(Arc::new(move |photo| {
+            let (_, verdict) = advice.reject(photo)?;
+            Some(Remark {
+                words: in_short(verdict),
+                stays: false,
+            })
+        }));
+    }
+    let Part::Faulty(faulty) = &view.part else {
         return None;
     };
     let faulty = faulty.clone();
@@ -29,7 +39,7 @@ pub fn remarks(part: &Part) -> Option<Remarks> {
 }
 
 /// The most important reason.
-fn in_short(verdict: &Verdict) -> &'static str {
+pub fn in_short(verdict: &Verdict) -> &'static str {
     let Some(why) = verdict.why.first() else {
         return "";
     };
@@ -228,7 +238,7 @@ fn copied(why: &[Why]) -> String {
 impl Pica {
     /// The same as in the grid, on one of several photos that are compared.
     pub fn short_why(&self, photo: u32) -> Option<impl IntoElement + use<>> {
-        let Remark { words, stays } = remarks(&self.view.part)?(photo)?;
+        let Remark { words, stays } = remarks(&self.view)?(photo)?;
         let is_rejected = self.library.marks().get(photo).flag() == Flag::Reject;
         let color = if stays { 0xffffff } else { DOUBTFUL };
         let words = overlay().left(px(8.0)).top(px(8.0)).child(words);
@@ -238,15 +248,16 @@ impl Pica {
     /// Says why the open photo could go, or why it stays. Together with others, a click
     /// shows all of them next to each other.
     pub fn why_mark(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let Part::Faulty(faulty) = &self.view.part else {
-            return None;
-        };
         if self.editing.crop.is_some() || self.is_comparing() {
             return None;
         }
         let photo = self.current()?;
-        let verdict = faulty.verdict(photo)?;
-        let (color, head) = match (verdict.goes, faulty.fault) {
+        let (fault, verdict) = match (&self.view.part, self.auto()) {
+            (Part::Faulty(faulty), _) => (faulty.fault, faulty.verdict(photo)?),
+            (_, Some(Auto::Rejects)) => self.view.advice.as_ref()?.reject(photo)?,
+            _ => return None,
+        };
+        let (color, head) = match (verdict.goes, fault) {
             (true, Fault::Copied) => (DOUBTFUL, "Extra copy"),
             (true, _) => (DOUBTFUL, "Could go"),
             (false, _) => (0xffffff, "Stays"),
@@ -257,7 +268,7 @@ impl Pica {
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(rgb(color))
                 .child(head),
-            div().min_w_0().child(in_full(faulty.fault, verdict)),
+            div().min_w_0().child(in_full(fault, verdict)),
         ];
         // All of it has to be there, also in a narrow window.
         let tall =

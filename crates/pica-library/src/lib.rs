@@ -4,6 +4,7 @@
 //! own threads and says when something changed. Everything the UI calls on it
 //! returns at once, except where noted.
 
+mod advice;
 mod cache;
 mod captions;
 pub mod catalog;
@@ -59,16 +60,18 @@ mod whereabouts;
 mod why;
 mod yearly;
 
+pub use advice::Advice;
 pub use catalog::{Album, Before, Contents, Copy, Description};
 pub use changes::{Did, Done, OWN};
 pub use drafts::Draft;
 pub use export::{Collage, Copied, Format, Quality, Recipe, Says};
 pub use faces::{Guess, Portrait, Puzzle, Say, Who, around};
 pub use homes::Home;
-pub use ideas::{Given, Idea, Ideas, Share};
+pub use ideas::{Idea, Ideas, Share};
 pub use library::{Can, Door, Library, Progress, SignIn, Source, Status, Told, services};
-pub use marks::{Filter, Flag, Mark, Marks};
+pub use marks::{Auto, Filter, Flag, Mark, Marks};
 pub use models::Readiness;
+pub use photo_set::PhotoSet;
 pub use pica_cloud::{About, Change, Kind, Service};
 pub use pica_models::{Caption, Place, THINGS, files::Model};
 pub use review::{Fault, Faulty, Review, Scope, Search};

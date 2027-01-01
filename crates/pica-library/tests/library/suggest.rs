@@ -3,7 +3,8 @@
 use super::*;
 use image::imageops::{self, FilterType};
 use pica_library::{
-    Change, Did, Done, Fault, Given, Idea, Kind, OWN, Part, Review, Scope, Search, Share, Why,
+    Auto, Change, Did, Done, Fault, Filter, Idea, Kind, OWN, Part, Review, Scope, Search, Share,
+    Stack, Why,
 };
 
 /// What came of the last thing the user asked for.
@@ -530,7 +531,7 @@ fn albums_are_suggested_until_the_user_says_no() {
 }
 
 #[test]
-fn the_best_of_any_photos_can_be_picked() {
+fn what_pica_would_pick_and_reject_are_filters() {
     let temp = Temp::new("picks");
     let (photos, dir) = (temp.folder("photos"), temp.folder("library"));
     for shot in 0..48 {
@@ -549,46 +550,122 @@ fn the_best_of_any_photos_can_be_picked() {
     let library = open(&dir);
     library.look_at(&photos);
     settled(&library, "looking", |view, _| view.photos.len() == 50);
-    let scope = Scope {
-        source: library.view().source,
-        ..Scope::default()
-    };
-    let pick = library.picker();
-    let picks = |photos: &[u32], folded: &[u32]| {
-        let given = Given {
-            photos: photos.to_vec(),
-            folded: folded.to_vec(),
-        };
-        let done = || {
-            let (idea, is_busy) = pick(&scope, &given).unwrap();
+    let advise = library.adviser();
+    let done = |about: &str| {
+        let scope = library.scope();
+        wait(about, || {
+            let advice = advise(&scope, Search::Everything).unwrap();
+            let (is_busy, unseen) = (advice.review.is_busy, &advice.review.unseen);
             // Those that weren't on screen yet have no preview.
-            if !is_busy && idea.unseen > 0 && library.status().fetch.is_none() {
-                library.fetch(&idea.all);
+            if !is_busy && !unseen.is_empty() && library.status().fetch.is_none() {
+                library.fetch(unseen);
             }
-            (!is_busy && idea.unseen == 0 && !library.is_stacking()).then_some(idea)
-        };
-        wait("picks", done)
+            (!is_busy && advice.unseen == 0 && !library.is_stacking()).then_some(advice)
+        })
     };
-    let all = library.view().photos.clone();
-    let of_all = picks(&[], &[]);
-    assert!(of_all.is_picks);
-    assert_eq!(of_all.all, all[..]);
-    // Many of these look alike, so there are fewer things than could be picked.
-    assert!((10..=28).contains(&of_all.best.len()), "{of_all:?}");
-    assert_eq!(of_all.best, of_all.each);
-    assert_eq!(of_all.shares(), [Share::Best, Share::All]);
+    let filter = |auto| Filter {
+        auto: Some(auto),
+        ..Filter::default()
+    };
+    let shown = |auto, about: &str, is_right: &dyn Fn(&[u32]) -> bool| {
+        library.set_filter(filter(auto));
+        settled(&library, about, |view, _| {
+            view.filter == filter(auto) && is_right(&view.photos)
+        });
+        library.view().photos.to_vec()
+    };
+    let all = library.view().photos.to_vec();
+    // Nobody has looked at any, so Pica goes by what it knows, which is the time.
+    let first = shown(Auto::Best, "a first guess", &|photos| !photos.is_empty());
+    assert!(first.len() < 48, "{}", first.len());
+    assert!(library.view().advice.is_some() && library.view().all == 50);
 
-    // Of some. The first stands for its stack, or only for itself.
-    let some = &all[2..10];
-    assert_eq!(picks(some, &[]).all, some);
-    let with_stack = picks(some, &some[..1]);
-    assert_eq!(with_stack.all, all[..10]);
-    let of_stack = |idea: &Idea| all[..3].iter().filter(|p| idea.best.contains(p)).count();
-    assert_eq!(of_stack(&with_stack), 1);
-    // A reject is never suggested, but it was one of them. The next best is.
-    let best = with_stack.best[0];
-    library.set_marks(vec![(best, Mark::default().with_flag(Flag::Reject))]);
-    let again = picks(some, &some[..1]);
-    assert_eq!((again.all.len(), of_stack(&again)), (10, 1));
-    assert!(!again.each.contains(&best));
+    // Once it knows more, the same view has the best of them.
+    let advice = Arc::new(done("advice"));
+    library.follow_advice(advice.clone());
+    let best: Vec<u32> = advice.best.iter().collect();
+    let is_best = |photos: &[u32]| {
+        let mut photos = photos.to_vec();
+        photos.sort_unstable();
+        photos == best
+    };
+    let picks = shown(Auto::Best, "the best", &is_best);
+    // Many of these look alike, so there are fewer things than could be picked.
+    assert!((10..=28).contains(&picks.len()), "{picks:?}");
+    let of_stack = |photos: &[u32]| {
+        let of_stack = all[..3].iter().filter(|photo| photos.contains(photo));
+        of_stack.copied().collect::<Vec<u32>>()
+    };
+    let [kept] = of_stack(&picks)[..] else {
+        panic!("one of the stack is enough")
+    };
+    assert_eq!(advice.pick(kept), Some(3));
+
+    // The others could go, and are shown although their stack is folded.
+    library.fold(Some(Duration::from_secs(120)));
+    let worse: Vec<u32> = all[..3].iter().filter(|p| **p != kept).copied().collect();
+    let has_worse = |photos: &[u32]| of_stack(photos) == worse;
+    let rejects = shown(Auto::Rejects, "the rest of the stack", &has_worse);
+    assert!(rejects.iter().all(|photo| !picks.contains(photo)));
+    assert_eq!(advice.reject(worse[0]).unwrap().0, Fault::Similar);
+
+    library.fold(None);
+
+    // What the user says counts right away, whatever Pica thought.
+    let flag = |photo, flag| vec![(photo, Mark::default().with_flag(flag))];
+    library.set_marks(flag(worse[0], Flag::Pick));
+    let has_one = |photos: &[u32]| of_stack(photos) == worse[1..];
+    shown(Auto::Rejects, "one less", &has_one);
+    let both = |photos: &[u32]| of_stack(photos).len() == 2;
+    shown(Auto::Best, "what the user picked", &both);
+    library.set_marks(flag(kept, Flag::Reject));
+    let picked = |photos: &[u32]| of_stack(photos) == worse[..1];
+    shown(Auto::Best, "what the user rejected", &picked);
+    // A reject is never compared with, so the next best stays now.
+    library.set_marks(flag(worse[0], Flag::Undecided));
+    let again = done("another one");
+    assert!(!again.is(Auto::Each, kept) && !again.is(Auto::Rejects, kept));
+    let could_go = worse.iter().filter(|p| again.is(Auto::Rejects, **p));
+    assert_eq!(could_go.count(), 1);
+
+    // Another day is about other photos.
+    library.show_part(Show::Event(all[0]));
+    settled(&library, "the event", |view, _| {
+        view.show == Show::Event(all[0])
+            && view
+                .advice
+                .as_ref()
+                .is_some_and(|own| own.scope == library.scope())
+    });
+    library.set_filter(Filter::default());
+    settled(&library, "no filter", |view, _| view.advice.is_none());
+}
+
+#[test]
+fn stacks_bring_their_other_photos() {
+    let temp = Temp::new("with-stacks");
+    let (photos, dir) = (temp.folder("photos"), temp.folder("library"));
+    for shot in 0..6 {
+        // The first three are one thing.
+        let (minute, second) = if shot < 3 { (0, shot) } else { (shot * 9, 0) };
+        let name = format!("2026-04-01_09-{minute:02}-{second:02}_000.jpg");
+        scene(
+            &photos.join(name),
+            if shot < 3 { 1 } else { shot + 1 },
+            shot * 9,
+        );
+    }
+    let library = open(&dir);
+    library.look_at(&photos);
+    settled(&library, "looking", |view, _| view.photos.len() == 6);
+    library.fetch(&library.view().photos);
+    library.fold(Some(Duration::from_secs(120)));
+    settled(&library, "a stack", |view, _| {
+        view.photos.len() == 4 && view.stacks.contains(&Stack::Folded(3))
+    });
+    let view = library.view();
+    let best = view.photos[3];
+    assert_eq!(library.with_stacks(&view.photos[2..], &[]).len(), 2);
+    let with_stack = library.with_stacks(&view.photos[2..], &[best]);
+    assert!(with_stack.len() == 4 && with_stack.is_sorted() && with_stack.contains(&best));
 }

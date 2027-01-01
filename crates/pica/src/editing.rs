@@ -79,11 +79,11 @@ pub enum Step {
     },
     /// Albums of Pica's own that were removed.
     Removed(Vec<i64>),
-    /// Photos that have to stay, and what was suggested before and after that.
+    /// Photos that have to stay, and what the page suggested before and after that, if
+    /// it was one.
     Spare {
         photos: Vec<u32>,
-        before: Arc<Faulty>,
-        after: Arc<Faulty>,
+        page: Option<(Arc<Faulty>, Arc<Faulty>)>,
     },
     /// Albums that shouldn't be suggested.
     Decline(Vec<Arc<Idea>>),
@@ -487,6 +487,7 @@ impl Pica {
             return;
         }
         self.forget_gathered(&dropped);
+        self.prompting.forget();
         if let Some(show) = &mut self.stage.borrow_mut().show {
             show.forget(&dropped);
         }
@@ -561,13 +562,17 @@ impl Pica {
                 );
                 return;
             }
-            Step::Spare {
-                photos,
-                before,
-                after,
-            } => {
-                let faulty = if back { before } else { after };
-                if !self.spare_again(&photos, &faulty, !back, cx) {
+            Step::Spare { photos, page } => {
+                let faulty = page.map(|(before, after)| if back { before } else { after });
+                let is_seen = match faulty {
+                    Some(faulty) => self.spare_again(&photos, &faulty, !back, cx),
+                    None => {
+                        self.library.spare(photos.clone(), !back);
+                        self.weigh_again(cx);
+                        false
+                    }
+                };
+                if !is_seen {
                     let them = crate::text::photos(photos.len() as u32);
                     self.say(
                         match back {
@@ -601,7 +606,7 @@ impl Pica {
                     (change.photo, mark)
                 };
                 self.library.set_marks(changes.iter().map(mark).collect());
-                self.weigh_again();
+                self.weigh_again(cx);
                 changes.iter().map(|change| change.photo).collect()
             }
         };
@@ -1064,6 +1069,8 @@ impl Pica {
             self.deselect(cx);
         } else if self.browsing.places {
             self.toggle_places(cx);
+        } else if self.auto().is_some() {
+            self.change_filter(cx, |filter| filter.auto = None);
         } else if !self.go_out(cx) {
             self.show_all(cx);
         }

@@ -406,7 +406,7 @@ fn glance(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// What could go and what could be an album, without saying what's in it. Never
+/// What could go, what to pick and what could be an album, without saying what's in it. Never
 /// connects to a cloud library, but goes by what's known about it.
 fn review(dir: &Path) -> Result<()> {
     use pica_library::{EVERYTHING, Fault, Scope, Search};
@@ -454,6 +454,15 @@ fn review(dir: &Path) -> Result<()> {
         }
         std::thread::sleep(Duration::from_secs(5));
     }
+    let one = Instant::now();
+    let advice = library.adviser()(&scope, Search::Known)?;
+    println!(
+        "{} picks, {} with one of each, and {} rejects in {:.0} ms",
+        advice.best.iter().count(),
+        advice.each.iter().count(),
+        advice.rejects.iter().count(),
+        one.elapsed().as_secs_f64() * 1e3
+    );
     let one = Instant::now();
     let found = ideas(&scope)?.ideas;
     println!(

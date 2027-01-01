@@ -2,6 +2,7 @@
 
 use crate::{
     EVERYTHING,
+    advice::Advice,
     captions::{self, Captions},
     catalog::{self, Catalog, Contents, Description, Facts, Person, Twin, Which, Why, place},
     changes::{self, Done, OWN, Request, What},
@@ -15,10 +16,10 @@ use crate::{
     faces::{self, Faces, Portrayed, Puzzle, Say, Who},
     glances::{self, Glances},
     homes::{self, Home},
-    ideas::{Given, Idea, Ideas},
+    ideas::{Idea, Ideas},
     import::{self, Message},
     log::{Line, Topic, count},
-    marks::{Filter, Flag, Mark, Marks},
+    marks::{Auto, Filter, Flag, Mark, Marks},
     media::Opened,
     models::{self, Models, Readiness},
     people::LEAST,
@@ -436,6 +437,8 @@ pub(crate) struct Shared {
     /// Photos that are gone for good. Others may get their numbers.
     dropped: Mutex<Vec<u32>>,
     view: Mutex<Arc<View>>,
+    /// What Pica would pick and reject, of what was asked last.
+    pub advice: Mutex<Option<Arc<Advice>>>,
     rebuild: (Mutex<Rebuild>, Condvar),
     /// What importing and cloud libraries were asked for and haven't taken up yet.
     asked: AtomicU32,
@@ -563,6 +566,7 @@ impl Library {
             updated: Mutex::default(),
             dropped: Mutex::default(),
             view: Mutex::default(),
+            advice: Mutex::default(),
             rebuild: Default::default(),
             asked: AtomicU32::new(0),
         });
@@ -938,16 +942,54 @@ impl Library {
         move |idea| shared.choose_again(idea)
     }
 
-    /// Finds out which photos to pick, for another thread. Also returns whether there's
-    /// more to come, as with [`reviewer`](Self::reviewer).
-    pub fn picker(
-        &self,
-    ) -> impl Fn(&Scope, &Given) -> Result<(Idea, bool)> + Send + Sync + 'static {
+    /// What [`Filter::auto`] is about, now or in a moment.
+    pub fn scope(&self) -> Scope {
+        Scope::of(&self.shared.rebuild.0.lock().unwrap().wish)
+    }
+
+    /// Finds out which photos Pica would pick and which it would reject, for another
+    /// thread. More is to come as with [`reviewer`](Self::reviewer).
+    pub fn adviser(&self) -> impl Fn(&Scope, Search) -> Result<Advice> + Send + Sync + 'static {
         let (shared, saved) = (self.shared.clone(), self.saved());
-        move |scope, given| {
+        move |scope, search| {
             saved();
-            shared.picks(scope, given)
+            shared.advise(scope, search)
         }
+    }
+
+    /// Goes by this from now on. Until somebody says so, [`Filter::auto`] goes by what
+    /// was known when it was set.
+    pub fn follow_advice(&self, advice: Arc<Advice>) {
+        let is_shown = advice.scope == self.scope() && self.filter().auto.is_some();
+        *self.shared.advice.lock().unwrap() = Some(advice);
+        if is_shown {
+            self.shared.rebuild_now(|_| {});
+        }
+    }
+
+    /// Looks at some photos before anybody asks what to do with them. Those without a
+    /// preview have to wait until they have one.
+    pub fn look_ahead(&self, photos: &[u32]) {
+        self.shared.stacks.start();
+        self.shared.glances.start_with(photos);
+    }
+
+    /// Adds the other photos of the stacks that some of these stand for, unless those
+    /// are hidden.
+    pub fn with_stacks(&self, photos: &[u32], folded: &[u32]) -> Vec<u32> {
+        let stacks = self.shared.stacks.all();
+        let stack = |photo: &u32| stacks.get(*photo as usize).copied().flatten();
+        let folded: HashSet<_> = folded.iter().filter_map(stack).collect();
+        let columns = self.shared.columns.read().unwrap();
+        let others = (0..).zip(stacks.iter()).filter(|(photo, stack)| {
+            let is_shown = columns.shown.get(*photo as usize).copied().unwrap_or(false);
+            is_shown && stack.is_some_and(|stack| folded.contains(&stack))
+        });
+        let mut all: Vec<u32> = others.map(|(photo, _)| photo).collect();
+        all.extend(photos);
+        all.sort_unstable();
+        all.dedup();
+        all
     }
 
     /// Never suggests an album again, or takes that back.
@@ -1896,6 +1938,11 @@ impl Shared {
                 }
             }
         }
+        // What Pica would pick is different in each of them.
+        let filter = Filter {
+            auto: None,
+            ..wish.filter
+        };
         let edited = self.edited_shapes();
         let columns = self.columns.read().unwrap();
         let albums = albums.into_iter().map(|(id, name, photos)| {
@@ -1917,7 +1964,7 @@ impl Shared {
                     part: face.map(|face| face.1).filter(|_| edit.is_none()),
                 };
                 let places = columns.places[photo as usize];
-                wish.filter.accepts(found.mark, places).then_some(found)
+                filter.accepts(found.mark, places).then_some(found)
             });
             let mut photos: Vec<AlbumPhoto> = photos.collect();
             photos.sort_unstable_by_key(|p| std::cmp::Reverse((p.taken, p.photo)));
@@ -2143,11 +2190,18 @@ impl Shared {
     }
 
     pub(crate) fn view_photos(&self, wish: &Wish) -> Result<View> {
+        let auto = wish.filter.auto.filter(|_| !wish.part.is_suggested());
+        let advice = match auto {
+            Some(auto) => Some((auto, self.advice(wish)?)),
+            None => None,
+        };
         let (members, name) = self.members(wish)?;
         let services = self.reader.lock().unwrap().services()?;
         let clouds = services.iter().fold(0, |all, one| all | place(one.0));
         let edited = self.edited_shapes();
-        let stacks = match wish.fold && !wish.part.is_chosen() {
+        // None of those that could go can stand for others.
+        let folds = wish.fold && auto != Some(Auto::Rejects) && !wish.part.is_chosen();
+        let stacks = match folds {
             true => self.stacks.all(),
             false => Arc::default(),
         };
@@ -2246,12 +2300,19 @@ impl Shared {
             Part::OnDay(_) => Some(events::by_year(&facts)),
             _ => sections,
         };
+        let marks: Vec<Mark> = photos.iter().map(|p| self.marks.get(p.1)).collect();
+        let advised = advice.iter().flat_map(|(auto, advice)| {
+            let is_pick = |mark: &Mark| *auto != Auto::Rejects && mark.flag() == Flag::Pick;
+            let all = photos.iter().zip(&marks);
+            all.map(move |(photo, mark)| advice.is(*auto, photo.1) || is_pick(mark))
+        });
         let shots = Shots {
             facts,
+            advised: advised.collect(),
             shapes: photos.iter().map(shape).collect(),
             spots,
             guessed,
-            marks: photos.iter().map(|p| self.marks.get(p.1)).collect(),
+            marks,
             stacks: photos
                 .iter()
                 .map(|p| stacks.get(of(p)).copied().flatten())
@@ -2272,6 +2333,7 @@ impl Shared {
         };
         Ok(View {
             name,
+            advice: advice.map(|own| own.1),
             own: Arc::new(own.into_iter().collect()),
             people: Arc::new(person.into_iter().collect()),
             videos: columns.videos.clone(),
@@ -2460,6 +2522,10 @@ impl Shared {
         let groups = self.versions.groups();
         if gone.iter().any(|photo| groups.of(*photo).is_some()) {
             self.versions.load(catalog)?;
+        }
+        if !gone.is_empty() {
+            // It would be about others that get their numbers.
+            *self.advice.lock().unwrap() = None;
         }
         self.dropped.lock().unwrap().extend(gone);
         for (photo, thumbs) in dropped {

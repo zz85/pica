@@ -13,6 +13,7 @@ use pica_library::{Filter, Flag, Part, Rejects, Show, Trashed};
 /// What's shown while the question is asked.
 const REJECTED: Filter = Filter {
     flag: Some(Flag::Reject),
+    auto: None,
     stars: 0,
     edited: false,
     inside: 0,

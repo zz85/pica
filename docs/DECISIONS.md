@@ -554,7 +554,7 @@ None does all that Pica does with the other clouds, and each keeps a list of its
 **Context**: Going through hundreds of photos has to be fast, and similar shots are the hard part.
 **Decision**:
 - `P` picks, `X` rejects, `U` takes that back, `1`-`5` give stars. With one photo, picking or rejecting goes on to the next, because that ends looking at it. Stars don't.
-- The same keys with option show only photos like that. A photo that no longer fits leaves, and the next one takes its place. Undo brings it back and goes there.
+- The same keys with option show only photos like that. A photo that no longer fits leaves, and the next one takes its place. Undo brings it back and goes there. With shift as well, it's what Pica would pick or reject.
 - `C` puts photos beside each other and zooms them together. With one photo selected, it finds the similar shots around it by itself. Rejecting one lets the others grow, until the best is left.
 - Marks are one byte per photo in memory that can be read without a lock, and a table in the catalog
 - Rejecting only marks a photo. See the next decision for what can happen to it then.
@@ -899,7 +899,7 @@ Choices are kept by name in the catalog's `setting` table, and in memory for the
 - **In another place, a duplicate is a backup.** Only what's in the same place twice counts.
 - **What only looks the same isn't a duplicate**: another moment by the camera's clock (time zones aside), the next number of a series, the RAW next to its JPEG, another page of the same app. Dates in file names count too: a few seconds apart are two shots, a day apart is the same picture saved again.
 - **Copies are the only files that go without being rejected**, because the photo stays. They go to the Trash after a question, and each is compared byte by byte with the one that stays right before that.
-- **One group after another**: `⇧X` selects the next group, and rejects what's marked in it when pressed again. `P`, `X`, `K` and `C` work on single photos. `⌘⇧X` rejects everything in the list. `⌘Z` undoes each.
+- **One group after another**: `⇧X` selects the next group, and rejects what's marked in it when pressed again. `P`, `X`, `K` and `C` work on single photos. `⌘⇧X` rejects everything in the list. Anywhere else, it shows Auto Rejects. `⌘Z` undoes each.
 - The list doesn't change while something on it is selected. An answer that's older than the user's last decision is thrown away.
 
 **How a photo is judged**: Apple's Vision says how good it looks, how people came out, whether it's a note and what's on it. Pica measures sharpness itself, as the finest detail in the sharpest part, so a blurred background does no harm. All of it comes from the preview, runs on this Mac on three threads, and is kept as about 100 bytes of numbers. Who is on a photo isn't one of them.
@@ -993,22 +993,46 @@ Choices are kept by name in the catalog's `setting` table, and in memory for the
 
 ## [Feature] Auto Picks
 
-**Date**: 2026-12-31
+**Date**: 2026-12-31, as a filter since 2027-01-01
 **Status**: Decided, working
 **Context**: The user wants picks without going through every photo. Suggested albums already know which photos of an event are the best, but only for events that could be an album.
-**Decision**: `⌘⇧P`, or Auto Picks in the sidebar, shows the best of what's on screen: an album, an event, a folder, what a filter leaves, or the selected photos. It's the page of a suggested album, with another button. Nothing is marked until **Pick These** or the same key again, and `⌘Z` takes all of it back at once.
-- **How many**: about four times the square root, as in an album, but with no limit. "One of Each" has one of every thing instead, for keeping everything that isn't the same twice. `Tab` goes from one to the next.
+**Decision**: `⌘⇧P`, or Auto Picks in the sidebar or the toolbar, shows only the best of what's on screen: an album, an event, a folder, what another filter leaves, or the selected photos. Nothing is marked until **Pick These** or the same key again, and `⌘Z` takes all of it back at once.
+- **How many**: about four times the square root, as in an album, but with no limit. "One of Each" has one of every thing instead, for keeping everything that isn't the same twice. `Tab` goes from one to the other.
 - What the user has picked already always stays among them, and rejects never are. Rejecting one there brings up the next best of the same thing.
 - A photo that stands for a stack is chosen from all shots of that stack, also if it's selected
-- Other photos aren't rejected. Not being the best is no reason to go, and Clean Up is there for that.
-- It looks at photos nobody has looked at yet, and fetches up to 500 previews, as Clean Up does. The page gets better until that's done, but never while something is selected.
+- Other photos aren't rejected. Not being the best is no reason to go, and Auto Rejects is there for that.
+- It looks at photos nobody has looked at yet, and fetches up to 500 previews, as Clean Up does. What's shown gets better until that's done, but never while something is selected.
 
-**Measured**: choosing from 262,144 photos takes 1.0 s, on another thread
 **Alternatives Considered**:
 - Picking right away: the user would have to look for what was marked, to check it
 - A slider for how many: two numbers with a reason say more than any number between
 **Consequences**:
 - (-) What looks good is general taste, as in suggested albums. Stars and picks of the user's own count more.
+
+## [Feature] What Pica thinks is a filter, and on the photos
+
+**Date**: 2027-01-01
+**Status**: Decided, working
+**Context**: Auto Picks was a page of its own: a gallery, whatever view the user came from, without the timeline, the map or events. What could go was only in Clean Up. The user's own picks and rejects are filters that work everywhere, so these should be, too, and it should be enough to point at a photo to hear about it.
+**Decision**: **Auto Picks** and **Auto Rejects** are next to Picks and Rejects in the toolbar, `⌥⇧P` and `⌥⇧X`. They go with every view, any list and the other filters, such as those for stars.
+- **They follow every decision.** Picking, rejecting or keeping a photo counts at once, and Pica thinks again about the rest 0.3 s later, in the background. Until then, the list is what it was before, without what was decided.
+- **Auto Rejects has what Clean Up suggests**, each photo with its reason: duplicates, the weaker of similar shots, blurry ones and screenshots. `K` keeps one for good. Extra copies aren't there, as only a file goes then, and not the photo. Clean Up stays for comparing what goes with what stays.
+- **All at once**: `⌘⇧P` and `⌘⇧X` show them, and pressed again do it to all of them. What's shown has to be there first: nobody can agree to what they haven't seen.
+- **A photo says it itself** when the mouse rests on it for 0.15 s, or when it's the one that's selected: "Pick · best of 5" in green or "Reject · less sharp" in orange, at its bottom. A click agrees, and **Keep** says no. A photo that's neither says nothing, so nothing comes up on most of them.
+- For that, Pica only works with the 60 photos before and the 60 after, which it has at hand, so it's as fast in a large library as in a small one. It doesn't fetch anything.
+- After a click has brought another photo under the mouse, it waits for 0.45 s. Otherwise, a second click would mean a photo that nobody has looked at.
+- A setting turns the words on photos off. Nothing else about this has one.
+
+**Measured**: what to pick and reject of a real library of more than 200,000 photos takes 1.1 s, on another thread (`library-bench review`)
+**Alternatives Considered**:
+- A badge on every photo that could be picked or rejected: most of a grid would have one, and the user's own marks would drown in them
+- Doing it with the keys alone, such as `⏎` for "agree": it opens photos. `P` and `X` already do what the words say
+- Keeping the page next to the filter: two ways to the same photos, and one of them without most views
+**Consequences**:
+- (+) Everything that works with a list works with these: slideshows, collages, exporting, the map
+- (+) There's one answer to what could go, whether it's from Clean Up, a filter or the photo itself
+- (-) With another filter, it's the best of what that leaves. Auto Picks of photos with three stars isn't the same as three stars among Auto Picks
+- (-) The toolbar is full. In a small window, the zoom, the count, the stars, these two and the order leave it, in this order. Their keys still work
 
 ## [Feature] On This Day
 

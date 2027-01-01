@@ -8,7 +8,7 @@ use anyhow::{Context as _, Result, ensure};
 use gpui::{
     App, AppContext as _, AsyncWindowContext, Context, Keystroke, Modifiers, MouseButton,
     MouseDownEvent, MouseMoveEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent,
-    TouchPhase, Window, point, px,
+    TouchPhase, Window, point, px, size,
 };
 use image::{Pixel as _, RgbaImage, imageops};
 use objc2::rc::Retained;
@@ -39,6 +39,8 @@ pub struct Shot {
     releases: Option<Releases>,
     /// `--today 2026-03-04`: what to take for that, counted from 1970.
     pub today: Option<i32>,
+    /// `--window 1000x560`: how large it is, if that isn't as at first.
+    size: Option<(f32, f32)>,
 }
 
 /// Something the user could do.
@@ -262,6 +264,10 @@ impl Shot {
                 let (at, _) = dates::from_iso(&value).context("a day is 2026-03-04")?;
                 self.today = Some(dates::day(at));
             }
+            "--window" => {
+                let (width, height) = value.split_once('x').context("a size is 1000x560")?;
+                self.size = Some((width.parse()?, height.parse()?));
+            }
             "--updates" => self.releases = Some(Releases::Folder(value.into())),
             "--cloud" => {
                 let (id, folder) = value.split_once('=').context("a cloud is name=folder")?;
@@ -325,7 +331,8 @@ impl Shot {
         }
         // It may have been made to fit the screen, and pictures have to be the same
         // on every one.
-        window.resize(WINDOW);
+        let size = self.size.map(|(width, height)| size(px(width), px(height)));
+        window.resize(size.unwrap_or(WINDOW));
         cx.spawn_in(window, async move |pica, cx| {
             let _ = pica.update(cx, |pica, _| {
                 let mut stage = pica.stage.borrow_mut();

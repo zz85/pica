@@ -10,7 +10,7 @@ const FIRST: &str = "click:320,150";
 const RENAME: &str = "click:1254,873";
 const REMOVE: &str = "click:1335,873";
 /// The one above an open album.
-const RENAME_THIS: &str = "click:1319,19";
+const RENAME_THIS: &str = "click:1388,19";
 
 /// Names of the albums, and how many photos they have.
 fn albums(desk: &Desk) -> Vec<(String, u32)> {

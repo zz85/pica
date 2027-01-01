@@ -28,7 +28,7 @@ fn colors(name: &str) -> Desk {
 
 /// The first photos on screen, by what they show.
 fn seen(picture: &RgbaImage) -> String {
-    let what = |i: u32| match at(picture, (277 + i * 117, 135)) {
+    let what = |i: u32| match at(picture, (277 + i * 117, 105)) {
         [26, 26, 26] => None,
         [r, g, b] if b > g && b > r => Some('s'),
         [r, g, _] if g > r => Some('f'),

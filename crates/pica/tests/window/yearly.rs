@@ -55,9 +55,9 @@ fn this_day_in_other_years_is_a_page() {
     // One step back leads to where that was.
     assert_eq!(seen(&desk.after("shift-t escape")), [true; 3]);
     // Every year is a card among events, and can be opened.
-    let cards = desk.after("click:640,20 shift-t");
+    let cards = desk.after("click:516,20 shift-t");
     assert_eq!(seen(&cards), [true, true, false]);
-    let open = desk.after("click:640,20 shift-t right left enter");
+    let open = desk.after("click:516,20 shift-t right left enter");
     assert_eq!(seen(&open), [true, false, false]);
 }
 
@@ -95,10 +95,10 @@ fn other_days_are_next_to_this_one() {
 #[test]
 fn from_the_map_this_day_is_a_list() {
     let desk = years("yearly-map");
-    let page = desk.after("click:515,20 click:736,20 shift-t");
+    let page = desk.after("click:410,20 click:632,20 shift-t");
     assert_eq!(seen(&page), [true, true, false]);
     // And back on the map, where none of them are.
-    let map = desk.after("click:515,20 click:736,20 shift-t escape");
+    let map = desk.after("click:410,20 click:632,20 shift-t escape");
     assert_eq!(seen(&map), [false; 3]);
     assert!(has_words(&map, 230, 48, 300, 32));
 }

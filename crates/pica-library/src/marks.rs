@@ -116,10 +116,23 @@ impl Marks {
     }
 }
 
+/// What Pica would say about photos. The user hasn't.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Auto {
+    /// The best ones, with all that the user has picked.
+    Best,
+    /// One of each thing.
+    Each,
+    /// Those that could go.
+    Rejects,
+}
+
 /// Which photos to show. Everything asked for has to be true.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Filter {
     pub flag: Option<Flag>,
+    /// What these are is in [`crate::Advice`].
+    pub auto: Option<Auto>,
     /// At least this many.
     pub stars: u8,
     pub edited: bool,
@@ -136,9 +149,17 @@ impl Filter {
         *self == Self::default()
     }
 
-    /// Given where the photo is, or another version of it.
+    /// Given where the photo is, or another version of it. What Pica would pick or
+    /// reject can only be told apart here as far as the user has decided already.
     pub fn accepts(&self, mark: Mark, places: u64) -> bool {
-        places & self.inside == self.inside
+        let is_open = match self.auto {
+            None => true,
+            Some(Auto::Best | Auto::Each) => mark.flag() != Flag::Reject,
+            // Whatever the user has said, they want to keep it.
+            Some(Auto::Rejects) => mark == Mark::default(),
+        };
+        is_open
+            && places & self.inside == self.inside
             && places & self.outside == 0
             && self.flag.is_none_or(|flag| flag == mark.flag())
             && mark.stars() >= self.stars
@@ -206,6 +227,14 @@ mod tests {
             ..none
         };
         assert_eq!(shown(edited), [4]);
+        let auto = |auto| Filter {
+            auto: Some(auto),
+            ..none
+        };
+        assert!(!auto(Auto::Best).is_off());
+        assert_eq!(shown(auto(Auto::Best)), [0, 1, 2, 4]);
+        assert_eq!(shown(auto(Auto::Each)), [0, 1, 2, 4]);
+        assert_eq!(shown(auto(Auto::Rejects)), [0]);
         let inside = |inside| Filter { inside, ..none };
         assert_eq!(shown(inside(0b100)), [2]);
         assert!(shown(inside(0b110)).is_empty());
