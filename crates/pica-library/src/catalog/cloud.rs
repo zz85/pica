@@ -11,6 +11,14 @@ use pica_cloud::{Change, Digest, Item, Kind};
 use rusqlite::{OptionalExtension, params};
 use std::collections::HashSet;
 
+/// Added in version 14.
+pub(super) const LISTS: &str = "
+-- What a cloud library's list called itself, once all of it was here.
+ALTER TABLE source ADD COLUMN mark TEXT;
+-- To count those, among a million others.
+CREATE INDEX file_flagged ON file (volume, flags, photo) WHERE flags & 11 <> 0;
+";
+
 /// Bits of `file.flags`.
 const FAVORITE: i64 = 1;
 const HIDDEN: i64 = 2;
@@ -133,6 +141,47 @@ impl Catalog {
                  ON CONFLICT (uuid) DO UPDATE SET name = excluded.name RETURNING id",
             )?
             .query_row(params![uuid, name, service], |r| r.get(0))?)
+    }
+
+    /// What the last list called itself that was taken in from start to end.
+    pub fn list_mark(&self, source: i64) -> Result<Option<String>> {
+        Ok(self
+            .db
+            .prepare_cached("SELECT mark FROM source WHERE id = ?")?
+            .query_row([source], |r| r.get(0))?)
+    }
+
+    pub fn set_list_mark(&self, source: i64, mark: &str) -> Result<()> {
+        self.db
+            .prepare_cached("UPDATE source SET mark = ? WHERE id = ?")?
+            .execute(params![mark, source])?;
+        Ok(())
+    }
+
+    /// Whether this is just what's known about a photo in the cloud.
+    pub fn is_known(&self, volume: i64, node: &str, fingerprint: i64) -> Result<bool> {
+        Ok(self
+            .db
+            .prepare_cached("SELECT modified = ? FROM file WHERE volume = ? AND path = ?")?
+            .query_row(params![fingerprint, volume, node], |r| r.get(0))
+            .optional()?
+            .unwrap_or(false))
+    }
+
+    /// What's known of a cloud library, but isn't in its list any more.
+    pub fn unlisted(&self, volume: i64, listed: &HashSet<String>) -> Result<Vec<String>> {
+        let mut query = self
+            .db
+            .prepare_cached("SELECT path FROM file WHERE volume = ?")?;
+        let mut rows = query.query([volume])?;
+        let mut gone = Vec::new();
+        while let Some(row) = rows.next()? {
+            let node = row.get_ref(0)?.as_str()?;
+            if !listed.contains(node) {
+                gone.push(node.to_owned());
+            }
+        }
+        Ok(gone)
     }
 
     /// The library of somebody at a service, if it's among the sources.
@@ -677,6 +726,14 @@ impl Catalog {
             }
         }
         Ok(ids)
+    }
+
+    /// Forgets an album that isn't there any more.
+    pub fn forget_album(&self, volume: i64, node: &str) -> Result<()> {
+        self.db
+            .prepare_cached("DELETE FROM album WHERE volume = ? AND kind = ? AND node = ?")?
+            .execute(params![volume, Kind::Album.number(), node])?;
+        Ok(())
     }
 
     /// Says which photos are in an album. Those that aren't known are left out.

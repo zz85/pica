@@ -2,6 +2,7 @@
 //!
 //!   library-bench import <new library dir> <folder>
 //!   library-bench amazon <library dir>
+//!   library-bench cloud <new library dir> <number of photos>
 //!   library-bench open <library dir>
 //!   library-bench similar <library dir>
 //!   library-bench events <library dir>
@@ -24,6 +25,7 @@ fn main() -> Result<()> {
     match args[..] {
         ["import", library, folder] => import(library.as_ref(), folder.as_ref()),
         ["amazon", library] => amazon(library.as_ref()),
+        ["cloud", library, photos] => cloud(library.as_ref(), photos.parse()?),
         ["open", library] => open(library.as_ref()).map(drop),
         ["similar", library] => similar(library.as_ref()),
         ["events", library] => events(library.as_ref()),
@@ -32,7 +34,7 @@ fn main() -> Result<()> {
         ["search", library, ref words @ ..] => search(library.as_ref(), words),
         ["people", models, folder] => people(models.as_ref(), folder.as_ref()),
         _ => bail!(
-            "usage: library-bench import|amazon|open|similar|events|glance|review|search|people, see the top of library-bench.rs"
+            "usage: library-bench import|amazon|cloud|open|similar|events|glance|review|search|people, see the top of library-bench.rs"
         ),
     }
 }
@@ -629,6 +631,148 @@ fn amazon(dir: &Path) -> Result<()> {
             source.photos, source.name, source.new
         );
         println!("{}", source.trouble.as_deref().unwrap_or("connected"));
+    }
+    Ok(())
+}
+
+/// A cloud library of any size. It answers at once, so what takes time is Pica's.
+struct Crowd {
+    photos: usize,
+    /// How often its list has been taken in.
+    done: std::sync::atomic::AtomicUsize,
+    stop: pica_cloud::Stop,
+}
+
+impl Crowd {
+    fn item(&self, number: usize) -> pica_cloud::Item {
+        let day = number as i64 / 40;
+        pica_cloud::Item {
+            id: format!("AF1QipN{number:036}"),
+            name: format!("IMG_{number:07}.jpg"),
+            size: 3_000_000 + number as u64,
+            taken: Some(1_200_000_000_000 + day * 86_400_000 + number as i64 % 40 * 60_000),
+            uploaded: Some(1_700_000_000_000 + number as i64),
+            width: 4032,
+            height: 3024,
+            camera: Some("Camera".into()),
+            position: Some((10.0 + day as f64 / 1e3, 20.0)),
+            ..Default::default()
+        }
+    }
+}
+
+impl pica_cloud::Service for Crowd {
+    fn id(&self) -> &'static str {
+        "crowd"
+    }
+
+    fn name(&self) -> &'static str {
+        "Crowd"
+    }
+
+    fn connect(&self) -> Result<String> {
+        Ok("me".into())
+    }
+
+    /// The second time nothing is new, and then ten photos are.
+    fn list(
+        &self,
+        _: &Path,
+        since: Option<&str>,
+        arrived: &mut pica_cloud::Arrived,
+    ) -> Result<pica_cloud::Listing> {
+        let lists = since.map_or(Ok(0), str::parse::<usize>)?;
+        let mut listing = pica_cloud::Listing {
+            whole: since.is_none(),
+            mark: (lists + 1).to_string(),
+            ..Default::default()
+        };
+        let new = match lists {
+            0 => self.photos,
+            1 => 0,
+            _ => 10,
+        };
+        let numbers: Vec<usize> = (0..new).collect();
+        for numbers in numbers.chunks(4096) {
+            let items = numbers.iter().map(|number| pica_cloud::Item {
+                favorite: lists > 0,
+                ..self.item(*number)
+            });
+            arrived(items.collect())?;
+        }
+        let albums = numbers.chunks(500).enumerate().map(|(number, _)| {
+            let album = pica_cloud::Album {
+                id: format!("album-{number}"),
+                name: format!("Album {number}"),
+                photos: 500,
+                ..Default::default()
+            };
+            let photos = number * 500..(number * 500 + 500).min(self.photos);
+            (album, photos.map(|number| self.item(number).id).collect())
+        });
+        listing.albums = albums.collect();
+        Ok(listing)
+    }
+
+    /// That's what is asked last.
+    fn groups(&self) -> Result<Vec<pica_cloud::Album>> {
+        self.done.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Vec::new())
+    }
+
+    /// None ever come.
+    fn picture(&self, _: &str, _: pica_cloud::Size, _: bool) -> Result<Vec<u8>> {
+        while self.stop.sleep(Duration::from_secs(60)) {}
+        bail!("stopped")
+    }
+
+    fn download(&self, _: &str, _: &Path, _: &pica_cloud::OnItsWay) -> Result<pica_cloud::Saved> {
+        bail!("there's nothing")
+    }
+
+    fn stop(&self) {
+        self.stop.stop();
+    }
+}
+
+/// Seconds of work so far, and the most memory there ever was, in MB.
+fn used() -> (f64, f64) {
+    // SAFETY: it fills in what it's given.
+    let usage = unsafe {
+        let mut usage = std::mem::zeroed::<libc::rusage>();
+        libc::getrusage(libc::RUSAGE_SELF, &mut usage);
+        usage
+    };
+    let seconds = |time: libc::timeval| time.tv_sec as f64 + time.tv_usec as f64 / 1e6;
+    let work = seconds(usage.ru_utime) + seconds(usage.ru_stime);
+    (work, usage.ru_maxrss as f64 / (1 << 20) as f64)
+}
+
+/// What it takes to read a list for the first time, and again.
+fn cloud(dir: &Path, photos: usize) -> Result<()> {
+    use std::sync::{Arc, atomic::Ordering};
+    ensure!(!dir.exists(), "{} is there already", dir.display());
+    let crowd = Arc::new(Crowd {
+        photos,
+        done: Default::default(),
+        stop: Default::default(),
+    });
+    let library = Library::open_with(vec![crowd.clone()], dir, || {})?;
+    let what = ["the first time", "when nothing is new", "when ten are new"];
+    for (lists, what) in (1..).zip(what) {
+        let (started, before) = (Instant::now(), used());
+        library.connect("crowd");
+        while crowd.done.load(Ordering::SeqCst) < lists {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let took = started.elapsed().as_secs_f64();
+        let (work, memory) = used();
+        println!(
+            "{photos} photos listed {what} in {took:.3} s, with {:.3} s of work. At most {memory:.0} MB",
+            work - before.0
+        );
+        // What comes of it goes on for a moment.
+        std::thread::sleep(Duration::from_secs(3));
     }
     Ok(())
 }

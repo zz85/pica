@@ -13,6 +13,7 @@ mod http;
 #[cfg(target_os = "macos")]
 mod keychain;
 pub mod motion;
+mod notes;
 mod pacing;
 #[cfg(feature = "pretend")]
 pub mod pretend;
@@ -80,13 +81,15 @@ pub trait Service: Send + Sync {
     /// Checks the sign-in, which may ask the user. Returns whose library it is.
     fn connect(&self) -> Result<String>;
 
-    /// Everything in the library. `notes` is a folder where the service can
-    /// leave something that makes it faster next time.
+    /// What's in the library, or what has changed there `since` an earlier list
+    /// called itself [this](Listing::mark). `notes` is a folder where the service can
+    /// leave what it needs for that.
     ///
-    /// The first time can take minutes, so `arrived` gets the photos as they come
-    /// in, and first of all those from a list that broke off. Only the whole list
-    /// says which photos are gone.
-    fn list(&self, notes: &Path, arrived: &mut Arrived) -> Result<Listing>;
+    /// `arrived` gets the photos as they come in, because the first time can take
+    /// minutes. It may get one twice, and then the last one counts. What's returned
+    /// says the rest, such as which photos are gone. Until all of that is saved, the
+    /// next list has to be since the same one as this.
+    fn list(&self, notes: &Path, since: Option<&str>, arrived: &mut Arrived) -> Result<Listing>;
 
     /// What the service itself has found in the photos: people, places, things.
     /// Who or what is in each comes from [`members`](Self::members).
@@ -345,12 +348,19 @@ pub struct About {
     pub things: Vec<String>,
 }
 
-/// All there is in a library.
+/// What there's to say about a library after its photos have arrived.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Listing {
-    pub items: Vec<Item>,
+    /// Everything there is has arrived, and is here. So there's nothing else, whatever
+    /// was there before. If not, it's only what has changed.
+    pub whole: bool,
+    /// Photos that aren't there any more.
+    pub gone: Vec<String>,
     /// Each with the photos in it.
     pub albums: Vec<(Album, Vec<String>)>,
+    pub gone_albums: Vec<String>,
+    /// Stands for the library as it is now.
+    pub mark: String,
 }
 
 /// Lets threads sleep until they are told to stop.

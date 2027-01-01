@@ -5,7 +5,7 @@
 //! while the service can't be reached.
 
 use crate::{
-    catalog::{self, Recorded, Stamp, fingerprint},
+    catalog::{self, Recorded, fingerprint},
     library::{Progress, Reach, Shared, SignIn},
     log::{Line, Topic, count},
     media, priority,
@@ -14,7 +14,7 @@ use anyhow::{Context, Result, ensure};
 use pica_cloud::{Item, Kind, Listing, Service, Trouble};
 use rayon::prelude::*;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     sync::{
         atomic::Ordering,
         mpsc::{Receiver, RecvTimeoutError},
@@ -37,6 +37,8 @@ pub enum Message {
 }
 
 const BATCH: usize = 4096;
+/// As many albums as are saved at once.
+const ALBUMS: usize = 64;
 /// New photos show up after this, if the app stays open that long.
 const AGAIN: Duration = Duration::from_secs(3600);
 /// While a list comes in, more photos appear this often.
@@ -100,16 +102,6 @@ pub fn run(shared: &Shared, service: usize, inbox: Receiver<Message>) {
         if next.is_none() && std::mem::take(&mut keeper.again) {
             next = Some(Message::Connect { asked: true });
         }
-    }
-}
-
-/// What's in the catalog of a cloud library already.
-type Known = HashMap<String, Stamp>;
-
-fn stamp(item: &Item) -> Stamp {
-    Stamp {
-        size: item.size as i64,
-        modified: fingerprint(item),
     }
 }
 
@@ -315,10 +307,11 @@ impl Keeper<'_> {
         self.shared.update_sources()
     }
 
+    /// Brings what's known of a library in line with its list. That's as much work as
+    /// there is news, unless it's the first time.
     fn update(&mut self, source: &catalog::Source) -> Result<()> {
         let changes = self.shared.changes.load(Ordering::Relaxed);
-        let mut known = self.shared.catalog.lock().unwrap().known(source)?;
-        let listing = self.read_list(source, &mut known);
+        let listing = self.read_list(source);
         let mut status = self.shared.status.lock().unwrap();
         status.listing.remove(&source.id);
         drop(status);
@@ -326,22 +319,17 @@ impl Keeper<'_> {
         if !self.goes_on(source.id) {
             return Ok(());
         }
-        let listing = listing?;
-        self.record(source, listing.items, known)?;
-        if !self.goes_on(source.id) {
-            return Ok(());
+        let (listing, listed) = listing?;
+        let is_new = !listed.is_empty()
+            || !listing.gone.is_empty()
+            || !listing.albums.is_empty()
+            || !listing.gone_albums.is_empty();
+        self.finish_list(source, listing, &listed)?;
+        if is_new {
+            self.shared.rebuild_view();
+            self.shared.versions.look_again();
         }
-        let (albums, members): (Vec<_>, Vec<_>) = listing.albums.into_iter().unzip();
-        self.shared.catalog.lock().unwrap().transaction(|catalog| {
-            let ids = catalog.set_albums(source.volume, &[Kind::Album], &albums)?;
-            for (id, nodes) in ids.into_iter().zip(&members) {
-                catalog.set_members(source.volume, id, nodes)?;
-            }
-            Ok(())
-        })?;
-        self.shared.rebuild_view();
         self.shared.update_sources()?;
-        self.shared.versions.look_again();
         recognise(self.shared)?;
         if self.shared.changes.load(Ordering::Relaxed) != changes && self.goes_on(source.id) {
             // The user did something meanwhile that may not be in the list.
@@ -350,50 +338,52 @@ impl Keeper<'_> {
         self.find_groups(source)
     }
 
-    /// Asks for the list, and shows the photos as they come in.
-    fn read_list(&mut self, source: &catalog::Source, known: &mut Known) -> Result<Listing> {
+    /// Asks for the list, and saves and shows the photos as they come in. Returns what
+    /// else it said, and the IDs of those photos.
+    fn read_list(&mut self, source: &catalog::Source) -> Result<(Listing, HashSet<String>)> {
         let (shared, service) = (self.shared, self.service);
-        let tell = |photos| {
+        let tell = |photos: usize| {
             let mut status = shared.status.lock().unwrap();
-            status.listing.insert(source.id, photos);
+            status.listing.insert(source.id, photos as u32);
             drop(status);
             (shared.changed)();
         };
         tell(0);
+        let since = shared.catalog.lock().unwrap().list_mark(source.id)?;
         let started = Instant::now();
-        let (mut photos, mut waiting) = (0, Vec::new());
+        let (mut listed, mut waiting) = (HashSet::new(), Vec::new());
         let mut shown: Option<Instant> = None;
-        let listing = service.list(&shared.dir, &mut |items| {
-            photos += items.len() as u32;
-            tell(photos);
+        let listing = service.list(&shared.dir, since.as_deref(), &mut |items| {
+            listed.extend(items.iter().map(|item| item.id.clone()));
+            tell(listed.len());
             waiting.extend(items);
             if waiting.is_empty() || shown.is_some_and(|at| at.elapsed() < OFTEN) {
                 return Ok(());
             }
             ensure!(self.goes_on(source.id), "stopped");
             self.log(
-                format!("The list so far: {}", count(photos as usize, "photo")),
+                format!("The list so far: {}", count(listed.len(), "photo")),
                 started,
             );
-            self.add(source, std::mem::take(&mut waiting), known)?;
+            self.add(source, std::mem::take(&mut waiting))?;
             shown = Some(Instant::now());
             shared.sharpener.refresh();
             shared.update_sources()
         });
-        if listing.is_err() && self.goes_on(source.id) {
-            // Better than nothing.
-            self.add(source, waiting, known)?;
+        if self.goes_on(source.id) {
+            // If it broke off, that's better than nothing.
+            self.add(source, waiting)?;
         }
-        if let Ok(listing) = &listing {
-            let (photos, albums) = (listing.items.len(), listing.albums.len());
-            let words = format!(
-                "The whole list: {}, {}",
-                count(photos, "photo"),
-                count(albums, "album")
-            );
-            self.log(words, started);
-        }
-        listing
+        let listing = listing?;
+        let photos = count(listed.len(), "photo");
+        let albums = count(listing.albums.len(), "album");
+        let words = match (listing.whole, listed.len() + listing.gone.len()) {
+            (true, _) => format!("The whole list: {photos}, {albums}"),
+            (_, 0) if listing.albums.is_empty() => "Nothing is new".into(),
+            _ => format!("What's new: {photos}, {albums}"),
+        };
+        self.log(words, started);
+        Ok((listing, listed))
     }
 
     /// Tells the console about something that has taken since `started`.
@@ -402,19 +392,23 @@ impl Keeper<'_> {
         self.shared.stats.log.add(line.took(started.elapsed()));
     }
 
-    /// Saves photos that are new, or not what they were. Returns whether to go on.
-    fn add(
-        &mut self,
-        source: &catalog::Source,
-        mut items: Vec<Item>,
-        known: &mut Known,
-    ) -> Result<bool> {
+    /// Saves photos that are new, or not what they were.
+    fn add(&mut self, source: &catalog::Source, mut items: Vec<Item>) -> Result<()> {
         let shared = self.shared;
-        let is_new = |item: &Item| {
-            let before = known.get(&item.id).map(|stamp| stamp.modified);
-            before != Some(fingerprint(item))
-        };
-        items = items.into_par_iter().filter(is_new).collect();
+        // The last one counts, if it came twice.
+        let mut seen = HashSet::with_capacity(items.len());
+        items.reverse();
+        items.retain(|item| seen.insert(item.id.clone()));
+        let prints: Vec<i64> = items.par_iter().map(fingerprint).collect();
+        let mut is_new = Vec::with_capacity(items.len());
+        for (items, prints) in items.chunks(BATCH).zip(prints.chunks(BATCH)) {
+            let catalog = shared.catalog.lock().unwrap();
+            for (item, print) in items.iter().zip(prints) {
+                is_new.push(!catalog.is_known(source.volume, &item.id, *print)?);
+            }
+        }
+        let mut is_new = is_new.into_iter();
+        items.retain(|_| is_new.next() == Some(true));
         // Newest last, like folders of dated files.
         items.par_sort_by(|a, b| (a.taken, &a.id).cmp(&(b.taken, &b.id)));
         let mut progress = Progress {
@@ -425,7 +419,7 @@ impl Keeper<'_> {
         };
         for batch in items.chunks(BATCH) {
             if !self.goes_on(source.id) {
-                return Ok(false);
+                break;
             }
             let mut catalog = shared.catalog.lock().unwrap();
             let outcomes = catalog.transaction(|catalog| {
@@ -449,7 +443,6 @@ impl Keeper<'_> {
                     shared.sight.forget(&[photo])?;
                 }
             }
-            known.extend(batch.iter().map(|item| (item.id.clone(), stamp(item))));
             progress.done += batch.len() as u32;
             if items.len() > BATCH {
                 shared.status.lock().unwrap().scan = Some(progress.clone());
@@ -457,37 +450,65 @@ impl Keeper<'_> {
             shared.rebuild_view();
         }
         shared.status.lock().unwrap().scan = None;
-        Ok(true)
+        Ok(())
     }
 
-    /// Saves a list of all that's in a cloud library, and forgets the rest.
-    fn record(
-        &mut self,
+    /// Takes in what a list says after its photos: what's gone, and the albums. Once
+    /// that's done, the next one can go on from there.
+    fn finish_list(
+        &self,
         source: &catalog::Source,
-        items: Vec<Item>,
-        mut known: Known,
+        listing: Listing,
+        listed: &HashSet<String>,
     ) -> Result<()> {
-        let shared = self.shared;
-        let listed: HashSet<String> = items.iter().map(|item| item.id.clone()).collect();
-        if !self.add(source, items, &mut known)? {
-            return Ok(());
-        }
-        let gone = known.keys().filter(|node| !listed.contains(*node));
-        gone.clone()
-            .for_each(|node| shared.closeups.forget(source.volume, node));
+        let (shared, volume) = (self.shared, source.volume);
         let mut catalog = shared.catalog.lock().unwrap();
+        let mut gone = listing.gone;
+        if listing.whole {
+            gone.extend(catalog.unlisted(volume, listed)?);
+        }
         let photos = catalog.transaction(|catalog| {
             let mut photos = Vec::new();
-            for node in gone {
-                photos.extend(catalog.forget(source.volume, node)?);
+            for node in &gone {
+                photos.extend(catalog.forget(volume, node)?);
             }
             Ok(photos)
         })?;
         shared.drop_orphans(&mut catalog, &photos)?;
         drop(catalog);
-        shared.sharpener.refresh();
-        shared.rebuild_view();
-        shared.update_sources()
+        for node in &gone {
+            shared.closeups.forget(volume, node);
+        }
+        if !photos.is_empty() {
+            shared.sharpener.refresh();
+        }
+        let mut before = Vec::new();
+        if listing.whole {
+            let catalog = shared.catalog.lock().unwrap();
+            before = catalog.albums(volume)?;
+            before.retain(|album| album.kind == Kind::Album);
+        }
+        let there = listing.albums.iter().map(|(album, _)| &album.id);
+        let there: HashSet<&String> = there.collect();
+        let mut gone = listing.gone_albums;
+        gone.extend(before.into_iter().map(|album| album.node));
+        gone.retain(|node| !there.contains(node));
+        // A few at a time, because others need the catalog, too.
+        for albums in listing.albums.chunks(ALBUMS) {
+            shared.catalog.lock().unwrap().transaction(|catalog| {
+                for (album, photos) in albums {
+                    let id = catalog.add_album(volume, album)?;
+                    catalog.set_members(volume, id, photos)?;
+                }
+                Ok(())
+            })?;
+        }
+        shared.catalog.lock().unwrap().transaction(|catalog| {
+            for node in &gone {
+                catalog.forget_album(volume, node)?;
+            }
+            catalog.set_list_mark(source.id, &listing.mark)
+        })
     }
 
     /// Asks which people, places and things the service has found, and then for

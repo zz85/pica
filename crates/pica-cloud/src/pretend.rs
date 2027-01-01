@@ -94,6 +94,65 @@ pub struct Pretend {
     log: Mutex<Vec<String>>,
     /// Held while something changes.
     changing: Mutex<()>,
+    /// What the last list had.
+    listed: Mutex<Option<Listed>>,
+}
+
+struct Listed {
+    mark: String,
+    items: BTreeMap<String, Item>,
+    albums: BTreeMap<String, (Album, Vec<String>)>,
+}
+
+/// What's known of a library after any number of lists, for tests. It does with them
+/// what the catalog does.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Known {
+    pub items: BTreeMap<String, Item>,
+    pub albums: BTreeMap<String, (Album, Vec<String>)>,
+    pub mark: Option<String>,
+}
+
+/// What was in one list.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct News {
+    pub whole: bool,
+    /// The IDs of photos and albums that were new or different, in order.
+    pub photos: Vec<String>,
+    pub albums: Vec<String>,
+}
+
+impl Known {
+    pub fn update(&mut self, service: &dyn Service, notes: &Path) -> Result<News> {
+        let mut arrived = BTreeMap::new();
+        let listing = service.list(notes, self.mark.as_deref(), &mut |photos| {
+            arrived.extend(photos.into_iter().map(|photo| (photo.id.clone(), photo)));
+            Ok(())
+        })?;
+        let mut news = News {
+            whole: listing.whole,
+            ..News::default()
+        };
+        if listing.whole {
+            self.items.retain(|id, _| arrived.contains_key(id));
+            self.albums.clear();
+        }
+        arrived.retain(|id, _| !listing.gone.contains(id));
+        news.photos.extend(arrived.keys().cloned());
+        self.items.extend(arrived);
+        listing.gone.iter().for_each(|id| _ = self.items.remove(id));
+        for (album, mut photos) in listing.albums {
+            photos.sort();
+            news.albums.push(album.id.clone());
+            self.albums.insert(album.id.clone(), (album, photos));
+        }
+        news.albums.sort();
+        for id in &listing.gone_albums {
+            self.albums.remove(id);
+        }
+        self.mark = Some(listing.mark);
+        Ok(news)
+    }
 }
 
 impl Pretend {
@@ -106,6 +165,7 @@ impl Pretend {
             used: Mutex::default(),
             log: Mutex::default(),
             changing: Mutex::default(),
+            listed: Mutex::default(),
         }
     }
 
@@ -233,15 +293,29 @@ impl Service for Pretend {
         Ok(self.library("connect".into())?.owner)
     }
 
-    fn list(&self, _: &Path, arrived: &mut Arrived) -> Result<Listing> {
+    fn list(&self, _: &Path, since: Option<&str>, arrived: &mut Arrived) -> Result<Listing> {
         let library = self.library("list".into())?;
         let photos = library.photos.iter().cloned();
         let items = photos.map(|photo| self.item(photo, library.sha1));
         let items = items.collect::<Result<Vec<_>>>()?;
-        // The rest comes with the list itself.
-        arrived(items[..items.len().div_ceil(2)].to_vec())?;
+        let mut last = self.listed.lock().unwrap();
+        let before = last.take_if(|last| Some(&*last.mark) == since);
+        let is_new = |item: &&Item| {
+            let before = before
+                .as_ref()
+                .and_then(|before| before.items.get(&item.id));
+            before != Some(*item)
+        };
+        let new: Vec<Item> = items.iter().filter(is_new).cloned().collect();
+        // The rest takes its time.
+        let (first, rest) = new.split_at(new.len().div_ceil(2));
+        arrived(first.to_vec())?;
         std::thread::sleep(std::time::Duration::from_millis(library.slow));
-        ensure!(library.breaks.is_empty(), "{}", library.breaks);
+        if !library.breaks.is_empty() {
+            *last = before;
+            anyhow::bail!("{}", library.breaks);
+        }
+        arrived(rest.to_vec())?;
         let albums = library.albums.into_iter().map(|(name, photos)| {
             let album = Album {
                 kind: Kind::Album,
@@ -249,10 +323,32 @@ impl Service for Pretend {
                 name,
                 photos: photos.len() as u32,
             };
-            (album, photos)
+            (album.id.clone(), (album, photos))
         });
-        let albums = albums.collect();
-        Ok(Listing { items, albums })
+        let items = items.into_iter().map(|item| (item.id.clone(), item));
+        let now = Listed {
+            mark: jiff::Timestamp::now().to_string(),
+            items: items.collect(),
+            albums: albums.collect(),
+        };
+        let mut listing = Listing {
+            whole: before.is_none(),
+            albums: now.albums.values().cloned().collect(),
+            mark: now.mark.clone(),
+            ..Listing::default()
+        };
+        if let Some(before) = before {
+            let same = |album: &(Album, Vec<String>)| before.albums.get(&album.0.id) == Some(album);
+            listing.albums.retain(|album| !same(album));
+            let gone = before.items.into_keys();
+            let gone = gone.filter(|id| !now.items.contains_key(id));
+            listing.gone.extend(gone);
+            let gone = before.albums.into_keys();
+            let gone = gone.filter(|id| !now.albums.contains_key(id));
+            listing.gone_albums.extend(gone);
+        }
+        *last = Some(now);
+        Ok(listing)
     }
 
     fn groups(&self) -> Result<Vec<Album>> {

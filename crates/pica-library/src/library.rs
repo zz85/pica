@@ -2282,7 +2282,7 @@ impl Shared {
         let troubles = self.troubles.lock().unwrap().clone();
         let mut sources = Vec::new();
         for source in catalog.sources()? {
-            let (photos, new) = catalog.count(&source)?;
+            let (photos, new) = self.count(&catalog, &source)?;
             let service = match online.get(&source.volume) {
                 Some(Reach::Cloud(number)) => Some(&self.services[*number]),
                 _ => None,
@@ -2330,6 +2330,24 @@ impl Shared {
         drop(status);
         (self.changed)();
         Ok(())
+    }
+
+    /// How many photos a source has, and how many of those the library lacks. Memory
+    /// knows that a hundred times sooner than the catalog, which others wait for.
+    fn count(&self, catalog: &Catalog, source: &catalog::Source) -> Result<(u32, u32)> {
+        if !source.is_told_apart() {
+            return catalog.count(source);
+        }
+        let here = place(source.volume);
+        let columns = self.columns.read().unwrap();
+        let there = columns.seen.iter().zip(&columns.kept);
+        let (mut photos, mut new) = (0, 0);
+        for (seen, kept) in there {
+            let is_here = seen & here != 0;
+            photos += u32::from(is_here);
+            new += u32::from(is_here && !kept);
+        }
+        Ok((photos, new))
     }
 
     /// How many videos a source has, without those that are hidden or in the trash.

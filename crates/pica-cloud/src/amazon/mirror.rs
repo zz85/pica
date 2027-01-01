@@ -1,13 +1,13 @@
-//! Everything the service has told us about the library, kept on disk, so that
-//! next time it only has to say what changed.
+//! Everything Amazon has told us about the library, kept on disk.
 
 use super::{
     api::{self, Api},
     nodes,
 };
 use crate::{
-    Arrived, Item,
+    Arrived, Item, Listing,
     http::{backoff, http_status},
+    notes::{self, Batches, CHANGES, Format, INSIDE, What, touch},
 };
 use anyhow::{Context, Result, bail, ensure};
 use flate2::read::MultiGzDecoder;
@@ -17,11 +17,14 @@ use serde_json::Value;
 use std::{
     io::{self, BufRead, BufReader, Read},
     path::Path,
-    time::Duration,
 };
 
 const MAX_LINE: u64 = 64 << 20;
-const APP_ID: i32 = 0x50484d31;
+const FORMAT: Format = Format {
+    app: 0x50484d31,
+    schema: SCHEMA,
+    changes: &[(2, &[CHANGES, INSIDE, PARENTS])],
+};
 const SCHEMA: &str = "
 CREATE TABLE state(singleton INTEGER PRIMARY KEY CHECK(singleton=1),owner TEXT NOT NULL,
  checkpoint TEXT,generation INTEGER NOT NULL DEFAULT 0,rebuilding INTEGER NOT NULL DEFAULT 1,
@@ -31,6 +34,15 @@ CREATE INDEX nodes_status ON nodes(status);
 CREATE TABLE recent(sequence INTEGER PRIMARY KEY,cursor TEXT UNIQUE NOT NULL);
 PRAGMA application_id=1346915633;
 PRAGMA user_version=1;";
+/// Albums and folders that photos are in, as [`nodes::parents`] has them.
+const PARENTS: &str = "
+INSERT OR IGNORE INTO inside
+ SELECT value, nodes.id FROM nodes, json_each(raw, '$.parents')
+  WHERE status IN ('AVAILABLE','TRASH') AND raw->>'$.kind'='FILE' AND json_each.type='text'
+ UNION SELECT parent.value, nodes.id
+  FROM nodes, json_each(raw, '$.parentMap') AS kind, json_each(kind.value) AS parent
+  WHERE status IN ('AVAILABLE','TRASH') AND raw->>'$.kind'='FILE' AND kind.type='array'
+   AND parent.type='text';";
 /// The latest version of the library, also while a newer one comes in.
 const CURRENT: &str = "status IN ('AVAILABLE','TRASH') AND
     (generation=(SELECT generation FROM state) OR (SELECT rebuilding=0 FROM state))";
@@ -66,46 +78,12 @@ impl std::fmt::Display for Broken {
 impl std::error::Error for Broken {}
 
 impl Mirror {
-    /// Opens the notes about an account. Those about another one are replaced.
     pub fn open(path: &Path, owner: &str) -> Result<Self> {
         api::check_id(owner)?;
-        let found = Self::try_open(path, owner);
-        if let Ok(Some(mirror)) = found {
-            return Ok(mirror);
-        }
-        // Nothing is lost: the service tells it all again.
-        for end in ["", "-wal", "-shm"] {
-            let mut file = path.as_os_str().to_owned();
-            file.push(end);
-            match std::fs::remove_file(&file) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
-                _ => {}
-            }
-        }
-        Self::try_open(path, owner)?.context("can't keep notes about the library")
-    }
-
-    fn try_open(path: &Path, owner: &str) -> Result<Option<Self>> {
-        let mut db = Connection::open(path)?;
-        db.busy_timeout(Duration::from_secs(10))?;
-        db.execute_batch(
-            "PRAGMA trusted_schema=OFF; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
-        )?;
-        let app: i32 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
-        let empty = "SELECT COUNT(*)=0 FROM sqlite_schema";
-        if app == 0 && db.query_row(empty, [], |r| r.get(0))? {
-            let tx = db.transaction()?;
-            tx.execute_batch(SCHEMA)?;
-            tx.execute("INSERT INTO state(singleton,owner) VALUES(1,?1)", [owner])?;
-            tx.commit()?;
-        } else if app != APP_ID {
-            return Ok(None);
-        }
-        let stored: String = db.query_row("SELECT owner FROM state", [], |r| r.get(0))?;
-        Ok((stored == owner).then(|| Self {
-            db,
+        Ok(Self {
+            db: notes::open(path, owner, &FORMAT)?,
             owner: owner.to_owned(),
-        }))
+        })
     }
 
     fn checkpoint(&self) -> Result<Option<String>> {
@@ -177,11 +155,23 @@ impl Mirror {
             if node["ownerId"].as_str().is_some_and(|o| o != self.owner) {
                 tx.prepare_cached("DELETE FROM nodes WHERE id=?1")?
                     .execute([&id])?;
+                is_gone(&tx, &id)?;
                 continue;
             }
             strip_transient(&mut node);
-            if matches!(&*status, "AVAILABLE" | "TRASH") {
-                photos.extend(nodes::photo(&node));
+            let is_there = matches!(&*status, "AVAILABLE" | "TRASH");
+            match nodes::photo(&node).filter(|_| is_there) {
+                Some(photo) => {
+                    photos.push(photo);
+                    touch(&tx, What::Photo, &id, true)?;
+                    notes::set_inside(&tx, &id, nodes::parents(&node))?;
+                }
+                None if is_there => {
+                    touch(&tx, What::Photo, &id, false)?;
+                    touch(&tx, What::Album, &id, true)?;
+                    notes::set_inside(&tx, &id, [].into_iter())?;
+                }
+                None => is_gone(&tx, &id)?,
             }
             tx.prepare_cached(
                 "INSERT INTO nodes(id,status,raw,generation)
@@ -210,11 +200,14 @@ impl Mirror {
     /// Nothing is new any more. What wasn't mentioned in a new version is gone.
     fn finish(&mut self) -> Result<()> {
         let tx = self.db.transaction()?;
-        tx.execute(
-            "UPDATE nodes SET status='GONE' WHERE generation <
-             (SELECT generation FROM state WHERE rebuilding=1)",
-            [],
-        )?;
+        let gone = tx
+            .prepare(
+                "UPDATE nodes SET status='GONE' WHERE generation <
+                 (SELECT generation FROM state WHERE rebuilding=1) RETURNING id",
+            )?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        gone.iter().try_for_each(|id| is_gone(&tx, id))?;
         tx.execute("UPDATE state SET caught_up=1,rebuilding=0", [])?;
         tx.commit()?;
         Ok(())
@@ -236,16 +229,57 @@ impl Mirror {
         Ok(before)
     }
 
-    /// Asks for changes until there are none.
-    pub fn sync(&mut self, api: &Api, arrived: &mut Arrived) -> Result<()> {
-        if !self.is_whole()? {
-            let mut photos = Vec::new();
-            self.visit(|node| {
-                photos.extend(nodes::photo(node));
-                Ok(())
-            })?;
-            arrived(photos)?;
+    /// Asks for changes until there are none, and hands over what's different from what
+    /// there was `since`.
+    pub fn update(
+        &mut self,
+        api: &Api,
+        since: Option<&str>,
+        arrived: &mut Arrived,
+    ) -> Result<Listing> {
+        let whole = notes::begin(&mut self.db, since)?;
+        self.hand_over(whole, arrived)?;
+        self.sync(api, arrived)?;
+        self.listing(whole)
+    }
+
+    /// What's known already, from a list that broke off or was lost.
+    fn hand_over(&self, whole: bool, arrived: &mut Arrived) -> Result<()> {
+        let mut photos = Batches::new(arrived);
+        if whole {
+            let query = format!("SELECT raw FROM nodes WHERE {CURRENT}");
+            let mut query = self.db.prepare(&query)?;
+            let mut rows = query.query([])?;
+            while let Some(row) = rows.next()? {
+                let node = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
+                nodes::photo(&node).map_or(Ok(()), |photo| photos.add(photo))?;
+            }
+        } else {
+            for id in notes::changed(&self.db, What::Photo, true)? {
+                let photo = self.find(&id)?.as_ref().and_then(nodes::photo);
+                photo.map_or(Ok(()), |photo| photos.add(photo))?;
+            }
         }
+        photos.finish()
+    }
+
+    fn listing(&mut self, whole: bool) -> Result<Listing> {
+        ensure!(self.is_whole()?, "the list isn't complete");
+        let all = |db: &Connection| {
+            let query = "SELECT id FROM nodes WHERE raw->>'$.kind' = 'VISUAL_COLLECTION'";
+            let mut query = db.prepare(query)?;
+            let ids = query.query_map([], |r| r.get(0))?;
+            Ok(ids.collect::<Result<_, _>>()?)
+        };
+        notes::listing(&mut self.db, whole, all, |db, id| {
+            let album = find(db, id)?.as_ref().and_then(nodes::album);
+            // The rest are folders.
+            let album = album.map(|album| Ok((album, notes::inside(db, id)?)));
+            album.transpose()
+        })
+    }
+
+    fn sync(&mut self, api: &Api, arrived: &mut Arrived) -> Result<()> {
         let (mut failures, mut rewinds, mut restarted) = (0, 0, false);
         loop {
             let before = self.checkpoint()?;
@@ -287,34 +321,28 @@ impl Mirror {
         }
     }
 
-    /// Goes through what's in the library and in its trash.
-    pub fn each(&self, visit: impl FnMut(&Value) -> Result<()>) -> Result<()> {
-        ensure!(self.is_whole()?, "the list isn't complete");
-        self.visit(visit)
-    }
-
     /// What the service says about something, going by the last list.
     pub fn find(&self, id: &str) -> Result<Option<Value>> {
-        let query = format!("SELECT raw FROM nodes WHERE id=?1 AND {CURRENT}");
-        let raw: Option<String> = self.db.query_row(&query, [id], |r| r.get(0)).optional()?;
-        Ok(raw.map(|raw| serde_json::from_str(&raw)).transpose()?)
+        find(&self.db, id)
     }
 
     fn is_whole(&self) -> Result<bool> {
         let query = "SELECT caught_up FROM state";
         Ok(self.db.query_row(query, [], |r| r.get(0))?)
     }
+}
 
-    fn visit(&self, mut visit: impl FnMut(&Value) -> Result<()>) -> Result<()> {
-        let mut query = self
-            .db
-            .prepare(&format!("SELECT raw FROM nodes WHERE {CURRENT}"))?;
-        let mut rows = query.query([])?;
-        while let Some(row) = rows.next()? {
-            visit(&serde_json::from_str(row.get_ref(0)?.as_str()?)?)?;
-        }
-        Ok(())
-    }
+fn find(db: &Connection, id: &str) -> Result<Option<Value>> {
+    let query = format!("SELECT raw FROM nodes WHERE id=?1 AND {CURRENT}");
+    let raw = notes::text(db, &query, id)?;
+    Ok(raw.map(|raw| serde_json::from_str(&raw)).transpose()?)
+}
+
+/// Whatever it was.
+fn is_gone(tx: &Connection, id: &str) -> Result<()> {
+    touch(tx, What::Photo, id, false)?;
+    touch(tx, What::Album, id, true)?;
+    notes::set_inside(tx, id, [].into_iter())
 }
 
 /// Takes out links that would let anyone who reads them in.
@@ -362,15 +390,24 @@ mod tests {
     }
 
     fn ids(mirror: &Mirror) -> Vec<String> {
-        let mut ids = Vec::new();
-        let read = |node: &Value| {
-            ids.push(node["id"].as_str().unwrap().to_owned());
-            assert!(node["futureMetadata"]["unknownField"] == 7 && node["tempLink"].is_null());
-            Ok(())
-        };
-        mirror.each(read).unwrap();
-        ids.sort();
-        ids
+        let all = ["a", "b", "c", "d"].into_iter();
+        let there = all.filter(|id| {
+            let node = mirror.find(id).unwrap();
+            node.is_some_and(|node| {
+                assert!(node["futureMetadata"]["unknownField"] == 7 && node["tempLink"].is_null());
+                node["id"] == *id
+            })
+        });
+        there.map(str::to_owned).collect()
+    }
+
+    fn photo(id: &str, album: Value) -> Value {
+        let mut node = file(id);
+        node["name"] = json!(format!("{id}.jpg"));
+        node["contentProperties"] = json!({"contentType": "image/jpeg", "size": 7});
+        node["parentMap"] = json!({"VISUAL_COLLECTION": album, "FOLDER": ["root"]});
+        node["parents"] = json!(["root"]);
+        node
     }
 
     #[test]
@@ -391,7 +428,7 @@ mod tests {
                 .is::<Broken>()
         );
         assert_eq!(mirror.checkpoint().unwrap().as_deref(), Some("one"));
-        assert!(mirror.each(|_| Ok(())).is_err());
+        assert!(mirror.listing(true).is_err());
         drop(mirror);
 
         let mut mirror = Mirror::open(&path, "me").unwrap();
@@ -439,5 +476,79 @@ mod tests {
         std::fs::write(&path, "not a database, but long enough to be looked at").unwrap();
         drop(mirror);
         assert!(Mirror::open(&path, "me").is_ok());
+    }
+
+    #[test]
+    fn it_says_what_changed_in_albums_too() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("mirror.db");
+        let album = |name| {
+            json!({"id": "trip", "ownerId": "me", "kind": "VISUAL_COLLECTION",
+                "status": "AVAILABLE", "name": name})
+        };
+        // Notes from before they knew what has changed.
+        let old = Connection::open(&path).unwrap();
+        old.execute_batch(SCHEMA).unwrap();
+        old.execute_batch("INSERT INTO state(owner, rebuilding, caught_up) VALUES ('me', 0, 1);")
+            .unwrap();
+        for node in [
+            album("Trip"),
+            photo("a", json!(["trip"])),
+            photo("b", json!([])),
+        ] {
+            old.execute(
+                "INSERT INTO nodes VALUES (?1, 'AVAILABLE', ?2, 0)",
+                params![node["id"].as_str().unwrap(), node.to_string()],
+            )
+            .unwrap();
+        }
+        drop(old);
+
+        let mut mirror = Mirror::open(&path, "me").unwrap();
+        let mut since: Option<String> = None;
+        let mut next = |nodes: Vec<Value>| {
+            let chunk = Chunk {
+                nodes,
+                checkpoint: Some("one".into()),
+                status_code: Some(200),
+                end: false,
+                reset: false,
+            };
+            mirror.save(chunk).unwrap();
+            let whole = notes::begin(&mut mirror.db, since.as_deref()).unwrap();
+            let mut photos = Vec::new();
+            let hand_over = mirror.hand_over(whole, &mut |items| {
+                photos.extend(items.into_iter().map(|item| item.id));
+                Ok(())
+            });
+            hand_over.unwrap();
+            photos.sort();
+            let listing = mirror.listing(whole).unwrap();
+            since = Some(listing.mark);
+            let albums = listing.albums.into_iter();
+            let albums =
+                albums.map(|(album, photos)| format!("{}: {}", album.name, photos.join(" ")));
+            let gone = listing.gone.contains(&"a".to_owned());
+            (
+                whole,
+                photos.join(" "),
+                gone,
+                albums.collect::<Vec<_>>().join(", "),
+            )
+        };
+        let is = |whole, photos: &str, gone, albums: &str| {
+            (whole, photos.to_owned(), gone, albums.to_owned())
+        };
+        assert_eq!(next(Vec::new()), is(true, "a b", false, "Trip: a"));
+        assert_eq!(next(Vec::new()), is(false, "", false, ""));
+        // The folder that everything is in isn't an album.
+        let more = vec![photo("b", json!(["trip"])), photo("c", json!([]))];
+        assert_eq!(next(more), is(false, "b c", false, "Trip: a b"));
+        assert_eq!(next(vec![album("Ada")]), is(false, "", false, "Ada: a b"));
+        let purged = json!({"id": "a", "status": "PURGED"});
+        assert_eq!(next(vec![purged]), is(false, "", true, "Ada: b"));
+        // It's back, and nobody takes it for gone.
+        let back = vec![photo("a", json!(["trip"]))];
+        assert_eq!(next(back), is(false, "a", false, "Ada: a b"));
     }
 }

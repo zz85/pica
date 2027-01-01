@@ -25,7 +25,7 @@ use items::Entry;
 use mirror::Mirror;
 use sign_in::{PhoneSignIn, Store};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::HashSet,
     io::Read,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -123,21 +123,6 @@ impl Google {
     fn entry(&self, key: &str) -> Result<Entry> {
         let entry = self.mirror()?.find(key)?;
         entry.context("this isn't in Google Photos any more")
-    }
-
-    /// Photos of each place, with its name.
-    fn places(&self) -> Result<BTreeMap<String, (String, Vec<String>)>> {
-        let mut places: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
-        self.mirror()?.each(|key, entry| {
-            if let Some((id, name)) = &entry.place
-                && !entry.copy
-            {
-                let place = places.entry(id.clone());
-                let place = place.or_insert_with(|| (name.clone(), Vec::new()));
-                place.1.push(items::id(key, &entry.twin));
-            }
-        })?;
-        Ok(places)
     }
 
     /// Asks for one change to several photos.
@@ -241,68 +226,21 @@ impl Service for Google {
         Ok(owner)
     }
 
-    fn list(&self, notes: &Path, arrived: &mut Arrived) -> Result<Listing> {
+    fn list(&self, notes: &Path, since: Option<&str>, arrived: &mut Arrived) -> Result<Listing> {
         let owner = sign_in::owner(&*self.store).map_err(|e| judge(e.into()))?;
         let path = notes.join(format!("{}.sqlite3", self.door));
         let mut mirror = Mirror::open(&path, &owner)?;
         *self.notes.lock().unwrap() = Some((path, owner));
-        mirror.sync(&self.api, arrived).map_err(judge)?;
-
-        let mut listing = Listing::default();
-        // An album has copies of its photos, and the twin tells of which.
-        let mut twins: HashMap<String, String> = HashMap::new();
-        let mut inside: Vec<(String, String)> = Vec::new();
-        mirror.each(|key, entry| {
-            if let Some(album) = &entry.album {
-                inside.push((album.clone(), entry.twin.clone()));
-            }
-            if !entry.copy {
-                let item = entry.item(key);
-                twins.insert(entry.twin, item.id.clone());
-                listing.items.push(item);
-            }
-        })?;
-        let mut members: HashMap<String, HashSet<&String>> = HashMap::new();
-        for (album, twin) in inside {
-            if let Some(id) = twins.get(&twin) {
-                members.entry(album).or_default().insert(id);
-            }
-        }
-        for album in mirror.albums()? {
-            let keys = [Some(album.key.clone()), album.other];
-            let ids = keys.into_iter().flatten().filter_map(|k| members.get(&k));
-            let ids: HashSet<&String> = ids.flatten().copied().collect();
-            // Google makes many things that it calls the same but doesn't fill.
-            if ids.is_empty() {
-                continue;
-            }
-            let ids: Vec<String> = ids.into_iter().cloned().collect();
-            let about = Album {
-                kind: Kind::Album,
-                id: album.key,
-                name: album.name,
-                photos: ids.len() as u32,
-            };
-            listing.albums.push((about, ids));
-        }
-        Ok(listing)
+        mirror.update(&self.api, since, arrived).map_err(judge)
     }
 
     fn groups(&self) -> Result<Vec<Album>> {
-        let places = self.places()?.into_iter();
-        let place = |(id, (name, photos)): (String, (String, Vec<String>))| Album {
-            kind: Kind::Place,
-            id,
-            name,
-            photos: photos.len() as u32,
-        };
-        Ok(places.map(place).collect())
+        self.mirror()?.places()
     }
 
     fn members(&self, kind: Kind, id: &str) -> Result<Vec<String>> {
         ensure!(kind == Kind::Place, "Google Photos only tells us places");
-        let place = self.places()?.remove(id);
-        Ok(place.map(|(_, photos)| photos).unwrap_or_default())
+        self.mirror()?.in_place(id)
     }
 
     fn about(&self, id: &str) -> Result<About> {

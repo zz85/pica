@@ -22,7 +22,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use sign_in::AppSignIn;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     io,
     path::{Path, PathBuf},
     sync::Mutex,
@@ -219,39 +219,12 @@ impl Service for Amazon {
         self.owner().map_err(judge)
     }
 
-    fn list(&self, notes: &Path, arrived: &mut Arrived) -> Result<Listing> {
+    fn list(&self, notes: &Path, since: Option<&str>, arrived: &mut Arrived) -> Result<Listing> {
         let owner = self.owner().map_err(judge)?;
         let path = notes.join("amazon.sqlite3");
         let mut mirror = Mirror::open(&path, &owner)?;
         *self.notes.lock().unwrap() = Some((path, owner));
-        mirror.sync(&self.api, arrived).map_err(judge)?;
-        let mut listing = Listing::default();
-        let mut parents: Vec<(String, Vec<String>)> = Vec::new();
-        mirror.each(|node| {
-            if let Some(album) = nodes::album(node) {
-                listing.albums.push((album, Vec::new()));
-            } else if let Some(photo) = nodes::photo(node) {
-                let inside: Vec<String> = nodes::parents(node).map(str::to_owned).collect();
-                if !inside.is_empty() {
-                    parents.push((photo.id.clone(), inside));
-                }
-                listing.items.push(photo);
-            }
-            Ok(())
-        })?;
-        let at = |(i, (album, _)): (usize, &(Album, _))| (album.id.clone(), i);
-        let at: HashMap<String, usize> = listing.albums.iter().enumerate().map(at).collect();
-        for (photo, inside) in parents {
-            // The rest are folders, and an album can be there twice.
-            let inside: HashSet<usize> = inside.iter().filter_map(|p| at.get(p).copied()).collect();
-            for album in inside {
-                listing.albums[album].1.push(photo.clone());
-            }
-        }
-        for (album, photos) in &mut listing.albums {
-            album.photos = photos.len() as u32;
-        }
-        Ok(listing)
+        mirror.update(&self.api, since, arrived).map_err(judge)
     }
 
     fn groups(&self) -> Result<Vec<Album>> {

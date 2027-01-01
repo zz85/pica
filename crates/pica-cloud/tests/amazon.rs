@@ -4,7 +4,9 @@
 mod server;
 
 use md5::{Digest as _, Md5};
-use pica_cloud::{Change, Digest, Kind, Service, Size, Trouble, Upload, amazon::Amazon};
+use pica_cloud::{
+    Change, Digest, Kind, Service, Size, Trouble, Upload, amazon::Amazon, pretend::Known,
+};
 use serde_json::{Value, json};
 use server::{Reply, Request};
 use std::{
@@ -292,15 +294,12 @@ fn watch_videos(fake: &Mutex<Fake>) {
     };
     let amazon = Amazon::with_token(|_| Ok(Zeroizing::new("good".into())));
     amazon.connect().unwrap();
-    let listing = amazon.list(temp.path(), &mut |_| Ok(())).unwrap();
-    let mut all: Vec<_> = listing
-        .items
-        .iter()
-        .map(|item| (&*item.id, item.seconds, item.width, item.height))
-        .collect();
-    all.sort_by_key(|item| item.0);
+    let mut known = Known::default();
+    known.update(&amazon, temp.path()).unwrap();
+    let all = known.items.values();
+    let all = all.map(|item| (&*item.id, item.seconds, item.width, item.height));
     assert_eq!(
-        all,
+        all.collect::<Vec<_>>(),
         [("film", Some(12.5), 1080, 1920), ("still", None, 0, 0)]
     );
     let mut boats = Vec::new();
@@ -381,24 +380,18 @@ fn a_library_is_listed_searched_previewed_and_downloaded() {
     assert_eq!(reads.load(Ordering::Relaxed), 2);
 
     let mut arrived = HashSet::new();
-    let listing = amazon
-        .list(temp.path(), &mut |photos| {
-            arrived.extend(photos.into_iter().map(|photo| photo.id));
-            Ok(())
-        })
-        .unwrap();
-    let listed = listing.items.iter().map(|item| item.id.clone());
-    assert!(listed.collect::<HashSet<_>>().is_subset(&arrived));
-    let mut ids: Vec<&str> = listing.items.iter().map(|item| &*item.id).collect();
-    ids.sort();
-    assert_eq!(ids, ["astray", "damaged", "first", "second"]);
-    let item = listing
-        .items
-        .iter()
-        .find(|item| item.id == "first")
-        .unwrap();
-    assert_eq!(item.digest, Some(Digest::Md5(Md5::digest(&first).into())));
-    let (album, photos) = &listing.albums[0];
+    let listing = amazon.list(temp.path(), None, &mut |photos| {
+        arrived.extend(photos.into_iter().map(|photo| photo.id));
+        Ok(())
+    });
+    assert!(listing.unwrap().whole);
+    let mut known = Known::default();
+    let news = known.update(&amazon, temp.path()).unwrap();
+    assert!(news.whole && known.items.keys().all(|id| arrived.contains(id)));
+    assert_eq!(news.photos, ["astray", "damaged", "first", "second"]);
+    let digest = known.items["first"].digest;
+    assert_eq!(digest, Some(Digest::Md5(Md5::digest(&first).into())));
+    let (album, photos) = &known.albums["trip"];
     assert_eq!(
         (&*album.name, album.photos, &photos[..]),
         ("Lisbon", 1, &["second".into()][..])
@@ -407,14 +400,9 @@ fn a_library_is_listed_searched_previewed_and_downloaded() {
     // Next time, it only asks what's new.
     asked();
     fake.lock().unwrap().nodes.push(photo("third", b"new"));
-    assert_eq!(
-        amazon
-            .list(temp.path(), &mut |_| Ok(()))
-            .unwrap()
-            .items
-            .len(),
-        5
-    );
+    let news = known.update(&amazon, temp.path()).unwrap();
+    assert!(!news.whole && known.items.len() == 5);
+    assert_eq!(news.photos, ["third"]);
     let changes = asked().iter().filter(|a| a.ends_with("/changes")).count();
     assert_eq!(changes, 2);
 
@@ -552,9 +540,9 @@ fn changed_and_undone(amazon: &Amazon, fake: &Mutex<Fake>, temp: &Path) {
         assert_eq!(is, on, "{change:?}");
     };
     all.iter().for_each(|change| make(change, true));
-    let listing = amazon.list(temp, &mut |_| Ok(())).unwrap();
-    let first = listing.items.iter().find(|item| item.id == "first");
-    let first = first.unwrap();
+    let mut known = Known::default();
+    known.update(amazon, temp).unwrap();
+    let first = &known.items["first"];
     assert!(first.favorite && first.hidden && first.trashed);
     all.iter()
         .for_each(|change| make(&change.opposite(), false));
@@ -597,15 +585,12 @@ fn changed_and_undone(amazon: &Amazon, fake: &Mutex<Fake>, temp: &Path) {
     assert!(amazon.can_upload());
     let sent = amazon.upload(&upload).unwrap();
     assert_eq!((&*sent.id, sent.was_there), ("new", false));
-    let listing = amazon.list(temp, &mut |_| Ok(())).unwrap();
-    let first = listing.items.iter().find(|item| item.id == "first");
-    let first = first.unwrap();
+    assert!(!known.update(amazon, temp).unwrap().whole);
+    let first = &known.items["first"];
     assert!(first.favorite && !first.hidden && !first.trashed);
-    let mut albums = listing.albums.into_iter();
-    let (album, mut photos) = albums.find(|(album, _)| album.id == "made").unwrap();
-    photos.sort();
-    assert_eq!((&*album.name, photos), ("Porto", both));
-    let new = listing.items.iter().find(|item| item.id == "new").unwrap();
+    let (album, photos) = &known.albums["made"];
+    assert_eq!((&*album.name, photos), ("Porto", &both));
+    let new = &known.items["new"];
     assert_eq!((&*new.name, new.taken), ("Sea & sky.jpg", upload.taken));
     assert_eq!(new.digest, Some(Digest::Md5(Md5::digest(&content).into())));
     let again = amazon.upload(&upload).unwrap();
@@ -631,7 +616,7 @@ fn changed_and_undone(amazon: &Amazon, fake: &Mutex<Fake>, temp: &Path) {
     assert_eq!(path, folder.join("IMG_1.JPG"));
     assert_eq!(fs::read(folder.join("IMG_1.mov")).unwrap(), b"it moves");
     // Or alone, for whoever only wants to see that.
-    amazon.list(temp, &mut |_| Ok(())).unwrap();
+    known.update(amazon, temp).unwrap();
     assert!(amazon.moves("live") && !amazon.moves("first") && !amazon.moves("nothing"));
     let clip = amazon.clip("live", &folder, &|_| true).unwrap();
     assert_eq!(clip, folder.join("clip.mov"));

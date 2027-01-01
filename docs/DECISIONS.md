@@ -195,6 +195,35 @@ Opening one cloud library is faster as well, as that asked SQLite the same.
 - (+) Sorting out a library no longer needs the service's website
 - (-) Not brought over from that project, because its viewer doesn't have it either: renaming albums, naming people, signing in with a browser's cookies, archives of a whole library, and its MCP server. Its viewer's own tags are still missing here.
 
+## [Performance] Lists only tell what's new
+
+**Date**: 2027-01-01
+**Status**: Decided, working. Measured with pretend libraries
+**Context**: Services only said what had changed, but nobody else did. Every hour, Pica put the whole list together again, held all of it in memory, compared every photo and filled every album again. Most of the time, nothing was new. More services, and larger libraries, would have made that worse.
+**Decision**: A list is asked for with the mark of the one before. What comes back is what's different since then: photos that are new or not what they were, photos and albums that are gone, and albums whose photos changed. If the service doesn't know that mark, it tells everything, and whatever isn't in there is gone.
+- **Nothing is missed.** The mark is saved after all the rest of a list, so what was cut off is told once more. The notes forget what was handed over only when the catalog comes back with the mark.
+- **The notes are one thing now**, in `pica-cloud/src/notes.rs`: opening them, what has changed, what's in which album. Each service adds what it has to remember. iCloud is the third.
+- Photos are handed over a few thousand at a time and looked up one by one, so a library is never in memory as a whole, except for its IDs the first time.
+- Google's places come from an index. Before, every place that had changed read the whole library.
+- How many photos a source has is counted in memory. The catalog took 0.4 s for that with a million photos, several times for each list, while others were waiting for it.
+
+**Measured** with a pretend library of a million photos in 2,000 albums (`library-bench cloud`), and Google's notes of a million photos:
+
+| | Before | Now |
+|---|---|---|
+| Nothing is new | 4.5 s, with 5.9 s of work | 0.09 s |
+| Ten photos are new | the same | 0.5 s, mostly for putting the timeline together |
+| The first time | 19 s | 17 s |
+| Google's notes: one photo is new | read all of them | 0.1 ms |
+
+**Alternatives Considered**:
+- Only noticing that nothing is new: one new photo a day would still cost as much as all of them
+- Comparing the lists in the library instead of the notes: finds the same, but has to read everything for it
+**Consequences**:
+- (+) It costs as much as there is news, whatever the size of the library
+- (-) When Pica learns to read something else from the notes, `READS` in `notes.rs` has to go up, or only new photos get it
+- (-) If a service forgets to mention a change, the catalog doesn't notice until the list starts over
+
 ## [Technical] Google Photos, as the Android app sees it
 
 **Date**: 2026-12-30

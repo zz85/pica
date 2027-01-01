@@ -772,6 +772,104 @@ fn a_cloud_library_has_albums_people_and_favorites() {
 }
 
 #[test]
+fn a_list_only_tells_what_changed() {
+    let temp = Temp::new("cloud-news");
+    let dir = temp.folder("library");
+    let mut amazon = Cloud::new(&temp, "amazon", "Amazon Photos");
+    for (i, id) in ["one", "two", "three"].into_iter().enumerate() {
+        picture(&amazon.original(id), 60 * i as u8 + 40, i as u32 + 1);
+        amazon.add(id, i as u32 + 1, Photo::default());
+    }
+    let list = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect();
+    amazon.library.owner = "me".into();
+    amazon.library.albums = [
+        ("Home".into(), list(&["one", "two"])),
+        ("Trip".into(), list(&["three"])),
+        ("Old".into(), list(&["one"])),
+    ]
+    .into();
+    amazon.save();
+    // What the last list said, in the words of the console.
+    let listed = |library: &Library| {
+        let before = library.stats().log.lines().len();
+        library.connect("amazon");
+        wait("a list", || {
+            let lines = library.stats().log.lines();
+            let mut lines = lines[before..].iter().filter(|l| l.topic == Topic::Cloud);
+            let starts = ["The whole list: ", "What's new: ", "Nothing is new"];
+            let line = lines.find(|l| starts.iter().any(|start| l.words.starts_with(start)));
+            line.map(|line| line.words.to_string())
+        })
+    };
+    let albums_of = |library: &Library, name: &str| {
+        let photos = library.view().photos.to_vec();
+        let mut photos = photos.into_iter().map(|p| library.describe(p).unwrap());
+        let photo = photos.find(|photo| photo.copies[0].path == name);
+        photo.map(|photo| photo.copies[0].albums.clone())
+    };
+    let library = open_with(&[&amazon], &dir);
+    assert_eq!(listed(&library), "The whole list: 3 photos, 3 albums");
+    settled(&library, "the photos", |view, _| view.photos.len() == 3);
+    assert_eq!(listed(&library), "Nothing is new");
+
+    // One has gone, one is another, and so is an album.
+    amazon.library.photos.remove(1);
+    amazon.library.photos[1].name = "renamed.jpg".into();
+    amazon
+        .library
+        .albums
+        .insert("Home".into(), list(&["three"]));
+    amazon.library.albums.remove("Old");
+    amazon.save();
+    assert_eq!(listed(&library), "What's new: 1 photo, 1 album");
+    settled(&library, "the news", |view, status| {
+        view.photos.len() == 2 && source(status, "amazon").contents.albums[0] == 2
+    });
+    assert_eq!(albums_of(&library, "one.jpg"), Some(Vec::new()));
+    let both = Some(vec!["Home".to_owned(), "Trip".into()]);
+    assert_eq!(albums_of(&library, "renamed.jpg"), both);
+    drop(library);
+
+    // It goes on from there the next time Pica runs, unless the list breaks off.
+    amazon.library.photos[0].name = "first.jpg".into();
+    amazon.library.breaks = "it is asleep".into();
+    amazon.save();
+    let library = open_with(&[&amazon], &dir);
+    settled(&library, "the end of it", |_, status| {
+        source(status, "amazon").trouble.is_some()
+    });
+    amazon.library.breaks.clear();
+    amazon.save();
+    assert_eq!(listed(&library), "What's new: 1 photo, 0 albums");
+    library.show(Some(source(&library.status(), "amazon").id));
+    settled(&library, "the last news", |view, _| view.photos.len() == 2);
+    assert_eq!(albums_of(&library, "first.jpg"), Some(Vec::new()));
+    drop(library);
+
+    // A service that lost its notes tells everything, and nothing stays from before.
+    let notes = Cloud {
+        service: Arc::new(Pretend::new("amazon", "Amazon Photos", &amazon.home)),
+        home: amazon.home.clone(),
+        library: amazon.library.clone(),
+    };
+    amazon = notes;
+    amazon.library.photos.remove(0);
+    amazon.library.albums.remove("Trip");
+    amazon.save();
+    let library = open_with(&[&amazon], &dir);
+    settled(&library, "what's left", |_, status| {
+        let amazon = source(status, "amazon");
+        (amazon.photos, amazon.contents.albums[0]) == (1, 1)
+    });
+    library.show(Some(source(&library.status(), "amazon").id));
+    settled(&library, "the one", |view, _| view.photos.len() == 1);
+    assert_eq!(
+        albums_of(&library, "renamed.jpg"),
+        Some(vec!["Home".to_owned()])
+    );
+}
+
+#[test]
 fn a_search_has_something_before_a_service_answers() {
     let temp = Temp::new("answers");
     let mut amazon = Cloud::new(&temp, "amazon", "Amazon Photos");

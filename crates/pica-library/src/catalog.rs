@@ -43,7 +43,7 @@ use std::{
     time::Duration,
 };
 
-const VERSION: i64 = 13;
+const VERSION: i64 = 14;
 const SCHEMA: &str = "
 CREATE TABLE volume (
     id INTEGER PRIMARY KEY,
@@ -555,6 +555,7 @@ impl Catalog {
             faces::FACES,
             collages::COLLAGES,
             VIDEOS,
+            cloud::LISTS,
         ];
         for (before, change) in changes.iter().enumerate() {
             let after = before + 1;
@@ -1837,6 +1838,7 @@ mod tests {
              DROP TABLE face; DROP TABLE faced; DROP TABLE caption;
              DROP TABLE collage_photo; DROP TABLE collage;
              DROP TABLE companion; ALTER TABLE photo DROP COLUMN seconds;
+             DROP INDEX file_flagged; ALTER TABLE source DROP COLUMN mark;
              PRAGMA user_version = 8;",
         )
         .unwrap();

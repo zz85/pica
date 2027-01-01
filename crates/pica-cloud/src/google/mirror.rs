@@ -1,17 +1,25 @@
-//! What the service has told us about the library, kept on disk, so that next
-//! time it only has to say what changed.
+//! What Google has told us about the library, kept on disk.
 
 use super::{
     api::{Api, Part},
     items::{self, Entry},
     wire::Fields,
 };
-use crate::{Arrived, Item, http::http_status, tidy};
-use anyhow::{Context, Result, ensure};
+use crate::{
+    Album, Arrived, Item, Kind, Listing,
+    http::http_status,
+    notes::{self, Batches, CHANGES, Format, What, touch},
+    tidy,
+};
+use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
-use std::{io, path::Path, time::Duration};
+use std::{io, path::Path};
 
-const APP_ID: i32 = 0x50484732;
+const FORMAT: Format = Format {
+    app: 0x50484732,
+    schema: SCHEMA,
+    changes: &[(2, &[REPAIR]), (3, &[AGAIN]), (4, &[CHANGES, PARTS])],
+};
 const SCHEMA: &str = "
 CREATE TABLE state(owner TEXT NOT NULL,
  -- What the list so far is up to. Nothing if there's no whole one yet.
@@ -28,19 +36,26 @@ PRAGMA application_id=1346914098;
 PRAGMA user_version=3;";
 /// The first version took the focal length for the aperture, that for the exposure
 /// time, and that for the focal length.
-const REPAIR: &str = "BEGIN;
+const REPAIR: &str = "
 UPDATE item SET entry = json_set(entry,
  '$.focal_length', json_extract(entry, '$.aperture'),
  '$.aperture', json_extract(entry, '$.exposure'),
- '$.exposure', json_extract(entry, '$.focal_length'));
-PRAGMA user_version=2;
-COMMIT;";
+ '$.exposure', json_extract(entry, '$.focal_length'));";
 /// The first version didn't read the lens either, and the second left out videos. So
 /// all of it is asked for once more. What's known stays until then.
-const AGAIN: &str = "BEGIN;
-UPDATE state SET since=NULL, until=NULL, page=NULL, generation=generation+1;
-PRAGMA user_version=3;
-COMMIT;";
+const AGAIN: &str = "
+UPDATE state SET since=NULL, until=NULL, page=NULL, generation=generation+1;";
+/// Finds photos by their twins, albums and places. An album has copies of its photos,
+/// and the twin tells of which.
+const PARTS: &str = "
+ALTER TABLE item ADD COLUMN twin TEXT AS (COALESCE(entry->>'$.twin', ''));
+ALTER TABLE item ADD COLUMN copy INTEGER AS (COALESCE(entry->>'$.copy', 0));
+ALTER TABLE item ADD COLUMN album TEXT AS (entry->>'$.album');
+ALTER TABLE item ADD COLUMN place TEXT AS (entry->>'$.place[0]');
+ALTER TABLE item ADD COLUMN place_name TEXT AS (entry->>'$.place[1]');
+CREATE INDEX item_twin ON item(twin, copy, album);
+CREATE INDEX item_album ON item(album, twin) WHERE album IS NOT NULL;
+CREATE INDEX item_place ON item(place, place_name, twin) WHERE place IS NOT NULL AND copy = 0;";
 /// In case the service never says that it's done.
 const ROUNDS: usize = 20;
 
@@ -55,55 +70,9 @@ struct State {
     complete: bool,
 }
 
-/// An album of the user's. Photos can refer to it by either key.
-pub struct Album {
-    pub key: String,
-    pub other: Option<String>,
-    pub name: String,
-}
-
 impl Mirror {
-    /// Opens the notes about an account. Those about another one are replaced.
     pub fn open(path: &Path, owner: &str) -> Result<Self> {
-        if let Ok(Some(mirror)) = Self::try_open(path, owner) {
-            return Ok(mirror);
-        }
-        // Nothing is lost: the service tells it all again.
-        for end in ["", "-wal", "-shm"] {
-            let mut file = path.as_os_str().to_owned();
-            file.push(end);
-            match std::fs::remove_file(&file) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
-                _ => {}
-            }
-        }
-        Self::try_open(path, owner)?.context("can't keep notes about the library")
-    }
-
-    fn try_open(path: &Path, owner: &str) -> Result<Option<Self>> {
-        let mut db = Connection::open(path)?;
-        db.busy_timeout(Duration::from_secs(10))?;
-        db.execute_batch(
-            "PRAGMA trusted_schema=OFF; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
-        )?;
-        let app: i32 = db.query_row("PRAGMA application_id", [], |r| r.get(0))?;
-        let empty = "SELECT COUNT(*)=0 FROM sqlite_schema";
-        if app == 0 && db.query_row(empty, [], |r| r.get(0))? {
-            let tx = db.transaction()?;
-            tx.execute_batch(SCHEMA)?;
-            tx.execute("INSERT INTO state(owner) VALUES(?1)", [owner])?;
-            tx.commit()?;
-        } else if app != APP_ID {
-            return Ok(None);
-        }
-        let version: i32 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        for (before, change) in [(2, REPAIR), (3, AGAIN)] {
-            if version < before {
-                db.execute_batch(change)?;
-            }
-        }
-        let stored: String = db.query_row("SELECT owner FROM state", [], |r| r.get(0))?;
-        Ok((stored == owner).then_some(Self(db)))
+        Ok(Self(notes::open(path, owner, &FORMAT)?))
     }
 
     fn state(&self) -> Result<State> {
@@ -127,12 +96,8 @@ impl Mirror {
         for item in answer.all(2) {
             match items::read(item) {
                 Some((key, Some(entry))) => {
+                    replace(&tx, key, Some(&entry))?;
                     photos.extend((!entry.copy).then(|| entry.item(key)));
-                    tx.prepare_cached(
-                        "INSERT OR REPLACE INTO item
-                         VALUES (?1, ?2, (SELECT generation FROM state))",
-                    )?
-                    .execute(params![key, serde_json::to_string(&entry)?])?;
                 }
                 // It may have been a photo of the user's before.
                 Some((key, None)) => forget(&tx, key)?,
@@ -152,6 +117,7 @@ impl Mirror {
                  VALUES (?1, ?2, ?3, (SELECT generation FROM state))",
             )?
             .execute(params![key, album.text(&[4, 2, 3]), name])?;
+            touch(&tx, What::Album, key, true)?;
         }
         for gone in answer.all(9) {
             // Different kinds of things are in different places, and keys are
@@ -177,8 +143,14 @@ impl Mirror {
         let state = self.state()?;
         let tx = self.0.transaction()?;
         for table in ["item", "album"] {
-            let gone = "WHERE generation < (SELECT generation FROM state)";
-            tx.execute(&format!("DELETE FROM {table} {gone}"), [])?;
+            let old = format!(
+                "SELECT key FROM {table} WHERE generation < (SELECT generation FROM state)"
+            );
+            let keys = tx
+                .prepare(&old)?
+                .query_map([], |r| r.get(0))?
+                .collect::<Result<Vec<String>, _>>()?;
+            keys.iter().try_for_each(|key| forget(&tx, key))?;
         }
         tx.execute(
             "UPDATE state SET since=COALESCE(until, since), until=NULL, page=NULL, complete=1",
@@ -195,9 +167,62 @@ impl Mirror {
         Ok(())
     }
 
-    /// Asks for changes until there are none.
-    pub fn sync(&mut self, api: &Api, arrived: &mut Arrived) -> Result<()> {
-        arrived(self.unfinished()?)?;
+    /// Asks for changes until there are none, and hands over what's different from what
+    /// there was `since`.
+    pub fn update(
+        &mut self,
+        api: &Api,
+        since: Option<&str>,
+        arrived: &mut Arrived,
+    ) -> Result<Listing> {
+        let whole = notes::begin(&mut self.0, since)?;
+        self.hand_over(whole, arrived)?;
+        self.sync(api, arrived)?;
+        self.listing(whole)
+    }
+
+    /// What's known already, from a list that broke off or was lost.
+    fn hand_over(&self, whole: bool, arrived: &mut Arrived) -> Result<()> {
+        let mut photos = Batches::new(arrived);
+        if whole {
+            let query = "SELECT key, entry FROM item WHERE copy = 0";
+            let mut query = self.0.prepare(query)?;
+            let mut rows = query.query([])?;
+            while let Some(row) = rows.next()? {
+                let entry: Entry = serde_json::from_str(row.get_ref(1)?.as_str()?)?;
+                photos.add(entry.item(row.get_ref(0)?.as_str()?))?;
+            }
+        } else {
+            for id in notes::changed(&self.0, What::Photo, true)? {
+                let Some((key, _)) = items::split(&id) else {
+                    continue;
+                };
+                if let Some(entry) = self.find(key)? {
+                    photos.add(entry.item(key))?;
+                }
+            }
+        }
+        photos.finish()
+    }
+
+    fn listing(&mut self, whole: bool) -> Result<Listing> {
+        ensure!(self.state()?.complete, "the list isn't complete");
+        let all = |db: &Connection| {
+            let mut query = db.prepare("SELECT key FROM album")?;
+            let keys = query.query_map([], |r| r.get(0))?;
+            Ok(keys.collect::<Result<_, _>>()?)
+        };
+        let mut listing = notes::listing(&mut self.0, whole, all, album)?;
+        // Google makes many things that it calls the same but doesn't fill.
+        let empty = listing
+            .albums
+            .extract_if(.., |(_, photos)| photos.is_empty());
+        let empty: Vec<String> = empty.map(|(album, _)| album.id).collect();
+        listing.gone_albums.extend(empty);
+        Ok(listing)
+    }
+
+    fn sync(&mut self, api: &Api, arrived: &mut Arrived) -> Result<()> {
         let mut restarted = false;
         for _ in 0..ROUNDS {
             match self.round(|part| api.list(part), arrived) {
@@ -212,15 +237,6 @@ impl Mirror {
             }
         }
         Ok(())
-    }
-
-    /// The photos of a list that broke off.
-    fn unfinished(&self) -> Result<Vec<Item>> {
-        let mut photos = Vec::new();
-        if !self.state()?.complete {
-            self.visit(|key, entry| photos.extend((!entry.copy).then(|| entry.item(key))))?;
-        }
-        Ok(photos)
     }
 
     fn has_begun(&self) -> Result<bool> {
@@ -249,51 +265,140 @@ impl Mirror {
         self.finish()
     }
 
-    /// Goes through all photos there are.
-    pub fn each(&self, visit: impl FnMut(&str, Entry)) -> Result<()> {
-        ensure!(self.state()?.complete, "the list isn't complete");
-        self.visit(visit)
-    }
-
-    fn visit(&self, mut visit: impl FnMut(&str, Entry)) -> Result<()> {
-        let mut query = self.0.prepare("SELECT key, entry FROM item")?;
-        let mut rows = query.query([])?;
-        while let Some(row) = rows.next()? {
-            let entry = serde_json::from_str(row.get_ref(1)?.as_str()?)?;
-            visit(row.get_ref(0)?.as_str()?, entry);
-        }
-        Ok(())
-    }
-
-    pub fn albums(&self) -> Result<Vec<Album>> {
-        let mut query = self.0.prepare("SELECT key, other, name FROM album")?;
-        let albums = query.query_map([], |r| {
+    /// The places where photos were taken, going by Google.
+    pub fn places(&self) -> Result<Vec<Album>> {
+        let mut query = self.0.prepare(
+            "SELECT place, MIN(place_name), COUNT(*) FROM item
+             WHERE place IS NOT NULL AND copy = 0 GROUP BY place",
+        )?;
+        let places = query.query_map([], |r| {
             Ok(Album {
-                key: r.get(0)?,
-                other: r.get(1)?,
-                name: r.get(2)?,
+                kind: Kind::Place,
+                id: r.get(0)?,
+                name: r.get(1)?,
+                photos: r.get(2)?,
             })
         })?;
-        Ok(albums.collect::<Result<_, _>>()?)
+        Ok(places.collect::<Result<_, _>>()?)
+    }
+
+    pub fn in_place(&self, place: &str) -> Result<Vec<String>> {
+        ids(
+            &self.0,
+            "SELECT key, twin FROM item WHERE place = ?1 AND place IS NOT NULL AND copy = 0",
+            place,
+        )
     }
 
     pub fn find(&self, key: &str) -> Result<Option<Entry>> {
-        let query = "SELECT entry FROM item WHERE key=?1";
-        let entry: Option<String> = self.0.query_row(query, [key], |r| r.get(0)).optional()?;
+        let entry = notes::text(&self.0, "SELECT entry FROM item WHERE key=?1", key)?;
         Ok(entry
             .map(|entry| serde_json::from_str(&entry))
             .transpose()?)
     }
 }
 
-fn forget(tx: &Connection, key: &str) -> Result<()> {
-    for query in [
-        "DELETE FROM item WHERE key=?1",
-        "DELETE FROM album WHERE key=?1",
-    ] {
-        tx.prepare_cached(query)?.execute([key])?;
+fn ids(db: &Connection, query: &str, of: &str) -> Result<Vec<String>> {
+    let mut query = db.prepare_cached(query)?;
+    let ids = query.query_map([of], |r| {
+        Ok(items::id(r.get_ref(0)?.as_str()?, r.get_ref(1)?.as_str()?))
+    })?;
+    Ok(ids.collect::<Result<_, _>>()?)
+}
+
+/// An album of the user's, by either of its keys. Photos can refer to both.
+fn album(db: &Connection, key: &str) -> Result<Option<(Album, Vec<String>)>> {
+    let find = "SELECT key, other, name FROM album WHERE key=?1 OR other=?1 ORDER BY key<>?1";
+    let found = db.prepare_cached(find)?.query_row([key], |r| {
+        let album = Album {
+            id: r.get(0)?,
+            name: r.get(2)?,
+            ..Album::default()
+        };
+        Ok((album, r.get::<_, Option<String>>(1)?))
+    });
+    let Some((album, other)) = found.optional()? else {
+        return Ok(None);
+    };
+    let inside = "SELECT DISTINCT p.key, p.twin FROM item c JOIN item p ON p.twin = c.twin
+         WHERE c.album = ?1 AND c.album IS NOT NULL AND p.copy = 0";
+    let mut photos = ids(db, inside, &album.id)?;
+    if let Some(other) = other {
+        photos.extend(ids(db, inside, &other)?);
+        photos.sort_unstable();
+        photos.dedup();
     }
-    Ok(())
+    Ok(Some((album, photos)))
+}
+
+/// Writes down what's new about a photo, or that it's gone, and what that means for
+/// the albums.
+fn replace(tx: &Connection, key: &str, now: Option<&Entry>) -> Result<()> {
+    let before = "SELECT twin, copy, album FROM item WHERE key=?1";
+    let before = tx.prepare_cached(before)?.query_row([key], |r| {
+        let before: (String, bool, Option<String>) = (r.get(0)?, r.get(1)?, r.get(2)?);
+        Ok(before)
+    });
+    let before = before.optional()?;
+    let same = match (&before, now) {
+        (Some((twin, copy, _)), Some(now)) => *twin == now.twin && *copy == now.copy,
+        (None, None) => return Ok(()),
+        _ => false,
+    };
+    // Copies make these albums have photos with that twin, which is different now.
+    let with_twin = |twin: &str| -> Result<()> {
+        let albums = "SELECT DISTINCT album FROM item WHERE twin=?1 AND album IS NOT NULL";
+        let mut albums = tx.prepare_cached(albums)?;
+        let albums = albums.query_map([twin], |r| r.get(0))?;
+        for album in albums.collect::<Result<Vec<String>, _>>()? {
+            touch(tx, What::Album, &album, true)?;
+        }
+        Ok(())
+    };
+    if let Some((twin, copy, album)) = &before {
+        if !copy && !same {
+            touch(tx, What::Photo, &items::id(key, twin), false)?;
+            with_twin(twin)?;
+        }
+        let stays = same && now.is_some_and(|now| now.album == *album);
+        if let Some(album) = album
+            && !stays
+        {
+            touch(tx, What::Album, album, true)?;
+        }
+    }
+    let Some(now) = now else {
+        tx.prepare_cached("DELETE FROM item WHERE key=?1")?
+            .execute([key])?;
+        return Ok(());
+    };
+    tx.prepare_cached(
+        "INSERT OR REPLACE INTO item(key, entry, generation)
+         VALUES (?1, ?2, (SELECT generation FROM state))",
+    )?
+    .execute(params![key, serde_json::to_string(now)?])?;
+    if !now.copy {
+        touch(tx, What::Photo, &items::id(key, &now.twin), true)?;
+        if !same {
+            with_twin(&now.twin)?;
+        }
+    }
+    let stays = same && before.is_some_and(|before| before.2 == now.album);
+    match &now.album {
+        Some(album) if !stays => touch(tx, What::Album, album, true),
+        _ => Ok(()),
+    }
+}
+
+fn forget(tx: &Connection, key: &str) -> Result<()> {
+    replace(tx, key, None)?;
+    let album = tx
+        .prepare_cached("DELETE FROM album WHERE key=?1")?
+        .execute([key])?;
+    match album {
+        0 => Ok(()),
+        _ => touch(tx, What::Album, key, true),
+    }
 }
 
 /// Whether the service has no use for what we told it about the last list.
@@ -338,9 +443,31 @@ mod tests {
     }
 
     fn keys(mirror: &Mirror) -> Vec<String> {
-        let mut keys = Vec::new();
-        mirror.each(|key, _| keys.push(key.to_owned())).unwrap();
-        keys
+        let mut keys = mirror.0.prepare("SELECT key FROM item").unwrap();
+        let keys = keys.query_map([], |r| r.get(0)).unwrap();
+        keys.collect::<Result<_, _>>().unwrap()
+    }
+
+    /// Everything that's known so far.
+    fn names(mirror: &Mirror) -> Vec<String> {
+        let mut names = Vec::new();
+        let hand_over = mirror.hand_over(true, &mut |photos| {
+            names.extend(photos.into_iter().map(|photo| photo.name));
+            Ok(())
+        });
+        hand_over.unwrap();
+        names
+    }
+
+    /// Notes like an earlier version left them.
+    fn old(path: &Path, version: i32, rows: &str) {
+        let db = Connection::open(path).unwrap();
+        db.execute_batch(SCHEMA).unwrap();
+        db.execute_batch(&format!(
+            "INSERT INTO state(owner, since, complete) VALUES ('me', 't1', 1);
+             {rows} PRAGMA user_version={version};"
+        ))
+        .unwrap();
     }
 
     /// Answers these questions, in this order.
@@ -373,18 +500,14 @@ mod tests {
     fn what_was_read_wrong_is_put_right() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("google.sqlite3");
-        drop(Mirror::open(&path, "me").unwrap());
-        let old = Connection::open(&path).unwrap();
         // 6.8 mm, f/1.8 and 1/120 s, as the first version understood it.
-        old.execute_batch(
+        old(
+            &path,
+            1,
             r#"INSERT INTO item VALUES
                  ('a', '{"name":"a.jpg","aperture":6.8,"exposure":1.8,"focal_length":0.008333334}', 0),
-                 ('b', '{"name":"b.jpg","aperture":null,"exposure":null,"focal_length":null}', 0);
-               UPDATE state SET since='t1', complete=1;
-               PRAGMA user_version=1;"#,
-        )
-        .unwrap();
-        drop(old);
+                 ('b', '{"name":"b.jpg","aperture":null,"exposure":null,"focal_length":null}', 0);"#,
+        );
         for _ in 0..2 {
             let mirror = Mirror::open(&path, "me").unwrap();
             let entry = mirror.find("a").unwrap().unwrap();
@@ -401,13 +524,8 @@ mod tests {
     fn a_list_from_before_there_were_videos_is_asked_for_again() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("google.sqlite3");
-        drop(Mirror::open(&path, "me").unwrap());
-        let old = Connection::open(&path).unwrap();
-        let before = r#"INSERT INTO item VALUES ('a', '{"name":"a.jpg","aperture":1.8}', 0);
-             UPDATE state SET since='t1', complete=1;
-             PRAGMA user_version=2;"#;
-        old.execute_batch(before).unwrap();
-        drop(old);
+        let row = r#"INSERT INTO item VALUES ('a', '{"name":"a.jpg","aperture":1.8}', 0);"#;
+        old(&path, 2, row);
         let mut mirror = Mirror::open(&path, "me").unwrap();
         assert_eq!(keys(&mirror), ["a"]);
         assert_eq!(mirror.find("a").unwrap().unwrap().aperture, Some(1.8));
@@ -445,10 +563,9 @@ mod tests {
             ("- p2", None),
         ];
         assert!(is_forgotten(&run(&mut mirror, &talk).unwrap_err()));
-        let photos = mirror.unfinished().unwrap();
-        assert_eq!([&*photos[0].name, &photos[1].name], ["a.jpg", "b.jpg"]);
+        assert_eq!(names(&mirror), ["a.jpg", "b.jpg"]);
         // Half a list isn't one.
-        assert!(mirror.each(|_, _| {}).is_err());
+        assert!(mirror.listing(true).is_err());
         drop(mirror);
 
         let mut mirror = Mirror::open(&path, "me").unwrap();
@@ -456,7 +573,6 @@ mod tests {
         // The first page said there's more.
         assert!(run(&mut mirror, &talk).unwrap());
         assert_eq!(keys(&mirror), ["a", "b", "c"]);
-        assert!(mirror.unfinished().unwrap().is_empty());
         let talk = [
             ("t1", answer(&["d"], &["a"], "p2", "t2", false)),
             ("t1 p2", answer(&[], &["b"], "", "", false)),
@@ -480,8 +596,105 @@ mod tests {
         assert_eq!(keys(&mirror), ["d", "e"]);
 
         drop(mirror);
-        let mirror = Mirror::open(&path, "someone").unwrap();
+        let mut mirror = Mirror::open(&path, "someone").unwrap();
         assert!(!mirror.has_begun().unwrap());
-        assert!(mirror.each(|_, _| {}).is_err());
+        assert!(names(&mirror).is_empty() && mirror.listing(true).is_err());
+    }
+
+    /// A photo, or its copy in an album.
+    fn entry(twin: &str, album: Option<&str>, copy: bool) -> Entry {
+        Entry {
+            twin: twin.into(),
+            copy,
+            album: album.map(str::to_owned),
+            name: format!("{twin}.jpg"),
+            place: (!copy).then(|| ("berlin".into(), "Berlin".into())),
+            ..Entry::default()
+        }
+    }
+
+    #[test]
+    fn it_says_what_changed_in_albums_too() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("google.sqlite3");
+        let rows = [
+            ("a", entry("A", None, false)),
+            ("b", entry("B", None, false)),
+            ("a2", entry("A", Some("trip"), true)),
+            ("b2", entry("B", Some("trip-too"), true)),
+            ("e2", entry("E", Some("trip"), true)),
+        ];
+        let rows = rows.map(|(key, entry)| {
+            let entry = serde_json::to_string(&entry).unwrap();
+            format!("INSERT INTO item VALUES ('{key}', '{entry}', 0);")
+        });
+        // Notes from before they knew what has changed.
+        let albums = "INSERT INTO album VALUES ('trip', 'trip-too', 'Trip', 0),
+             ('empty', NULL, 'Empty', 0);";
+        old(&path, 3, &[&*rows.concat(), albums].concat());
+        let mut mirror = Mirror::open(&path, "me").unwrap();
+        assert!(notes::begin(&mut mirror.0, None).unwrap());
+        assert_eq!(names(&mirror), ["A.jpg", "B.jpg"]);
+        let first = mirror.listing(true).unwrap();
+        assert!(first.whole && first.gone.is_empty());
+        let of = |listing: &Listing| {
+            let albums = listing.albums.iter();
+            let albums = albums.map(|(album, photos)| (album.id.clone(), photos.join(" ")));
+            (albums.collect::<Vec<_>>(), listing.gone_albums.join(" "))
+        };
+        let trip = |photos: &str| vec![("trip".to_owned(), photos.to_owned())];
+        assert_eq!(of(&first), (trip("a:A b:B"), "empty".into()));
+        assert_eq!(first.albums[0].0.photos, 2);
+        let places = mirror.places().unwrap();
+        assert_eq!((&*places[0].name, places[0].photos), ("Berlin", 2));
+        assert_eq!(mirror.in_place("berlin").unwrap(), ["a:A", "b:B"]);
+
+        let mut since = first.mark;
+        let mut next = |change: &dyn Fn(&Connection) -> Result<()>| {
+            change(&mirror.0).unwrap();
+            assert!(!notes::begin(&mut mirror.0, Some(&since)).unwrap());
+            let mut photos = Vec::new();
+            let hand_over = mirror.hand_over(false, &mut |items| {
+                photos.extend(items.into_iter().map(|item| item.id));
+                Ok(())
+            });
+            hand_over.unwrap();
+            let listing = mirror.listing(false).unwrap();
+            since = listing.mark.clone();
+            (photos.join(" "), listing.gone.join(" "), of(&listing))
+        };
+        let none = || (Vec::new(), String::new());
+        assert_eq!(next(&|_| Ok(())), ("".into(), "".into(), none()));
+        let set =
+            |key: &'static str, entry: Entry| move |db: &Connection| replace(db, key, Some(&entry));
+        // A favorite is the same photo, and in the same albums.
+        let favorite = Entry {
+            favorite: true,
+            ..entry("A", None, false)
+        };
+        assert_eq!(next(&set("a", favorite)), ("a:A".into(), "".into(), none()));
+        // The album had it before it was there.
+        assert_eq!(
+            next(&set("e", entry("E", None, false))),
+            ("e:E".into(), "".into(), (trip("a:A b:B e:E"), "".into()))
+        );
+        // It's another one now.
+        assert_eq!(
+            next(&set("b", entry("C", None, false))),
+            ("b:C".into(), "b:B".into(), (trip("a:A e:E"), "".into()))
+        );
+        // Only the copy goes.
+        assert_eq!(
+            next(&|db| forget(db, "e2")),
+            ("".into(), "".into(), (trip("a:A"), "".into()))
+        );
+        assert_eq!(
+            next(&|db| forget(db, "a")),
+            ("".into(), "a:A".into(), (Vec::new(), "trip".into()))
+        );
+        assert_eq!(
+            next(&|db| forget(db, "trip")),
+            ("".into(), "".into(), (Vec::new(), "trip".into()))
+        );
     }
 }

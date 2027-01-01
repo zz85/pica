@@ -32,5 +32,6 @@ core-foundation = "0.10"
 security-framework = "3"
 
 [dev-dependencies]
+pica-cloud = { path = ".", features = ["pretend"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 rustls = "0.23"

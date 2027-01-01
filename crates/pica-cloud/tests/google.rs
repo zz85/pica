@@ -7,7 +7,11 @@
 mod server;
 
 use flate2::{Compression, write::GzEncoder};
-use pica_cloud::{Change, Digest, Kind, Service, Size, Trouble, Upload, google::Google};
+use pica_cloud::{
+    Change, Digest, Item, Kind, Service, Size, Trouble, Upload,
+    google::Google,
+    pretend::{Known, News},
+};
 use server::{Reply, Request};
 use sha1::{Digest as _, Sha1};
 use std::{
@@ -567,24 +571,29 @@ fn a_library_is_opened_listed_changed_and_filled() {
     fs::create_dir(&notes).unwrap();
     let mut arrived = Vec::new();
     let mut pages = 0;
-    let mut list = google
-        .list(&notes, &mut |photos| {
+    let first_list = google
+        .list(&notes, None, &mut |photos| {
             pages += usize::from(!photos.is_empty());
             arrived.extend(photos);
             Ok(())
         })
         .unwrap();
     assert!(pages > 1);
+    assert!(first_list.whole);
     arrived.sort_by(|a, b| a.id.cmp(&b.id));
-    list.items.sort_by(|a, b| a.id.cmp(&b.id));
-    let ids: Vec<&str> = list.items.iter().map(|item| &*item.id).collect();
+    // Whoever lost what came in gets it again, from the notes.
+    let mut known = Known::default();
+    let news = known.update(&google, &notes).unwrap();
+    assert!(news.whole);
+    let items: Vec<Item> = known.items.values().cloned().collect();
+    let ids: Vec<&str> = items.iter().map(|item| &*item.id).collect();
     let id = |key: &str| format!("{key}:twin:{key}");
-    assert_eq!(arrived, list.items);
+    assert_eq!(arrived, items);
     assert_eq!(
         ids,
         ["a", "astray", "damaged", "film", "live", "pixel", "small"].map(id)
     );
-    let first = &list.items[0];
+    let first = &items[0];
     assert_eq!((&*first.name, first.size), ("a.jpg", 5));
     assert_eq!(
         first.digest,
@@ -601,18 +610,15 @@ fn a_library_is_opened_listed_changed_and_filled() {
     assert_eq!(first.position, Some((52.52, -13.405)));
     assert!(first.favorite && !first.hidden && !first.trashed);
     assert_eq!(first.seconds, None);
-    assert!(list.items[6].reduced && !list.items[4].reduced);
-    let film = &list.items[3];
+    assert!(items[6].reduced && !items[4].reduced);
+    let film = &items[3];
     assert_eq!((&*film.name, film.seconds), ("film.mp4", Some(61.5)));
     assert_eq!((film.width, film.height), (1920, 1080));
     assert_eq!(film.camera.as_deref(), Some("Canon EOS R5"));
-    let [(album, members)] = &list.albums[..] else {
-        panic!("{:?}", list.albums);
-    };
-    let mut members = members.clone();
-    members.sort();
+    assert_eq!(known.albums.len(), 1);
+    let (album, members) = known.albums.values().next().unwrap();
     assert_eq!((&*album.name, album.photos), ("Trip", 2));
-    assert_eq!(members, ["a", "live"].map(id));
+    assert_eq!(*members, ["a", "live"].map(id));
     let places = google.groups().unwrap();
     assert_eq!((&*places[0].name, places[0].photos), ("Berlin", 7));
     assert_eq!(google.members(Kind::Place, "berlin").unwrap().len(), 7);
@@ -627,11 +633,14 @@ fn a_library_is_opened_listed_changed_and_filled() {
         9,
         part(1, [int(1, 1), deep(&[2, 1], "damaged")].concat()),
     ));
-    assert_eq!(google.list(&notes, &mut |_| Ok(())).unwrap().items.len(), 6);
+    let news = known.update(&google, &notes).unwrap();
+    assert_eq!(news, News::default());
+    assert_eq!(known.items.len(), 6);
     assert_eq!(asked("18047484249733410717"), before + 1);
     // Unless it has forgotten what we know. Then it tells everything.
     fake.lock().unwrap().forgetful = true;
-    assert_eq!(google.list(&notes, &mut |_| Ok(())).unwrap().items.len(), 6);
+    let news = known.update(&google, &notes).unwrap();
+    assert!(!news.whole && known.items.len() == 6, "{news:?}");
     assert!(asked("18047484249733410717") > before + 5);
 
     // Previews and originals.
@@ -686,9 +695,8 @@ fn a_library_is_opened_listed_changed_and_filled() {
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 8);
 
     // What the user does to photos, and back.
-    let state = |key: &str| {
-        let items = google.list(&notes, &mut |_| Ok(())).unwrap().items;
-        let item = items.into_iter().find(|i| i.id == id(key)).unwrap();
+    let state = |known: &Known, key: &str| {
+        let item = &known.items[&id(key)];
         (item.favorite, item.hidden, item.trashed)
     };
     let both = ["a", "live"].map(id);
@@ -704,7 +712,10 @@ fn a_library_is_opened_listed_changed_and_filled() {
         let outcome = google.change(&change, &both);
         assert!(outcome.error.is_none(), "{:?}", outcome.error);
         assert_eq!(outcome.done.len(), 2);
-        assert_eq!((state("a"), state("live")), (expected, expected));
+        let news = known.update(&google, &notes).unwrap();
+        assert!(!news.whole && both.iter().all(|id| news.photos.contains(id)));
+        let states = (state(&known, "a"), state(&known, "live"));
+        assert_eq!(states, (expected, expected));
     }
     let (made, outcome) = google.new_album("Best", &both[..1]).unwrap();
     assert_eq!((&*made, outcome.done.len()), ("made", 1));
@@ -713,8 +724,9 @@ fn a_library_is_opened_listed_changed_and_filled() {
         inside,
     };
     assert_eq!(google.change(&inside(true), &both[1..]).done, both[1..]);
-    let albums = google.list(&notes, &mut |_| Ok(())).unwrap().albums;
-    let best = albums.iter().find(|(album, _)| album.name == "Best");
+    known.update(&google, &notes).unwrap();
+    let mut albums = known.albums.values();
+    let best = albums.find(|(album, _)| album.name == "Best");
     assert_eq!(best.unwrap().1.len(), 2);
     // This isn't known, so it doesn't try.
     assert!(!google.can(&inside(false)));
@@ -731,14 +743,8 @@ fn a_library_is_opened_listed_changed_and_filled() {
     };
     let sent = google.upload(&upload).unwrap();
     assert!(!sent.was_there);
-    assert!(
-        google
-            .list(&notes, &mut |_| Ok(()))
-            .unwrap()
-            .items
-            .iter()
-            .any(|i| i.id == sent.id)
-    );
+    known.update(&google, &notes).unwrap();
+    assert!(known.items.contains_key(&sent.id));
     let again = google.upload(&upload).unwrap();
     assert!(again.was_there);
     let clip = temp.path().join("IMG_10.MOV");

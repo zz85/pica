@@ -182,9 +182,17 @@ fn everything_is_looked_at_once_the_user_asks() {
             });
         }
     });
-    // In the library, all of them have a preview, wherever the user has been. Only those
-    // that do count, so that's given some time.
-    let first = desk.after("cmd-k wait:3 shift-x");
+    // In the library, all of them get a preview, wherever the user has been. Only those
+    // that have one count.
+    desk.after("cmd-k");
+    let library = desk.remembers(MANY as usize);
+    let started = Instant::now();
+    while library.thumbs().count_missing(&library.view().photos) > 0 {
+        assert!(started.elapsed() < Duration::from_secs(60), "no previews");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(library);
+    let first = desk.after("shift-x");
     assert_eq!(marked(&first), [false; 2]);
     assert!(near(at(&first, (300, 400)), [26; 3]), "an empty page");
     assert!(marked(&desk.after("shift-x l"))[0]);
