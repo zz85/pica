@@ -1,6 +1,6 @@
 # Pica
 
-A fast photo browser and editor for large libraries on a Mac, built with Rust, wgpu and GPUI.
+A fast photo browser and editor for large libraries on a Mac, and on Linux and Windows, built with Rust, wgpu and GPUI.
 
 - **Browse** folders, drives, Amazon Photos, Google Photos and iCloud Photos in one place, from a single photo to 90,000 on screen
 - **Know** where each photo is. The same one in several places, or in a smaller version, is shown once
@@ -24,26 +24,33 @@ Pica only ever reads your original files.
 
 ## Install it
 
-For Macs with Apple silicon and macOS 15 or later:
+For Macs with Apple silicon and macOS 15 or later, and [an early preview for Linux and Windows](#linux-and-windows):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/zz85/pica/main/scripts/install.sh | bash
 ```
 
-That puts the [latest release](https://github.com/zz85/pica/releases/latest) in your Applications folder. Pica asks whether it may look for newer versions, once a day at GitHub, and replaces itself with one when you say so. **Check for Updates…** in the menu looks right away, and running the line again works, too. A copy that you build yourself never does that. To remove Pica, move it to the Trash; your library stays in `~/Library/Application Support/Pica`.
+On a Mac, that puts the [latest release](https://github.com/zz85/pica/releases/latest) in your Applications folder. Pica asks whether it may look for newer versions, once a day at GitHub, and replaces itself with one when you say so. **Check for Updates…** in the menu looks right away, and running the line again works, too. A copy that you build yourself never does that. To remove Pica, move it to the Trash; your library stays in `~/Library/Application Support/Pica`.
 
 Pica isn't signed by a developer that Apple knows, so nobody but this repository vouches for it. If you download the zip with a browser instead, macOS doesn't open it until you run `xattr -dr com.apple.quarantine Pica.app`. After each update, it asks once more for what's in the Keychain.
 
+### Linux and Windows
+
+These are early previews, and come with the first release after 0.3.0. They start and show photos, but not everything has been tried there, so keep a copy of photos that matter. Browsing, culling, albums, search and editing work as on a Mac, for JPEG, HEIC, PNG, TIFF and WebP. Not there yet, and so not in the menus: cloud libraries, videos and music, hidden photos, RAW, Clean Up, Auto Picks and suggested albums, and looking for newer versions. How smooth it is depends on your graphics card, and nobody has measured that yet.
+
+- **Linux** has to be as new as Ubuntu 24.04, with an Intel or AMD processor and a graphics card that knows Vulkan. The line above puts Pica in `~/.local/opt`, and brings it up to date when you run it again. For HEIC photos, it needs `libheif` with a decoder, on Ubuntu and Debian: `sudo apt install libheif1 libheif-plugin-libde265`. To remove Pica, delete `~/.local/opt/pica`, `~/.local/bin/pica` and `~/.local/share/applications/io.github.zz85.pica.desktop`. Your library is in `~/.local/share/pica`.
+- **Windows** 10 or later, in PowerShell: `irm https://raw.githubusercontent.com/zz85/pica/main/scripts/install.ps1 | iex`. That puts Pica in `%LOCALAPPDATA%\Programs\Pica` and in the Start menu, and brings it up to date when you run it again. You can also unpack [Pica-windows-x86_64.zip](https://github.com/zz85/pica/releases/latest/download/Pica-windows-x86_64.zip) and open `pica.exe`. Windows then warns that it doesn't know who made it; **More info** has a button to run it anyway. Your library is in `%LOCALAPPDATA%\Pica`. Pica can't move rejected photos to the Recycle Bin there.
+
 ## Build it
 
-With [Rust](https://rustup.rs) and Xcode:
+With [Rust](https://rustup.rs) and, on a Mac, Xcode:
 
 ```bash
 cargo run --release --bin pica                    # your library
 cargo run --release --bin pica -- ~/Pictures/Trip # look at a folder
 ```
 
-You can also drop a folder on the window. Looking at one leaves no trace unless you edit or mark something, or press **Keep in Library**. The library is in `~/Library/Application Support/Pica`; `--library <dir>` uses another.
+You can also drop a folder on the window. Looking at one leaves no trace unless you edit or mark something, or press **Keep in Library**. The library is in `~/Library/Application Support/Pica`; `--library <dir>` uses another. What it takes on Linux and Windows is in [build.yml](.github/workflows/build.yml).
 
 **All Photos** has everything at once: your library, folders you only look at, and every cloud library, with each photo in it once.
 
@@ -59,6 +66,8 @@ Cloud libraries appear in the sidebar with their albums, people, places and favo
 **Who's in photos**: the page of people (`⇧P`) offers a third model, 190 MB. Pica then finds faces and puts everyone's photos together. It doesn't know who they are: give them names with `⇧N`, and search for those. What it knows about faces stays on your Mac, too.
 
 ## Keys
+
+On Linux and Windows, it's `Ctrl` instead of Cmd or `⌘`, and `Alt` instead of Option or `⌥`. `F10` or **Menu** in the corner has all of them.
 
 | | |
 |---|---|
@@ -148,7 +157,7 @@ cargo test --release --workspace --features pica/shot
 
 ## License
 
-Pica is under the [MIT license](LICENSE). What it's built from has its own, which are in the app under `Contents/Resources/Licenses.txt`.
+Pica is under the [MIT license](LICENSE). What it's built from has its own, which are in the app under `Contents/Resources/Licenses.txt`, or in `Licenses.txt` next to it. Windows comes with [libheif](https://github.com/strukturag/libheif) and [libde265](https://github.com/strukturag/libde265) as files of their own, under the LGPL.
 
 ## Credits
 

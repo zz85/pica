@@ -4,7 +4,7 @@ Sources: what v1 was meant to be, its lists of bugs and ideas, and mockups.
 
 Priorities, in order: browsing and culling, then filters and curves, then AI and MCP.
 
-**The image is the hero. Everything else should fade away.** Built for one person on their own Mac.
+**The image is the hero. Everything else should fade away.** Built for one person on their own computer, which is a Mac first.
 
 ## Carried forward
 
@@ -72,6 +72,10 @@ Priorities, in order: browsing and culling, then filters and curves, then AI and
 **Stay up to date**
 - Notice a newer version, if the user wants that, and replace itself after they say so. Nothing about them or their photos is sent for it
 
+**Linux and Windows**
+- The same app, for browsing, culling and editing JPEG and HEIC. What isn't there yet isn't offered: cloud libraries, videos, hidden photos, and suggestions about what could go
+- The Mac app doesn't change or get slower for it
+
 ## Targets
 
 | | v1 target | v2 target |
@@ -86,7 +90,6 @@ Priorities, in order: browsing and culling, then filters and curves, then AI and
 
 ## Dropped from v1
 - HTTP server mode, and the rule that every feature works in two modes
-- Windows and Linux for now. The stack keeps them possible
 - Settings for thumbnail backend, storage location, and worker counts. The app should pick.
 
 ## Out of scope

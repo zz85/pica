@@ -15,7 +15,7 @@ Newest direction first. "Decided" means built or confirmed; "Proposed" still nee
 - Swift and Metal: also skips the web view, but ties everything to Apple
 **Consequences**:
 - (+) UI and photo rendering can't slow each other's design down
-- (-) `NativeView` works only on macOS for now, so Linux and Windows would need another way in
+- (-) `NativeView` works only on macOS, so Linux and Windows have another way in, see [Pica on Linux and Windows](#technical-pica-on-linux-and-windows)
 - (-) Needs Rust 1.100, pinned in `rust-toolchain.toml`
 
 ## [Performance] The grid
@@ -1464,7 +1464,7 @@ The files are made in the folder `copied` in the library, in the background, and
 - Changes to documents alone don't start it, and the next push to a branch stops the build before it. Tags are always built.
 - `scripts/bundle.sh` makes the app out of a build, here as well as there.
 - It can only read the code, has no secrets, and uses other people's steps at fixed commits. Pull requests don't start it. That matters in a public repository.
-- No tests run there. They need a screen's worth of graphics and take minutes on a much faster Mac, so they stay here, before a push.
+- No tests of the Mac app run there. They need a screen's worth of graphics and take minutes on a much faster Mac, so they stay here, before a push. Those for [Linux and Windows](#technical-pica-on-linux-and-windows) do, as nobody can run them here.
 **Measured**: 1.5 minutes on an M4 Pro, 10.5 minutes of work for all its cores together. The app is 73 MB, and 27 MB as a zip.
 **Alternatives Considered**:
 - Giving others the builds of each push: GitHub only lets those download them who are signed in, and deletes them after a while.
@@ -1581,6 +1581,46 @@ The files are made in the folder `copied` in the library, in the background, and
 - (-) Every camera is a bit different, so the seam of another one may be off by a few pixels
 - (-) What was turned by hand is forgotten when the photo is closed
 - (-) Thumbnails and exported files still are the flat photo, and 360° videos are flat as well
+
+## [Technical] Pica on Linux and Windows
+
+**Date**: 2027-01-01
+**Status**: Decided. It works there, with everything that isn't listed as left out. How fast it is on a real computer still has to be measured
+**Context**: The user wants Pica on Linux and Windows as well: browsing, culling, editing, JPEG and HEIC first. The Mac app mustn't change or get slower for it. Nobody here has such a computer, so GitHub's have to say whether it works.
+**Decision**: One app for all three. What a system does in its own way is behind one interface each, with a file per system: `mac.rs`, `linux.rs`, `windows.rs`, and `other.rs` for what the last two share. The grid, the editor, the catalog and the whole interface are the same code.
+- **Photos below the panels.** GPUI has `NativeView` only on macOS. On Linux, its renderer uses wgpu, as Pica's does, so both share one connection to the graphics card, and GPUI shows Pica's picture behind everything else. On Windows, a window has two layers, and Pica has the lower one. Both take small changes to GPUI's renderers, which are copies in `vendor`. Its `README.md` says what was changed.
+- **Colors.** Everything is in Display P3, as on a Mac. Neither system is told that, so the last step turns it into sRGB.
+- **Reading photos.** Without ImageIO, that's zune-jpeg for JPEG, libheif for HEIC, `image` for the rest, and moxcms for color profiles. All of it is built on Macs for the tests, too, which read the same photos in both ways and compare colors, sizes, dates and places. A JPEG is opened at a half, a quarter or an eighth of its size where that's enough.
+- **libheif stays a file of its own**, and so does libde265. Both are under the LGPL, which asks for that. Linux has them in its packages. On Windows, they're next to `pica.exe`, and nowhere else is looked for them. x265, which would write HEIC, is under the GPL and isn't there.
+- **The Trash on Linux** is the one that desktops share, with the note that lets them put things back. A drive that goes to the same place again is found by its number, as on a Mac.
+- **Keys** have `Ctrl` for `⌘`, and what Pica says about them does, too.
+- **The menu** is behind a button in the corner, because windows there have none of their own. Some desktops, such as GNOME, draw no title either. Then Pica does, with buttons to close, shrink and grow the window.
+
+**Left out for now**, and offered nowhere instead of failing:
+- Cloud libraries, as their sign-ins need a page of the web in the window and a Keychain
+- Videos, music, and slideshows as videos, which AVFoundation does
+- Hidden photos, as nobody asks who it is
+- HEIC as a format to export
+- What Apple's Vision knows: sharpness, looks, and so Auto Picks, Auto Rejects, Clean Up and suggested albums. Search by content, captions and people work, as their models are Pica's own
+- Undeveloped photos (RAW) and AVIF
+- On Windows, moving rejects to the Recycle Bin, as nothing says where something went, and so there'd be no way back
+- Pica replacing itself. Running the line that installs it again does, `scripts/install.sh` on Linux and `scripts/install.ps1` on Windows
+
+**How it's checked**: GitHub runs the same tests there as here, those with the real window too, on a screen that nobody sees. So far that's only on the branch `feat/linux-windows`: on 1 January 2027, a third of the window tests still failed on Linux, mostly because they click where a Mac has its buttons, and Windows was too slow to finish them. Without a graphics card, the processor draws. So they say that pictures are right, and nothing about speed. `pica --measure` does, on a computer with a card.
+
+**Downloads**: every push makes all three, and starts the finished ones once. A release waits for all of them, so a version is the same everywhere. If GitHub had no Mac for one of them, "Re-run failed jobs" makes the release after all. `scripts/package.sh` puts them together: a folder in an archive, with the licenses of what's inside. Linux has to be as new as Ubuntu 24.04, because ONNX Runtime was built for that. Windows gets the files that Microsoft's compiler needs, which everybody may pass on.
+**Alternatives Considered**:
+- Photos in a window of their own behind GPUI's: they come apart while moving, and Wayland doesn't allow it
+- Drawing photos into pictures that GPUI shows: each frame would go from the graphics card to memory and back
+- To wait for `NativeView` on both: nobody has announced it
+- Leaving the changes to GPUI's authors: worth offering them, but it takes as long as it takes
+- Flatpak, Snap, MSI: nicer to install, each with rules of its own about folders and drives. They can come later, and would use the same build
+**Consequences**:
+- (+) A change to the grid or the editor is there on all systems
+- (-) GPUI's updates need those changes again, on both
+- (-) Copies of GPUI's renderers are 13,500 lines in this repository that aren't Pica's
+- (-) On Windows, space from removed photos only comes back in pieces of 64 KB
+- (-) The mouse stays visible in slideshows there
 
 ## [Technical] Everything is a command
 

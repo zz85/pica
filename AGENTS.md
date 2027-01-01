@@ -1,6 +1,6 @@
 # Working on Pica
 
-Pica is a personal photo browser and editor for macOS, in Rust with wgpu and GPUI. Read `docs/REQUIREMENTS.md` for what it should do, `docs/DECISIONS.md` for how and why, and `docs/LESSONS.md` for what went wrong in v1.
+Pica is a personal photo browser and editor for macOS, and also for Linux and Windows, in Rust with wgpu and GPUI. Read `docs/REQUIREMENTS.md` for what it should do, `docs/DECISIONS.md` for how and why, and `docs/LESSONS.md` for what went wrong in v1.
 
 ## Rules
 
@@ -13,6 +13,7 @@ Pica is a personal photo browser and editor for macOS, in Rust with wgpu and GPU
 - **One of each thing.** Extend the existing renderer, pipeline or store instead of adding a second. No settings for things the app can work out; what's left is in `crates/pica/src/settings.rs`.
 - **Photos never leave the Mac to be understood.** Models run here, and are only downloaded after the user says so, by `crates/pica-cloud/src/fetch.rs`. Tests use pretend models, which only know colors.
 - **Pica only looks for a newer version of itself if the user wants that**, and only replaces itself when they say so. Tests get it from a folder (`--updates`), never from GitHub. `target/release/pica` never replaces itself.
+- **The Mac comes first, and the others keep working.** What a system does in its own way is behind one interface, in `mac.rs`, `linux.rs`, `windows.rs`, and `other.rs` for both of the last. What a system can't do isn't offered there, see `HAS_CLOUDS` and the like in `crates/pica-library/src/system.rs`. Shared code says `system::FILES` or `system::COMPUTER`, not Finder or Mac. GitHub builds and starts both with every push. Their tests run on the branch `feat/linux-windows` (`.github/workflows/tests.yml`), until all of them pass there.
 - **Core code knows nothing about the UI.** Only `crates/pica` depends on GPUI.
 - **Record decisions** in `docs/DECISIONS.md`: date, status, context, decision, alternatives, consequences.
 
