@@ -1296,12 +1296,30 @@ The files are made in the folder `copied` in the library, in the background, and
 - No tests run there. They need a screen's worth of graphics and take minutes on a much faster Mac, so they stay here, before a push.
 **Measured**: 1.5 minutes on an M4 Pro, 10.5 minutes of work for all its cores together. The app is 73 MB, and 27 MB as a zip.
 **Alternatives Considered**:
-- Releases for tags: these are for others to download, which takes a signature that macOS trusts first.
+- Giving others the builds of each push: GitHub only lets those download them who are signed in, and deletes them after a while.
 - A runner on the user's own Mac: costs nothing, but gets in the way of work, and isn't safe with a public repository.
 **Consequences**:
 - (+) Every commit that changes something can be tried without building it
 - (+) It costs nothing, because the repository is public. In a private one, each minute on a Mac costs ten times as much as on Linux
 - (-) Without a signature that lasts, macOS asks for the Keychain again with every build
+
+## [Technical] One line installs Pica
+
+**Date**: 2027-01-01
+**Status**: Decided
+**Context**: Others should be able to install Pica without Rust, Xcode or an account.
+**Decision**: A tag with a version becomes a release on GitHub with `Pica.zip`, and `scripts/install.sh` gets the latest one. `curl … | bash` runs it.
+- It goes to `/Applications`, or the one in the home folder if that can't be changed. It never asks for a password.
+- The new version is complete and checked before it takes the place of the old one, and another app with the same name is left alone. Running it again is how to update.
+- The tag has to be the version in `Cargo.toml`. Only the step that makes the release may write to the repository, and it runs no code from there or from packages.
+- The app has the licenses of everything inside it, which `scripts/licenses.py` collects. Most of them ask for that as soon as others get the app.
+**Alternatives Considered**:
+- Homebrew: its own collection only takes apps that Apple has checked. A collection of our own could come later, and would use the same release.
+- A disk image: looks familiar, but without a signature from Apple it ends in a warning that only the Terminal or the settings get past.
+**Consequences**:
+- (+) It opens without a warning, because macOS only checks what browsers and the like have marked as downloaded
+- (-) So nobody checks it but those who run it. A signature from Apple, for $99 a year, would change that, and the questions about the Keychain after each update
+- (-) It doesn't update itself
 
 ## [Technical] Everything is a command
 

@@ -1,5 +1,8 @@
 # Builds Pica for macOS with every push, on any branch or tag. The app is at the
-# bottom of the run's page, under Artifacts.
+# bottom of the run's page, under Artifacts, for those who are signed in to GitHub.
+#
+# A tag with a version, such as v0.2.0, also becomes a release. That's what
+# scripts/install.sh gets, and what anybody can download.
 name: Build
 
 on:
@@ -33,6 +36,10 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: The tag is the version
+        if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+
       # GPUI compiles its shaders, and Xcode 26 comes without what that takes.
       - name: Metal
         run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
@@ -60,3 +67,35 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: ${{ github.ref_type == 'tag' && 90 || 14 }}
+
+  # By itself, because only this may change anything, and it runs nobody's code.
+  release:
+    name: Release
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: mac
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+          skip-decompress: true
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NOTES: |
+            For Macs with Apple silicon and macOS 15 or later. To install it, or bring it up to date:
+
+            ```
+            curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/scripts/install.sh | bash
+            ```
+        run: |
+          mv "$(find dist -name '*.zip')" Pica.zip
+          unzip -l Pica.zip | grep -q " Pica.app/Contents/MacOS/pica$"
+          gh release create "$GITHUB_REF_NAME" Pica.zip --verify-tag \
+            --title "Pica ${GITHUB_REF_NAME#v}" --notes "$NOTES" --generate-notes

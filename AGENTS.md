@@ -60,6 +60,13 @@ cargo run --release -p pica-models --example models-bench -- things /tmp/models
 cargo run --release --bin library-bench -- people /tmp/models /tmp/lfw
 
 cargo run --release -p pica-edit --example edit-bench -- speed test-photos/landscapes/landscape_01.jpg
+
+# A release, which is what scripts/install.sh gives to everybody: change the version in
+# Cargo.toml, run any cargo command, commit, push, and push a tag with that version.
+# Only when the user asks for one
+git tag v0.2.0 && git push origin v0.2.0
+# What GitHub builds with every push
+scripts/bundle.sh target/release/pica dist
 ```
 
 Commits follow conventional commits (`feat:`, `fix:`, `perf:`, `docs:`).

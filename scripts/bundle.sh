@@ -12,7 +12,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -1)
 
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+"$root/scripts/licenses.py" "$app/Contents/Resources/Licenses.txt"
 cp "$program" "$app/Contents/MacOS/pica"
 strip -S "$app/Contents/MacOS/pica"
 # Rating photos takes macOS 15.

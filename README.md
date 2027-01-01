@@ -20,14 +20,26 @@ A fast photo browser and editor for large libraries on a Mac, built with Rust, w
 
 Pica only ever reads your original files.
 
-## Run it
+## Install it
+
+For Macs with Apple silicon and macOS 15 or later:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/zz85/pica/main/scripts/install.sh | bash
+```
+
+That puts the [latest release](https://github.com/zz85/pica/releases/latest) in your Applications folder. Run it again for a newer one. To remove Pica, move it to the Trash; your library stays in `~/Library/Application Support/Pica`.
+
+Pica isn't signed by a developer that Apple knows, so nobody but this repository vouches for it. If you download the zip with a browser instead, macOS doesn't open it until you run `xattr -dr com.apple.quarantine Pica.app`. After each update, it asks once more for what's in the Keychain.
+
+## Build it
+
+With [Rust](https://rustup.rs) and Xcode:
 
 ```bash
 cargo run --release --bin pica                    # your library
 cargo run --release --bin pica -- ~/Pictures/Trip # look at a folder
 ```
-
-GitHub builds the app with every push to a branch or tag. It's on the run's page under **Actions**, as a zip with `Pica.app`, for Macs with Apple silicon and macOS 15 or later. It isn't signed by a developer that Apple knows, so macOS doesn't open it after a download until you run `xattr -dr com.apple.quarantine Pica.app`. `scripts/bundle.sh target/release/pica dist` makes the same app here.
 
 You can also drop a folder on the window. Looking at one leaves no trace unless you edit or mark something, or press **Keep in Library**. The library is in `~/Library/Application Support/Pica`; `--library <dir>` uses another.
 
