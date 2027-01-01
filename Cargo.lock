@@ -4919,7 +4919,7 @@ dependencies = [
 
 [[package]]
 name = "pica"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -4952,7 +4952,7 @@ dependencies = [
 
 [[package]]
 name = "pica-cloud"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -4982,7 +4982,7 @@ dependencies = [
 
 [[package]]
 name = "pica-edit"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -5000,7 +5000,7 @@ dependencies = [
 
 [[package]]
 name = "pica-grid"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -5019,7 +5019,7 @@ dependencies = [
 
 [[package]]
 name = "pica-library"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -5066,7 +5066,7 @@ dependencies = [
 
 [[package]]
 name = "pica-models"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "image",
