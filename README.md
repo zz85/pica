@@ -28,7 +28,7 @@ For Macs with Apple silicon and macOS 15 or later:
 curl -fsSL https://raw.githubusercontent.com/zz85/pica/main/scripts/install.sh | bash
 ```
 
-That puts the [latest release](https://github.com/zz85/pica/releases/latest) in your Applications folder. Run it again for a newer one. To remove Pica, move it to the Trash; your library stays in `~/Library/Application Support/Pica`.
+That puts the [latest release](https://github.com/zz85/pica/releases/latest) in your Applications folder. Pica asks whether it may look for newer versions, once a day at GitHub, and replaces itself with one when you say so. **Check for Updates…** in the menu looks right away, and running the line again works, too. A copy that you build yourself never does that. To remove Pica, move it to the Trash; your library stays in `~/Library/Application Support/Pica`.
 
 Pica isn't signed by a developer that Apple knows, so nobody but this repository vouches for it. If you download the zip with a browser instead, macOS doesn't open it until you run `xattr -dr com.apple.quarantine Pica.app`. After each update, it asks once more for what's in the Keychain.
 
@@ -109,6 +109,7 @@ Cloud libraries appear in the sidebar with their albums, people, places and favo
 | In a slideshow | `Space` pauses, arrows go on and back or change the time for each photo, `E` changes the effect, from fades to a cube and Cover Flow, `S` shuffles, `F` full screen, `V` saves it as a video, `M` turns music on or off, `⇧M` chooses songs or a folder of them, `Enter` opens the photo, `Esc` ends it. Picks and stars work, too |
 | Cmd-Shift-`Enter` | Save a slideshow as a video without playing it: of the selected photos, or else all on screen. While one is being saved, stops it, after asking |
 | Cmd-`,` | Settings, such as how long a stack of similar shots may last |
+| Cmd-Shift-`U` | Look for a newer version of Pica |
 | `T`, `` ` `` | Statistics, and a console that tells what's happening |
 | `B` | Add to an album, in Pica or in the cloud. `Tab` chooses which |
 | `F`, `H` | In the cloud: favorite, hide |

@@ -3,6 +3,9 @@
 #
 # Its signature only says that nothing was changed since, and not who made it. So
 # macOS doesn't open one that a browser has downloaded until you allow it.
+#
+# Releases have a build number. One without, which is 0, is yours: it never replaces
+# itself with a newer one.
 set -euo pipefail
 
 program=$1

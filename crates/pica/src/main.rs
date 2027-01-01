@@ -12,7 +12,8 @@
 //! the GPU takes for the photos.
 //! `click:x,y`, `double:x,y`, `move:x,y` and `drag:x,y>x,y` use the mouse.
 //! `--cloud amazon=<folder>` uses a folder in place of a cloud service. What's in
-//! there is described in `pica-cloud/src/pretend.rs`.
+//! there is described in `pica-cloud/src/pretend.rs`. `--updates <folder>` has a
+//! newer Pica come from there, as in `pica-cloud/src/release.rs`.
 
 mod albums;
 mod browse;
@@ -64,6 +65,7 @@ mod text;
 mod timeline;
 mod trash;
 mod tray;
+mod update;
 mod viewer;
 mod views;
 mod watch;
@@ -78,7 +80,10 @@ use gpui::{
     px, size,
 };
 use gpui_platform::application;
+#[cfg(not(feature = "shot"))]
+use pica_library::update::Releases;
 use std::{path::PathBuf, time::Instant};
+use update::Updates;
 use window::{Pica, Quit};
 
 /// Where the library is, from the user's home.
@@ -111,7 +116,7 @@ fn options(args: impl Iterator<Item = String>) -> Result<Options> {
                 options.library = args.next().context("--library needs a folder")?.into()
             }
             #[cfg(feature = "shot")]
-            "--shot" | "--press" | "--after" | "--cloud" => {
+            "--shot" | "--press" | "--after" | "--cloud" | "--updates" => {
                 let value = args.next().context("missing value")?;
                 options.shot.set(&arg, value)?;
             }
@@ -143,6 +148,10 @@ fn main() {
         cx.bind_keys(keys::keys());
         cx.set_menus(keys::menus());
         cx.on_action(|_: &Quit, cx| cx.quit());
+        // A newer one goes on with the same library.
+        let library = std::path::absolute(&options.library);
+        let library = library.unwrap_or_else(|_| options.library.clone());
+        cx.set_restart_arguments(vec!["--library".into(), library.into()]);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
@@ -175,13 +184,18 @@ fn main() {
                 #[cfg(not(feature = "shot"))]
                 let services = pica_library::services();
                 #[cfg(feature = "shot")]
+                let releases = shot.releases(measure);
+                #[cfg(not(feature = "shot"))]
+                let releases = (!measure).then_some(Releases::GitHub);
+                #[cfg(feature = "shot")]
                 shot.take(measure, window, cx);
                 let pica = Pica::new(&library, services, folder, measure, window, cx);
-                let pica = pica.unwrap_or_else(|error| {
+                let mut pica = pica.unwrap_or_else(|error| {
                     eprintln!("can't open {}: {error:#}", library.display());
                     std::process::exit(1);
                 });
                 pica.stage.borrow_mut().watch.launched = Some(started);
+                pica.updates = Updates::new(releases);
                 pica
             })
         });

@@ -12,6 +12,7 @@ mod map;
 mod sight;
 mod suggest;
 mod takeout;
+mod update;
 mod videos;
 
 use image::{Rgb, RgbImage};

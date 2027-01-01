@@ -4,7 +4,7 @@ mod server;
 
 use pica_cloud::{
     Stop,
-    fetch::{Wanted, fetch, received},
+    fetch::{MODELS, Wanted, fetch, received},
 };
 use server::{Reply, Request};
 use sha2::{Digest, Sha256};
@@ -66,6 +66,7 @@ fn a_file_comes_in_parts_and_is_checked() {
         let url = format!("https://huggingface.co/{name}");
         let wanted = Wanted {
             url: &url,
+            hosts: MODELS,
             size: file.len() as u64,
             sha256: &sha256,
         };

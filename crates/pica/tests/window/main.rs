@@ -17,6 +17,7 @@ mod sign_in;
 mod suggest;
 mod timeline;
 mod tray;
+mod update;
 mod video;
 
 use image::{Rgb, RgbImage, RgbaImage};
@@ -64,6 +65,10 @@ struct Desk {
     dir: PathBuf,
     /// Folders in place of cloud services: "amazon=/some/folder".
     clouds: Vec<String>,
+    /// The app. Only a copy of it can be replaced with a newer one.
+    program: PathBuf,
+    /// A folder in place of GitHub, with a newer one.
+    updates: Option<PathBuf>,
 }
 
 impl Desk {
@@ -82,9 +87,15 @@ impl Desk {
             let name = format!("2026-03-0{}_10-00-00_000.jpg", 4 - i);
             picture.save(dir.join("photos").join(name)).unwrap();
         }
+        Self::of(dir, Vec::new())
+    }
+
+    fn of(dir: PathBuf, clouds: Vec<String>) -> Self {
         Self {
             dir,
-            clouds: Vec::new(),
+            clouds,
+            program: env!("CARGO_BIN_EXE_pica").into(),
+            updates: None,
         }
     }
 
@@ -108,11 +119,16 @@ impl Desk {
     fn run(&self, steps: &str) -> (Output, PathBuf) {
         let picture = self.dir.join("window.png");
         let photos = self.dir.join("photos");
-        let output = Command::new(env!("CARGO_BIN_EXE_pica"))
+        let output = Command::new(&self.program)
             .args(photos.exists().then_some(&photos))
             .arg("--library")
             .arg(self.dir.join("library"))
             .args(self.clouds.iter().flat_map(|cloud| ["--cloud", cloud]))
+            .args(
+                self.updates
+                    .iter()
+                    .flat_map(|from| ["--updates".as_ref(), from.as_os_str()]),
+            )
             .args(["--press", steps, "--shot"])
             .arg(&picture)
             .output()

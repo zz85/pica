@@ -300,8 +300,9 @@ impl Pica {
             let done = shown.saturating_sub(status.unsharp);
             lines.push(("Sharpening thumbnails".into(), left, done, shown));
         }
-        let movie = self.movie_line(cx);
-        if lines.is_empty() && status.problems == 0 && movie.is_none() {
+        let (movie, update) = (self.movie_line(cx), self.update_line(cx));
+        let quiet = movie.is_none() && update.is_none();
+        if lines.is_empty() && status.problems == 0 && quiet {
             return None;
         }
         let bar = |(what, far, done, total): (String, String, u32, u32)| {
@@ -316,15 +317,7 @@ impl Pica {
                         .child(div().flex_1().min_w_0().truncate().child(what))
                         .child(div().flex_none().text_color(rgb(SECONDARY)).child(far)),
                 )
-                .child(
-                    div().h(px(3.0)).rounded_full().bg(rgb(BORDER)).child(
-                        div()
-                            .h_full()
-                            .rounded_full()
-                            .bg(rgb(ACCENT))
-                            .w(relative(done as f32 / total.max(1) as f32)),
-                    ),
-                )
+                .child(meter(done as f32 / total.max(1) as f32))
         };
         let problems = (status.problems > 0).then(|| {
             let files = match status.problems {
@@ -347,9 +340,17 @@ impl Pica {
                 .border_color(rgb(BORDER))
                 .children(movie)
                 .children(lines.into_iter().map(bar))
-                .children(problems),
+                .children(problems)
+                .children(update),
         )
     }
+}
+
+/// How far something is, from 0 to 1.
+pub fn meter(far: f32) -> Div {
+    let done = div().h_full().rounded_full().bg(rgb(ACCENT));
+    let bar = div().h(px(3.0)).rounded_full().bg(rgb(BORDER));
+    bar.child(done.w(relative(far)))
 }
 
 /// One line to click on.

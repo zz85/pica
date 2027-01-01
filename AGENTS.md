@@ -12,6 +12,7 @@ Pica is a personal photo browser and editor for macOS, in Rust with wgpu and GPU
 - **Sign-ins stay in the Keychain.** They're never logged or written to a file, and only go to the service's own addresses.
 - **One of each thing.** Extend the existing renderer, pipeline or store instead of adding a second. No settings for things the app can work out; what's left is in `crates/pica/src/settings.rs`.
 - **Photos never leave the Mac to be understood.** Models run here, and are only downloaded after the user says so, by `crates/pica-cloud/src/fetch.rs`. Tests use pretend models, which only know colors.
+- **Pica only looks for a newer version of itself if the user wants that**, and only replaces itself when they say so. Tests get it from a folder (`--updates`), never from GitHub. `target/release/pica` never replaces itself.
 - **Core code knows nothing about the UI.** Only `crates/pica` depends on GPUI.
 - **Record decisions** in `docs/DECISIONS.md`: date, status, context, decision, alternatives, consequences.
 
@@ -65,6 +66,8 @@ cargo run --release -p pica-edit --example edit-bench -- speed test-photos/lands
 # Cargo.toml, run any cargo command, commit, push, and push a tag with that version.
 # Only when the user asks for one
 git tag v0.2.0 && git push origin v0.2.0
+# Its Pica.zip is also what installed copies replace themselves with, so its name, the
+# tag's form (v0.2.0) and the bundle ID have to stay
 # What GitHub builds with every push
 scripts/bundle.sh target/release/pica dist
 ```

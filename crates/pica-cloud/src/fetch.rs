@@ -1,4 +1,4 @@
-//! Gets large files that anybody may have, such as models.
+//! Gets large files that anybody may have: models, and newer versions of Pica.
 //!
 //! This has nothing to do with anyone's library: nothing that's sent says who asks.
 //! What was received stays when it breaks off, and the rest follows next time.
@@ -17,9 +17,9 @@ use std::{
 };
 use url::Url;
 
-/// Where files come from. They send us on to their own storage, but never further.
-const HOST: &str = "huggingface.co";
-const STORAGE: [&str; 2] = [".huggingface.co", ".hf.co"];
+/// Where models come from: these, and what ends like the ones with a dot. They send us
+/// on to their own storage, but never further.
+pub const MODELS: &[&str] = &["huggingface.co", ".huggingface.co", ".hf.co"];
 const REDIRECTS: u32 = 5;
 /// How often it may break off without anything new.
 const ATTEMPTS: u32 = 6;
@@ -29,6 +29,8 @@ const PIECE: usize = 1 << 20;
 #[derive(Clone, Copy, Debug)]
 pub struct Wanted<'a> {
     pub url: &'a str,
+    /// Where it may come from, such as [`MODELS`].
+    pub hosts: &'a [&'a str],
     pub size: u64,
     /// In hex.
     pub sha256: &'a str,
@@ -110,7 +112,7 @@ fn receive(
     stop: &Stop,
     came: &mut impl FnMut(u64),
 ) -> io::Result<()> {
-    let mut answer = ask(wanted.url, *length, stop)?;
+    let mut answer = ask(wanted.url, wanted.hosts, *length, stop)?;
     match answer.status() {
         206 if starts(answer.header("content-range")) == Some(*length) => {}
         // All of it, from the beginning.
@@ -154,10 +156,15 @@ fn starts(range: &str) -> Option<u64> {
 }
 
 /// Asks for a file from some byte on, wherever it's kept.
-fn ask<'a>(url: &str, from: u64, stop: &'a Stop) -> io::Result<Incoming<'a>> {
+pub(crate) fn ask<'a>(
+    url: &str,
+    hosts: &[&str],
+    from: u64,
+    stop: &'a Stop,
+) -> io::Result<Incoming<'a>> {
     let mut url = Url::parse(url).map_err(io::Error::other)?;
     for _ in 0..=REDIRECTS {
-        if !is_known(&url) {
+        if !is_known(&url, hosts) {
             return Err(io::Error::other("the server sends us somewhere else"));
         }
         let mut headers = Headers::default();
@@ -174,9 +181,12 @@ fn ask<'a>(url: &str, from: u64, stop: &'a Stop) -> io::Result<Incoming<'a>> {
     Err(io::Error::other("the server sends us around in circles"))
 }
 
-fn is_known(url: &Url) -> bool {
+fn is_known(url: &Url, hosts: &[&str]) -> bool {
     let host = url.host_str().unwrap_or_default();
-    let is_ours = host == HOST || STORAGE.iter().any(|end| host.ends_with(end));
+    let is_ours = hosts.iter().any(|known| match known.starts_with('.') {
+        true => host.ends_with(known),
+        false => host == *known,
+    });
     url.scheme() == "https" && url.port().is_none() && is_ours
 }
 
@@ -186,13 +196,14 @@ mod tests {
 
     #[test]
     fn files_only_come_from_where_they_should() {
-        let known = |url: &str| is_known(&Url::parse(url).unwrap());
+        let known = |url: &str| is_known(&Url::parse(url).unwrap(), MODELS);
         assert!(known("https://huggingface.co/a/b"));
         assert!(known("https://cas-bridge.xethub.hf.co/x?signed=1"));
         assert!(!known("http://huggingface.co/a/b"));
         assert!(!known("https://huggingface.co:444/a"));
         assert!(!known("https://hf.co.example.com/a"));
         assert!(!known("https://evilhf.co/a"));
+        assert!(!known("https://github.com/a"));
     }
 
     #[test]

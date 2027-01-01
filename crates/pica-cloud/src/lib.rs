@@ -18,6 +18,7 @@ mod notes;
 mod pacing;
 #[cfg(feature = "pretend")]
 pub mod pretend;
+pub mod release;
 mod session;
 mod store;
 

@@ -24,6 +24,7 @@ use crate::{
     suggest::{self, Page, Suggesting},
     text, timeline,
     tray::Tray,
+    update::Updates,
     viewer::Compare,
     views::{self, Arrangement, caption},
     years::{self, month_of},
@@ -149,6 +150,7 @@ actions!(
         ToggleStacks,
         TrashRejected,
         Settings,
+        CheckForUpdates,
         Statistics,
         ToggleConsole,
         CleanUp,
@@ -286,6 +288,7 @@ pub struct Pica {
     pub awaited: Option<(u32, bool)>,
     pub lock: Lock,
     pub signing: Signing,
+    pub updates: Updates,
     /// Shown for a moment. The number tells one from the next.
     pub said: Option<(u64, SharedString)>,
     /// The photo in the middle of each source, or of a part of it, when that was
@@ -325,6 +328,7 @@ impl Pica {
             this.movie.leave();
             this.library.flush();
             this.library.leave_no_videos();
+            this.updates.leave();
             async {}
         })
         .detach();
@@ -357,6 +361,7 @@ impl Pica {
             awaited: None,
             lock: Lock::default(),
             signing: Signing::default(),
+            updates: Updates::default(),
             said: None,
             places: HashMap::new(),
             unfolding: None,
@@ -385,6 +390,7 @@ impl Pica {
             self.set_gaps();
             let film = self.has(Setting::FilmStrip);
             self.stage.borrow_mut().film.jump(film);
+            self.begin_updates(cx);
         }
         self.status = status;
         if self.status.ready {
@@ -979,6 +985,7 @@ impl Pica {
             || self.clipboard.is_busy()
             || self.tray.is_busy()
             || self.people.is_busy()
+            || self.updates.is_busy()
     }
 
     fn measure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1095,6 +1102,14 @@ pub fn button(
         .bg(rgb(BORDER))
         .hover(|s| s.bg(rgb(0x404040)))
         .child(label.into())
+}
+
+/// One that fits in a line of small text.
+pub fn small(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+) -> gpui::Stateful<gpui::Div> {
+    button(id, label).h(px(18.0)).px(px(6.0))
 }
 
 pub fn overlay() -> gpui::Div {
@@ -1433,6 +1448,7 @@ impl Pica {
             };
             RedoCollage => |this, cx| this.undo_collage(false, cx);
             Settings => |this, cx| this.show_settings(cx);
+            CheckForUpdates => |this, cx| this.check_for_updates(cx);
             Statistics => |this, cx| this.toggle_stats(cx);
             ToggleConsole => |this, cx| this.toggle_console(cx);
         );

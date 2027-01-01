@@ -5,12 +5,13 @@ use crate::{
     dialog::{Dialog, row},
     play::{Awake, seed},
     reel::{Made, Order, Supply, Talk, make},
+    sidebar::meter,
     slides::{Choice, Effect, SECONDS, length},
     text,
-    window::{ACCENT, BORDER, Pica, SECONDARY, button, choose, waker},
+    window::{Pica, SECONDARY, choose, small, waker},
 };
 use anyhow::Result;
-use gpui::{Context, Div, PathPromptOptions, SharedString, div, prelude::*, px, relative, rgb};
+use gpui::{Context, Div, PathPromptOptions, SharedString, div, prelude::*, px, rgb};
 use objc2_foundation::{NSActivityOptions, ns_string};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -290,14 +291,10 @@ impl Pica {
             let name = div().flex_1().min_w_0().truncate().child(name);
             div().flex().items_center().gap_2().child(name)
         };
-        let small =
-            |id: &'static str, label: &'static str| button(id, label).h(px(18.0)).px(px(6.0));
         if let Some(making) = &self.movie.making {
             let (at, far) = making.talk.at();
             let photos = text::thousands(making.photos);
             let at = format!("{} of {photos}", text::thousands(at as u32));
-            let bar = div().h(px(3.0)).rounded_full().bg(rgb(BORDER));
-            let done = div().h_full().rounded_full().bg(rgb(ACCENT));
             let stop = small("stop movie", "✕").on_click(cx.listener(|this, _, _, cx| {
                 this.plan_movie(cx);
             }));
@@ -311,7 +308,7 @@ impl Pica {
                             .child(quiet(at))
                             .child(stop),
                     )
-                    .child(bar.child(done.w(relative(far as f32)))),
+                    .child(meter(far as f32)),
             );
         }
         let made = self.movie.made.as_ref()?;

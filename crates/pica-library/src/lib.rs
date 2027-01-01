@@ -48,6 +48,7 @@ pub mod thumbs;
 pub mod tiles;
 mod transfers;
 mod trash;
+pub mod update;
 mod versions;
 pub mod video;
 mod view;

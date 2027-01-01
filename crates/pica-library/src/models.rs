@@ -11,7 +11,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use pica_cloud::{
     Stop,
-    fetch::{self, Wanted},
+    fetch::{self, MODELS, Wanted},
 };
 use pica_models::{files::Model, pretend};
 use std::{
@@ -218,6 +218,7 @@ fn get(shared: &Shared, model: Model, stop: &Stop) -> Result<()> {
         let url = file.url();
         let wanted = Wanted {
             url: &url,
+            hosts: MODELS,
             size: file.size,
             sha256: file.sha256,
         };

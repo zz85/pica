@@ -43,7 +43,7 @@ impl Desk {
             format!("{service}={}", home.display())
         });
         let clouds = clouds.collect();
-        Self { dir, clouds }
+        Self::of(dir, clouds)
     }
 
     /// The colors of three photos after some steps, up to the first that isn't there.

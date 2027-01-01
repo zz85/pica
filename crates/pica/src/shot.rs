@@ -15,7 +15,7 @@ use objc2::rc::Retained;
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow};
 use objc2_foundation::{NSPoint, NSProcessInfo};
 use pica_cloud::pretend::Pretend;
-use pica_library::Service;
+use pica_library::{Service, update::Releases};
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
@@ -36,6 +36,7 @@ pub struct Shot {
     steps: Vec<Step>,
     after: Option<f64>,
     clouds: Vec<Arc<dyn Service>>,
+    releases: Option<Releases>,
 }
 
 /// Something the user could do.
@@ -255,6 +256,7 @@ impl Shot {
         match option {
             "--shot" => self.to = Some(value.into()),
             "--after" => self.after = Some(value.parse()?),
+            "--updates" => self.releases = Some(Releases::Folder(value.into())),
             "--cloud" => {
                 let (id, folder) = value.split_once('=').context("a cloud is name=folder")?;
                 let all = [
@@ -288,6 +290,14 @@ impl Shot {
         match self.is_wanted(measuring) {
             true => self.clouds.clone(),
             false => pica_library::services(),
+        }
+    }
+
+    /// Where newer versions come from. That's never GitHub then.
+    pub fn releases(&self, measuring: bool) -> Option<Releases> {
+        match self.is_wanted(measuring) {
+            true => self.releases.clone(),
+            false => Some(Releases::GitHub),
         }
     }
 

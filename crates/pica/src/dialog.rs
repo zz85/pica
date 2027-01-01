@@ -49,6 +49,8 @@ pub enum Dialog {
     Person(Naming),
     /// What to call one of Pica's own albums.
     Rename(i64),
+    /// Whether to replace Pica with a newer one.
+    Update,
 }
 
 const SIZES: [(Option<u32>, &str); 4] = [
@@ -104,6 +106,7 @@ impl Pica {
             Some(Dialog::SignIn) => self.go_on_signing_in(cx),
             Some(Dialog::Homes(homes)) => self.go_home(homes, cx),
             Some(Dialog::Collages) => self.open_draft(cx),
+            Some(Dialog::Update) => self.update_pica(cx),
             Some(Dialog::Model(model)) => self.get_model(model, cx),
             Some(Dialog::Upload(source)) => self.library.upload(self.targets(), source),
             Some(album @ Dialog::Album(_)) => {
@@ -161,6 +164,7 @@ impl Pica {
             }
             Dialog::Person(naming) => (Self::naming_title(naming), "Done"),
             Dialog::Rename(_) => ("Rename the Album".into(), "Rename"),
+            Dialog::Update => self.update_title(),
         };
         let content = match dialog {
             Dialog::Paste(groups) => self.paste_choices(groups, cx),
@@ -183,6 +187,7 @@ impl Pica {
             Dialog::Model(model) => sight::explain(*model),
             Dialog::Person(naming) => self.naming(naming, cx),
             Dialog::Rename(_) => self.album_name_field(),
+            Dialog::Update => self.explain_update(),
         };
         let card =
             div()

@@ -151,6 +151,7 @@ pub fn keys() -> Vec<KeyBinding> {
         }
         Some("grid || photo") => {
             "cmd-," Settings;
+            "cmd-shift-u" CheckForUpdates;
             "cmd-o" LookAtFolder;
             "cmd-k" Keep;
             "cmd-w" CloseSource;
@@ -290,6 +291,7 @@ pub fn menus() -> Vec<Menu> {
     vec![
         Menu::new("Pica").items([
             MenuItem::action("Settings…", Settings),
+            MenuItem::action("Check for Updates…", CheckForUpdates),
             MenuItem::separator(),
             MenuItem::action("Quit Pica", Quit),
         ]),

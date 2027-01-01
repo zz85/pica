@@ -32,12 +32,14 @@ pub enum Setting {
     FilmStrip,
     ScrollThrough,
     DockedInfo,
+    /// Only where that's possible.
+    Updates,
     /// Has a key of its own, so it isn't among the settings.
     Info,
 }
 
 impl Setting {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::EditAtOnce,
         Self::FilmStrip,
         Self::ScrollThrough,
@@ -46,6 +48,8 @@ impl Setting {
         Self::AllSections,
         Self::Fisheye,
         Self::Hidden,
+        Self::Updates,
+        // What belongs to it is below it.
         Self::Stacks,
     ];
 
@@ -61,6 +65,7 @@ impl Setting {
             Self::FilmStrip => "film strip",
             Self::ScrollThrough => "scroll through",
             Self::DockedInfo => "docked info",
+            Self::Updates => "updates",
             Self::Info => "info",
         }
     }
@@ -76,6 +81,7 @@ impl Setting {
             Self::FilmStrip => "Show a strip of photos below an open one",
             Self::ScrollThrough => "Scroll through open photos",
             Self::DockedInfo => "Show Info above the histogram",
+            Self::Updates => "Look for newer versions of Pica",
             Self::Info => "Show all about a photo",
         }
     }
@@ -91,6 +97,7 @@ impl Setting {
             Self::FilmStrip => "Scroll over it to go past many. V shows or hides it.",
             Self::ScrollThrough => "Up and down goes to the next ones. Without this, it zooms.",
             Self::DockedInfo => "While editing, instead of over the photo. I shows or hides it.",
+            Self::Updates => "Once a day, at GitHub. It learns nothing about your photos.",
             Self::Info => "Where it is, and what's known about it there.",
         }
     }
@@ -110,8 +117,16 @@ impl Pica {
         }
     }
 
+    /// Whether the user hasn't said anything about it.
+    pub fn is_undecided(&self, setting: Setting) -> bool {
+        self.library.setting(setting.name()).is_none()
+    }
+
     pub fn switch(&mut self, setting: Setting, cx: &mut Context<Self>) {
-        let on = !self.has(setting);
+        self.turn(setting, !self.has(setting), cx);
+    }
+
+    pub fn turn(&mut self, setting: Setting, on: bool, cx: &mut Context<Self>) {
         let value = if on { "on" } else { "off" };
         self.library.set_setting(setting.name(), value);
         match setting {
@@ -125,6 +140,7 @@ impl Pica {
             Setting::Fisheye => self.bend_timeline(),
             Setting::Hidden => self.lock_hidden(cx),
             Setting::FilmStrip => self.stage.borrow_mut().film.go(on),
+            Setting::Updates => self.look_daily(cx),
             Setting::EditAtOnce
             | Setting::AllLooks
             | Setting::ScrollThrough
@@ -172,12 +188,14 @@ impl Pica {
     }
 
     pub fn settings(&self, cx: &mut Context<Self>) -> Div {
+        let mut all = Setting::ALL.to_vec();
+        all.retain(|setting| *setting != Setting::Updates || self.updates.is_possible());
         div()
             .mx(px(-8.0))
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .children(Setting::ALL.map(|setting| self.setting(setting, cx)))
+            .children(all.into_iter().map(|setting| self.setting(setting, cx)))
             .when(self.has(Setting::Stacks), |all| {
                 all.child(self.span_choices(cx))
             })

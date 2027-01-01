@@ -1441,7 +1441,7 @@ The files are made in the folder `copied` in the library, in the background, and
 **Context**: Others should be able to install Pica without Rust, Xcode or an account.
 **Decision**: A tag with a version becomes a release on GitHub with `Pica.zip`, and `scripts/install.sh` gets the latest one. `curl … | bash` runs it.
 - It goes to `/Applications`, or the one in the home folder if that can't be changed. It never asks for a password.
-- The new version is complete and checked before it takes the place of the old one, and another app with the same name is left alone. Running it again is how to update.
+- The new version is complete and checked before it takes the place of the old one, and another app with the same name is left alone. Running it again brings it up to date.
 - The tag has to be the version in `Cargo.toml`. Only the step that makes the release may write to the repository, and it runs no code from there or from packages.
 - The app has the licenses of everything inside it, which `scripts/licenses.py` collects. Most of them ask for that as soon as others get the app.
 **Alternatives Considered**:
@@ -1450,7 +1450,30 @@ The files are made in the folder `copied` in the library, in the background, and
 **Consequences**:
 - (+) It opens without a warning, because macOS only checks what browsers and the like have marked as downloaded
 - (-) So nobody checks it but those who run it. A signature from Apple, for $99 a year, would change that, and the questions about the Keychain after each update
-- (-) It doesn't update itself
+
+## [Feature] Pica replaces itself with a newer one
+
+**Date**: 2027-01-01
+**Status**: Decided, working
+**Context**: Who has installed Pica doesn't hear about newer versions, and needs the Terminal for each.
+**Decision**: Pica looks at the newest release on GitHub, offers it at the bottom of the sidebar, and takes its own place with it after **Update**.
+- It asks once whether it may look, and sends nothing before that. Then it's once a day, which the settings can change. **Check for Updates…** (`⇧⌘U`) looks right away. The request is the same for everybody, and says nothing about the user, their library or their version.
+- GitHub says which version is the newest, how large its `Pica.zip` is and what its checksum is. Where it is, only the code says. `fetch.rs`, which gets models, gets it, too, and each download has its own list of hosts.
+- The rules are those of `scripts/install.sh`. The new one is unpacked next to the old one, and has to be whole, signed, called `io.github.zz85.pica`, the version that was promised, and for this macOS. Until then, nothing changes. Nobody is asked for a password: who may not change the folder gets the page of the release instead.
+- Both change places in one step (`RENAME_SWAP`), so there's never a moment without Pica. The old one goes when Pica quits, because macOS wants to see that a program that runs is still the same.
+- **Restart** opens the new one with the same library. Otherwise, it's there the next time.
+- Only a release does that. One from cargo isn't in an app, and one from `scripts/bundle.sh` has the build number 0.
+**Measured**: 1.3 s for all of it with a real release of 27 MB.
+**Alternatives Considered**:
+- Sparkle, which most Mac apps use: a second way to download, a framework to bundle and sign, and a list of versions to keep somewhere
+- To look without asking: it's only one request a day, but Pica says that nothing leaves the Mac unasked
+- To install while quitting: nobody would see if it went wrong
+- Signatures with a key of our own, whose private half would be a secret at GitHub: who can change releases there can most likely also start a build that uses it. A key that stays on one Mac would help, but then only that Mac could make releases. Still open; from the first version on that asks for signatures, every release needs one
+**Consequences**:
+- (+) Newer versions reach everybody, with two clicks
+- (-) Only HTTPS and GitHub vouch for what's installed, as with the script
+- (-) To macOS, each version is another app, so it asks again about the Keychain and some folders. A signature from Apple would end that
+- (-) Copies of 0.2.0 and before don't have it, and need the script once more
 
 ## [Technical] Everything is a command
 

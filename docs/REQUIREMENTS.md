@@ -66,6 +66,9 @@ Priorities, in order: browsing and culling, then filters and curves, then AI and
 - Statistics from real use: how much was looked at and loaded, what came from the cloud at which size, and how long it all took
 - A small console with what's happening right now
 
+**Stay up to date**
+- Notice a newer version, if the user wants that, and replace itself after they say so. Nothing about them or their photos is sent for it
+
 ## Targets
 
 | | v1 target | v2 target |
