@@ -67,7 +67,7 @@ Cloud libraries appear in the sidebar with their albums, people, places and favo
 | Cmd-`F` or `/` | Search names, albums, people, places, cameras, dates and captions. Photos show while you type, `Enter` adds those with that in them, and `Esc` goes back to where you were |
 | `G`, `N`, `D` | In the grid: things in photos, more like this one, describe the selected ones in words |
 | `⇧P`, `⇧N` | People, and what somebody is called. The same name for two of them makes them one. `N` does it, too, on their page. `⇧N` also renames one of Pica's own albums |
-| `I` | All about a photo: where it is, and its other versions |
+| `I` | All about a photo: where it is, and its other versions. While editing, the settings can have it above the histogram instead of over the photo |
 | `⇧H` | Hidden photos, once they're turned on in the settings. macOS asks who you are |
 | `J`, right click | Show a photo where it is: with all photos, its event, its folder, its cloud library, an album, in Finder. The blue names next to a photo's own go to its cloud library, folder and albums with a click, and `Esc` comes back |
 | `W` | Show only photos in some places, or in no cloud |

@@ -37,10 +37,11 @@ const PHOTO: (u32, u32) = (574, 435);
 const EXPOSURE: (u32, u32) = (1295, 513);
 
 /// What can be switched in the settings, from the top.
-const SWITCHES: [&str; 8] = [
+const SWITCHES: [&str; 9] = [
     "edit at once",
     "film strip",
     "scroll through",
+    "docked info",
     "all looks",
     "all sections",
     "fisheye",
@@ -51,12 +52,12 @@ const SWITCHES: [&str; 8] = [
 /// Clicks a switch in the settings.
 fn switch(name: &str) -> String {
     let number = SWITCHES.iter().position(|s| *s == name).expect(name);
-    format!("click:896,{}", 221 + number * 575 / 10)
+    format!("click:896,{}", 192 + number * 575 / 10)
 }
 
 /// Clicks how long a stack can take: the first choice is 0.
 fn span(choice: u32) -> String {
-    format!("click:{},688", [567, 655, 739, 822][choice as usize])
+    format!("click:{},717", [567, 655, 739, 822][choice as usize])
 }
 
 struct Desk {
@@ -409,6 +410,35 @@ fn settings_apply_at_once_and_after_a_restart() {
         switch("edit at once")
     ));
     assert!(!is_panel(&picture, panel) && !is_panel(&picture, sidebar));
+}
+
+#[test]
+fn info_can_be_above_the_histogram() {
+    let desk = Desk::new("docked-info");
+    let is = |picture: &RgbaImage, place, grey: u8| {
+        at(picture, place).iter().all(|c| c.abs_diff(grey) <= 3)
+    };
+    // The corner of the card over the photo, and where the histogram is without it in
+    // the panel: a little darker.
+    let card = |picture: &RgbaImage| is(picture, (1130, 815), 0x24);
+    let histogram = |picture: &RgbaImage| {
+        let edge = [1166, 1420].map(|x| is(picture, (x, 56), 0x1a));
+        assert_eq!(edge[0], edge[1]);
+        edge[0]
+    };
+    let open = "right left left left enter e";
+    let over = desk.after(&format!("{open} i"));
+    assert!(card(&over) && histogram(&over));
+    let above = desk.after(&format!("{open} cmd-, {} enter", switch("docked info")));
+    assert!(!card(&above) && !histogram(&above));
+    // The histogram is right below, and the adjustments still have most of the room.
+    let below = (60..400).find(|y| is(&above, (1420, *y), 0x1a) && is(&above, (1420, y + 4), 0x1a));
+    assert!(below.is_some_and(|y| y > 120 && y < 380), "{below:?}");
+    // Without the panel, it's over the photo again.
+    let alone = desk.after("right left left left enter");
+    assert!(is(&alone, (1422, 815), 0x24));
+    let without = desk.after(&format!("{open} i"));
+    assert!(!card(&without) && histogram(&without));
 }
 
 #[test]

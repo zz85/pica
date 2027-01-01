@@ -52,6 +52,7 @@ impl Pica {
             .border_l_1()
             .border_color(rgb(BORDER))
             .occlude()
+            .children(self.docked_info(cx))
             .child(self.histogram())
             .when(selected > 1, |panel| panel.child(self.many(selected, cx)))
             .child(self.commands(cx))

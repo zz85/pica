@@ -7,7 +7,8 @@ use crate::{
     window::{BORDER, PANEL, Pica, SECONDARY, button},
 };
 use gpui::{
-    Context, Div, FontWeight, IntoElement, MouseButton, SharedString, div, prelude::*, px, rgb,
+    Context, Div, FontWeight, IntoElement, MouseButton, SharedString, Stateful, div, prelude::*,
+    px, relative, rgb,
 };
 use pica_library::{Copy, Description};
 
@@ -49,7 +50,44 @@ impl Pica {
         self.look_up(cx);
     }
 
+    /// The card above everything else, in the corner.
     pub fn info(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.has(Setting::DockedInfo) && self.stage.borrow().panel.is_on() {
+            return None;
+        }
+        let card = self.info_card("info", cx)?;
+        Some(
+            card.absolute()
+                .right(px(10.0))
+                .bottom(px(50.0))
+                .w(px(300.0))
+                .max_h(px(520.0))
+                .rounded_lg()
+                .bg(rgb(PANEL))
+                .border_1()
+                .border_color(rgb(BORDER))
+                .shadow_lg()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+        )
+    }
+
+    /// The same as a part of the panel, if that's where the user wants it. Leaves
+    /// most of the room to the adjustments.
+    pub fn docked_info(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.has(Setting::DockedInfo) {
+            return None;
+        }
+        let part = self.info_card("docked info", cx)?;
+        Some(
+            part.flex_none()
+                .max_h(relative(0.38))
+                .border_b_1()
+                .border_color(rgb(BORDER)),
+        )
+    }
+
+    fn info_card(&self, name: &'static str, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let (id, photo) = self.details.as_ref().filter(|_| self.has(Setting::Info))?;
         let position = photo.details.latitude.zip(photo.details.longitude);
         let faces = self.faces(*id, photo, cx);
@@ -57,7 +95,7 @@ impl Pica {
         let links = self.links(usize::MAX, cx);
         let observations = self.observations(*id, &photo.things, cx);
         let mut words = text::details(photo).into_iter();
-        let name = words.next().unwrap_or_default();
+        let title = words.next().unwrap_or_default();
         // Where it is follows below.
         words.next_back();
         let lens = text::lens(&photo.details).map(str::to_owned);
@@ -91,24 +129,12 @@ impl Pica {
         });
         Some(
             div()
-                .id("info")
-                .absolute()
-                .right(px(10.0))
-                .bottom(px(50.0))
-                .w(px(300.0))
-                .max_h(px(520.0))
+                .id(name)
                 .overflow_y_scroll()
                 .p(px(14.0))
                 .flex()
                 .flex_col()
                 .gap(px(10.0))
-                .rounded_lg()
-                .bg(rgb(PANEL))
-                .border_1()
-                .border_color(rgb(BORDER))
-                .shadow_lg()
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     div()
                         .flex()
@@ -117,7 +143,7 @@ impl Pica {
                                 .flex_1()
                                 .min_w_0()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child(name),
+                                .child(title),
                         )
                         .child(
                             div()

@@ -1322,6 +1322,19 @@ The files are made in the folder `copied` in the library, in the background, and
 - (+) It costs nothing, because the repository is public. In a private one, each minute on a Mac costs ten times as much as on Linux
 - (-) Without a signature that lasts, macOS asks for the Keychain again with every build
 
+## [Feature] Info can be above the histogram
+
+**Date**: 2027-01-01
+**Status**: Decided, working
+**Context**: `I` covers a corner of the photo, which is in the way while editing it.
+**Decision**: **Show Info above the histogram**, in the settings, has the same card as the first part of the panel. It's off at first.
+- `I` and its cross still show and hide it. Without the panel, it's over the photo as before, so there's one key and one card, in one of two places.
+- It takes up to 38% of the panel and scrolls inside. The histogram and the sliders below keep the rest.
+**Alternatives Considered**:
+- Always there: the panel is short on a laptop, and most of the time the sliders need it more
+- A section to fold, as the others have: a second way to do what `I` does
+**Consequences**: (-) The histogram moves down when Info is shown
+
 ## [Technical] One line installs Pica
 
 **Date**: 2027-01-01

@@ -31,15 +31,17 @@ pub enum Setting {
     Hidden,
     FilmStrip,
     ScrollThrough,
+    DockedInfo,
     /// Has a key of its own, so it isn't among the settings.
     Info,
 }
 
 impl Setting {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::EditAtOnce,
         Self::FilmStrip,
         Self::ScrollThrough,
+        Self::DockedInfo,
         Self::AllLooks,
         Self::AllSections,
         Self::Fisheye,
@@ -58,6 +60,7 @@ impl Setting {
             Self::Hidden => "hidden photos",
             Self::FilmStrip => "film strip",
             Self::ScrollThrough => "scroll through",
+            Self::DockedInfo => "docked info",
             Self::Info => "info",
         }
     }
@@ -72,6 +75,7 @@ impl Setting {
             Self::Hidden => "Offer hidden photos",
             Self::FilmStrip => "Show a strip of photos below an open one",
             Self::ScrollThrough => "Scroll through open photos",
+            Self::DockedInfo => "Show Info above the histogram",
             Self::Info => "Show all about a photo",
         }
     }
@@ -86,6 +90,7 @@ impl Setting {
             Self::Hidden => "In the sidebar, behind Touch ID or your Mac's password.",
             Self::FilmStrip => "Scroll over it to go past many. V shows or hides it.",
             Self::ScrollThrough => "Up and down goes to the next ones. Without this, it zooms.",
+            Self::DockedInfo => "While editing, instead of over the photo. I shows or hides it.",
             Self::Info => "Where it is, and what's known about it there.",
         }
     }
@@ -120,7 +125,11 @@ impl Pica {
             Setting::Fisheye => self.bend_timeline(),
             Setting::Hidden => self.lock_hidden(cx),
             Setting::FilmStrip => self.stage.borrow_mut().film.go(on),
-            Setting::EditAtOnce | Setting::AllLooks | Setting::ScrollThrough | Setting::Info => {}
+            Setting::EditAtOnce
+            | Setting::AllLooks
+            | Setting::ScrollThrough
+            | Setting::DockedInfo
+            | Setting::Info => {}
         }
         cx.notify();
     }
