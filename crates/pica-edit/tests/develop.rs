@@ -631,7 +631,13 @@ fn a_photo_is_turned_in_space() {
     ] {
         for (x, y) in [(36.0, 26.0), (6.0, 26.0), (36.0, 4.0)] {
             let at = place(corner.0 * x, corner.1 * y);
-            assert_eq!(pixel(&picture, at.0, at.1), color, "{x} {y} {at:?}");
+            let there = pixel(&picture, at.0, at.1);
+            // Drivers don't agree on how far around a place to look.
+            let apart = there.iter().zip(color).map(|(a, b)| a.abs_diff(b)).max();
+            assert!(
+                apart < Some(20),
+                "{x} {y} {at:?} is {there:?} instead of {color:?}"
+            );
         }
         for (x, y) in [(36.0, 34.0), (46.0, 26.0)] {
             let at = place(corner.0 * x, corner.1 * y);

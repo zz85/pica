@@ -5,7 +5,7 @@ use crate::{
     browse::Arrival,
     dialog::{Dialog, choices},
     settings::Setting,
-    text,
+    system, text,
     window::{ACCENT, Pica, SECONDARY, button, overlay},
 };
 use gpui::{Context, Div, IntoElement, SharedString, Stateful, div, prelude::*, px, rgb};
@@ -343,9 +343,10 @@ pub fn explain(model: Model) -> Div {
         Model::Faces => "DeepInsight",
     };
     let needs = format!(
-        "That needs a model: {} by {by}, from huggingface.co. It works on this Mac, so your \
+        "That needs a model: {} by {by}, from huggingface.co. It works on {}, so your \
          photos stay here.",
-        model.name()
+        model.name(),
+        system::COMPUTER
     );
     let words = |text: String| div().text_color(rgb(SECONDARY)).child(text);
     div()

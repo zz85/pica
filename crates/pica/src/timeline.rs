@@ -205,7 +205,10 @@ impl Pica {
             return;
         }
         let gathers = self.is_gathering();
-        let (extend, toggle) = (throw.modifiers.shift, throw.modifiers.platform || gathers);
+        let (extend, toggle) = (
+            throw.modifiers.shift,
+            throw.modifiers.secondary(cx) || gathers,
+        );
         let (x, y) = self.stage.borrow().in_grid(throw.start);
         if self.is_map() {
             self.click_map((x, y), extend || toggle, cx);

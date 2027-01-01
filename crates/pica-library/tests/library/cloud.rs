@@ -351,7 +351,12 @@ fn the_cloud_is_browsed_and_downloaded_from() {
         panic!("{described:?}")
     };
     assert!(local.path.ends_with("downloads/first.jpg"));
-    assert_eq!(local.location, Some(downloads.join("first.jpg")));
+    // Windows has two ways to write where that is.
+    let location = local
+        .location
+        .as_ref()
+        .and_then(|at| at.canonicalize().ok());
+    assert_eq!(location, downloads.join("first.jpg").canonicalize().ok());
     assert_eq!(remote.service.as_deref(), Some("amazon"));
     assert_eq!((&*remote.path, described.details.width), ("first.jpg", 900));
     assert_eq!(library.status().downloads.as_ref(), Some(&downloads));

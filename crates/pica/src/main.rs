@@ -16,6 +16,9 @@
 //! newer Pica come from there, as in `pica-cloud/src/release.rs`. `--today 2026-03-04`
 //! takes that day for today, and `--window 1000x560` makes it as large as that.
 
+// Without a console of its own. Tests read what it says.
+#![cfg_attr(all(windows, not(feature = "shot")), windows_subsystem = "windows")]
+
 mod advice;
 mod albums;
 mod around;
@@ -32,7 +35,9 @@ mod dialog;
 mod drag;
 mod editing;
 mod films;
+mod frame;
 mod gather;
+mod ground;
 mod homes;
 mod improve;
 mod info;
@@ -65,6 +70,7 @@ mod space;
 mod stage;
 mod stats;
 mod suggest;
+mod system;
 mod table;
 mod text;
 mod timeline;
@@ -74,6 +80,7 @@ mod update;
 mod viewer;
 mod views;
 mod watch;
+#[cfg_attr(not(target_os = "macos"), path = "webpage/other.rs")]
 mod webpage;
 mod why;
 mod window;
@@ -82,8 +89,8 @@ mod years;
 
 use anyhow::{Context as _, Result, bail};
 use gpui::{
-    App, Bounds, TitlebarOptions, WindowBounds, WindowOptions, WindowingRequest, point, prelude::*,
-    px, size,
+    App, Bounds, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, WindowingRequest,
+    point, prelude::*, px, size,
 };
 use gpui_platform::application;
 #[cfg(not(feature = "shot"))]
@@ -92,8 +99,6 @@ use std::{path::PathBuf, time::Instant};
 use update::Updates;
 use window::{Pica, Quit};
 
-/// Where the library is, from the user's home.
-const LIBRARY: &str = "Library/Application Support/Pica";
 /// How large the window is at first.
 const WINDOW: gpui::Size<gpui::Pixels> = size(px(1440.0), px(900.0));
 
@@ -106,10 +111,9 @@ struct Options {
 }
 
 fn options(args: impl Iterator<Item = String>) -> Result<Options> {
-    let home = std::env::home_dir().context("no home folder")?;
     let mut options = Options {
         folder: None,
-        library: home.join(LIBRARY),
+        library: system::library().context("no home folder")?,
         measure: false,
         #[cfg(feature = "shot")]
         shot: shot::Shot::default(),
@@ -137,6 +141,8 @@ fn options(args: impl Iterator<Item = String>) -> Result<Options> {
 
 fn main() {
     let started = Instant::now();
+    #[cfg(windows)]
+    system::join_console();
     let options = options(std::env::args().skip(1)).unwrap_or_else(|error| {
         eprintln!("{error:#}");
         std::process::exit(2);
@@ -146,10 +152,11 @@ fn main() {
     let hidden = options.shot.is_wanted(options.measure);
     #[cfg(not(feature = "shot"))]
     let hidden = false;
-    let app = match hidden {
+    let app = match hidden && system::DRAWS_UNSEEN {
         true => application().with_windowing(WindowingRequest::Headless),
         false => application(),
     };
+    ground::prepare();
     app.run(move |cx: &mut App| {
         cx.bind_keys(keys::keys());
         cx.set_menus(keys::menus());
@@ -169,11 +176,15 @@ fn main() {
             window_min_size: Some(size(px(1000.0), px(560.0))),
             titlebar: Some(TitlebarOptions {
                 title: Some("Pica".into()),
-                appears_transparent: true,
+                appears_transparent: system::OWN_TITLE,
                 traffic_light_position: Some(point(px(12.0), px(12.0))),
             }),
             focus: !hidden,
-            show: !hidden,
+            show: !(hidden && system::DRAWS_UNSEEN),
+            window_background: system::BACKGROUND,
+            window_decorations: Some(WindowDecorations::Server),
+            // The name of its .desktop file on Linux, see scripts/package.sh.
+            app_id: Some("io.github.zz85.pica".into()),
             ..Default::default()
         };
         let opened = cx.open_window(window, move |window, cx| {

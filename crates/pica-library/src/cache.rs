@@ -223,7 +223,10 @@ impl Cache {
         let picture = fs::read(&path).ok();
         match &picture {
             // It says when it was used last, also after Pica was closed.
-            Some(_) => _ = fs::File::open(&path).and_then(|file| file.set_modified(now)),
+            Some(_) => {
+                let file = fs::OpenOptions::new().append(true).open(&path);
+                let _ = file.and_then(|file| file.set_modified(now));
+            }
             None => self.change(|kept| kept.remove(&entry)),
         }
         picture

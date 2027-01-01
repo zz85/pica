@@ -3,16 +3,16 @@
 
 use crate::{
     dialog::{Dialog, row},
-    play::{Awake, seed},
+    play::seed,
     reel::{Made, Order, Supply, Talk, make},
     sidebar::meter,
     slides::{Choice, Effect, SECONDS, length},
+    system::{self, Awake},
     text,
     window::{Pica, SECONDARY, choose, small, waker},
 };
 use anyhow::Result;
 use gpui::{Context, Div, PathPromptOptions, SharedString, div, prelude::*, px, rgb};
-use objc2_foundation::{NSActivityOptions, ns_string};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -218,10 +218,7 @@ impl Pica {
                 photos,
                 talk,
                 done,
-                _awake: Awake::new(
-                    NSActivityOptions::UserInitiated,
-                    ns_string!("Saving a video"),
-                ),
+                _awake: Awake::new("Saving a video"),
             }),
             made: None,
         };
@@ -318,7 +315,7 @@ impl Pica {
             text::length(made.seconds),
             text::bytes(made.bytes)
         );
-        let show = small("show movie", "Show in Finder")
+        let show = small("show movie", system::SHOW_FILE)
             .on_click(cx.listener(|this, _, _, cx| this.show_movie(cx)));
         let forget = small("forget movie", "✕").on_click(cx.listener(|this, _, _, cx| {
             this.movie.made = None;

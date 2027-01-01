@@ -92,6 +92,7 @@ fn shot_at(from: &Path, to: &Path, (width, height): (u32, u32), taken: &str) {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "nothing looks at photos here")]
 fn duplicates_are_looked_for_by_their_time_first() {
     let temp = Temp::new("same-time");
     let (photos, dir) = (temp.folder("photos"), temp.folder("library"));
@@ -150,6 +151,7 @@ fn duplicates_are_looked_for_by_their_time_first() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "nothing looks at photos here")]
 fn photos_that_could_go_are_found_and_can_stay() {
     let temp = Temp::new("review");
     let (photos, dir) = (mess(&temp), temp.folder("library"));
@@ -236,6 +238,7 @@ fn photos_that_could_go_are_found_and_can_stay() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "there's no way back from the Trash yet")]
 fn only_a_copy_with_the_same_bytes_goes_to_the_trash() {
     // No other test may put a file with the same name in the Trash.
     let temp = Temp::new("extra");
@@ -468,6 +471,7 @@ fn own_albums_get_another_name_and_go() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "nothing looks at photos here")]
 fn albums_are_suggested_until_the_user_says_no() {
     let temp = Temp::new("ideas");
     let (photos, dir) = (temp.folder("photos/Lisbon"), temp.folder("library"));
@@ -531,6 +535,7 @@ fn albums_are_suggested_until_the_user_says_no() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "nothing looks at photos here")]
 fn what_pica_would_pick_and_reject_are_filters() {
     let temp = Temp::new("picks");
     let (photos, dir) = (temp.folder("photos"), temp.folder("library"));

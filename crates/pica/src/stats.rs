@@ -4,7 +4,7 @@
 
 use crate::{
     dialog::{Dialog, chip},
-    text,
+    system, text,
     watch::BUDGET,
     window::{ACCENT, BACKGROUND, BORDER, PANEL, Pica, SECONDARY, button},
 };
@@ -191,12 +191,13 @@ impl Pica {
                     .text_color(rgb(SECONDARY))
                     .child(format!(
                         "Thumbnails take {} on the disk, tiles {}, cloud photos you've opened {} \
-                         and the catalog {}. Pica uses {} of memory. These numbers never leave your Mac.",
+                         and the catalog {}. Pica uses {} of memory. These numbers never leave {}.",
                         text::bytes(report.thumbs),
                         text::bytes(report.tiles),
                         text::bytes(report.closeups),
                         text::bytes(report.catalog),
                         text::bytes(report.memory),
+                        system::COMPUTER,
                     )),
             )
     }

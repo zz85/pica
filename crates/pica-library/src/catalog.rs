@@ -1813,6 +1813,7 @@ mod tests {
         let newer = Connection::open(&path).unwrap();
         newer.execute_batch("PRAGMA user_version = 99").unwrap();
         assert!(Catalog::open(&path).is_err());
+        drop(newer);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

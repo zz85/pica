@@ -867,7 +867,7 @@ impl Pica {
             }
             _ => {
                 let typed = key.key_char.as_deref().unwrap_or_default();
-                if key.modifiers.platform || typed.is_empty() {
+                if key.modifiers.secondary(cx) || typed.is_empty() {
                     return false;
                 }
                 if std::mem::take(&mut typing.fresh) {

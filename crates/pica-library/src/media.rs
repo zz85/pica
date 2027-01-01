@@ -26,8 +26,8 @@ use crate::{
     tiles,
 };
 use anyhow::{Context, Result, ensure};
-pub use codec::Picture;
 use codec::{Original, tidy};
+pub use codec::{Picture, WRITES_HEIC};
 use pica_edit::Pixels;
 use std::{
     fs::File,

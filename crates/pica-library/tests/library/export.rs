@@ -126,26 +126,25 @@ fn photos_are_exported_the_way_the_user_wants() {
     assert_eq!(details(&name).camera, None);
 
     // Other formats, with the edit, and with the place.
-    let (last, as_heic) = (
-        "2024-03-01_10-00-00_000",
-        Recipe {
+    let last = "2024-03-01_10-00-00_000";
+    if Format::Heic.is_here() {
+        let as_heic = Recipe {
             format: Format::Heic,
             ..usual
-        },
-    );
-    let heic = export(edited, as_heic, &format!("{last}.heic"));
-    assert_eq!(&heic[4..8], b"ftyp");
-    let (width, height, light) = grey(&format!("{last}.heic"));
-    assert!((width, height) == (900, 600) && light > 85, "{light}");
-    let small = Recipe {
-        format: Format::Heic,
-        longest: Some(300),
-        ..usual
-    };
-    export(placed, small, &format!("{first}.heic"));
-    let known = details(&format!("{first}.heic"));
-    assert_eq!((known.width, known.height), (300, 200));
-    assert_eq!(known.latitude, Some(47.0));
+        };
+        let heic = export(edited, as_heic, &format!("{last}.heic"));
+        assert_eq!(&heic[4..8], b"ftyp");
+        let (width, height, light) = grey(&format!("{last}.heic"));
+        assert!((width, height) == (900, 600) && light > 85, "{light}");
+        let small = Recipe {
+            longest: Some(300),
+            ..as_heic
+        };
+        export(placed, small, &format!("{first}.heic"));
+        let known = details(&format!("{first}.heic"));
+        assert_eq!((known.width, known.height), (300, 200));
+        assert_eq!(known.latitude, Some(47.0));
+    }
     let as_png = Recipe {
         format: Format::Png,
         ..usual

@@ -1164,6 +1164,29 @@ impl WgpuRenderer {
             return false;
         }
 
+        #[cfg(all(feature = "test-support", not(target_family = "wasm")))]
+        if let Some(asked) = crate::backdrop::asked() {
+            let texture = core.resources.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("interface"),
+                size: frame.texture.size(),
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: core.target_format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            core.backdrop.is_left_out = true;
+            let drawn = core.render_frame(scene, &view, size, wgpu::Color::TRANSPARENT, None);
+            core.backdrop.is_left_out = false;
+            match drawn {
+                Ok(_) => _ = asked.send(texture),
+                Err(error) => log::error!("{error:#}"),
+            }
+        }
+
         core.resources.queue.present(frame);
         #[cfg(not(target_family = "wasm"))]
         if core.atlas.take_dropped_textures() {

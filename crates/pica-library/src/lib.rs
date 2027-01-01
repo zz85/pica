@@ -88,7 +88,7 @@ pub use pica_cloud::{About, Change, Kind, Service};
 pub use pica_models::{Caption, Place, THINGS, files::Model};
 pub use review::{Fault, Faulty, Review, Scope, Search};
 pub use search::{Findings, Found};
-pub use system::{HAS_TRASH, HAS_VIDEOS, HAS_VISION, on_disk};
+pub use system::{HAS_CLOUDS, HAS_TRASH, HAS_UPDATES, HAS_VIDEOS, HAS_VISION, on_disk};
 pub use thumbs::Thumbs;
 pub use tiles::TileStore;
 pub use transfers::Journey;

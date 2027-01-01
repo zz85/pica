@@ -34,7 +34,7 @@ use crate::{
     stacks::Stacks,
     stats::{Measure, Report, Since, Stats},
     subject::{self, Subject},
-    system::{resolve, room},
+    system::{HAS_CLOUDS, HAS_VISION, resolve, room},
     texts::Texts,
     thumbs::Thumbs,
     tiles::TileStore,
@@ -44,6 +44,7 @@ use crate::{
     view::{
         self, Album, AlbumPhoto, Part, Shots, Show, View, Wish, album_of, covers, is_same_name,
     },
+    volumes,
     whereabouts::Lookup,
     yearly::LookBack,
 };
@@ -500,6 +501,9 @@ fn color_at(pixels: &Pixels, (across, down): (f64, f64)) -> [u8; 3] {
 /// The services that Pica can connect to, with the user's own sign-ins. Only the app
 /// itself asks for them.
 pub fn services() -> Vec<Arc<dyn Service>> {
+    if !HAS_CLOUDS {
+        return Vec::new();
+    }
     let amazon = Arc::new(Amazon::default()) as Arc<dyn Service>;
     let google = Google::accounts().map(|google| Arc::new(google) as Arc<dyn Service>);
     let icloud = ICloud::accounts().map(|icloud| Arc::new(icloud) as Arc<dyn Service>);
@@ -1627,7 +1631,7 @@ impl Library {
                 found.faces = shared.faces.in_photo(photo);
                 for copy in &mut found.copies {
                     if let Some(Reach::Mounted(mount)) = online.get(&copy.volume) {
-                        copy.location = Some(mount.join(&copy.path));
+                        copy.location = Some(volumes::place(mount, &copy.path));
                     }
                 }
                 Ok(found)
@@ -1778,7 +1782,9 @@ impl Shared {
             }
             let to_import = import.clone();
             scope.spawn(|| crate::stacks::run(self));
-            scope.spawn(|| glances::run(self));
+            if HAS_VISION {
+                scope.spawn(|| glances::run(self));
+            }
             scope.spawn(|| sight::run(self));
             scope.spawn(|| faces::run(self));
             scope.spawn(|| captions::run(self));

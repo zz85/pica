@@ -537,13 +537,14 @@ impl Pica {
         let video = self.video().is_some();
         // In a small window, what's needed least makes room for the rest.
         let narrow = width < 1200.0 && edited && !cropping && !table;
-        div()
+        let corner = self.corner(cx);
+        self.as_title(div(), cx)
             .absolute()
             .top_0()
             .left_0()
             .right_0()
             .h(px(TOOLBAR))
-            .pl(px(BUTTONS))
+            .pl(px(if corner.is_none() { BUTTONS } else { 8.0 }))
             .pr(px(14.0))
             .flex()
             .items_center()
@@ -552,6 +553,7 @@ impl Pica {
             .border_b_1()
             .border_color(rgb(BORDER))
             .occlude()
+            .children(corner)
             .child(
                 button("back", "‹ Photos")
                     .on_click(cx.listener(|this, _, _, cx| this.close_photo(cx))),
@@ -925,7 +927,7 @@ impl Pica {
         if let Some(Touch::Stack(photo)) = touched {
             return self.click_stack(photo, cx);
         }
-        let (shift, toggle) = (event.modifiers.shift, event.modifiers.platform);
+        let (shift, toggle) = (event.modifiers.shift, event.modifiers.secondary(cx));
         if shift || toggle {
             self.with_stage(cx, |stage| crate::window::select(stage, at, shift, toggle));
             return;

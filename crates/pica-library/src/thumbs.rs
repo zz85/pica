@@ -149,13 +149,13 @@ mod tests {
 
         // Freeing one leaves its neighbors alone, and the disk gets it back.
         let blocks = || crate::system::on_disk(&path);
-        let large = again.append(&[7; 100_000]).unwrap();
+        let large = again.append(&[7; 1_000_000]).unwrap();
         let next = again.append(b"next").unwrap();
         again.file.sync_all().unwrap();
         let before = blocks();
         again.free(large);
         again.file.sync_all().unwrap();
-        assert!(blocks() + 80_000 <= before, "{} of {before}", blocks());
+        assert!(blocks() + 800_000 <= before, "{} of {before}", blocks());
         again.set(1, Some(next));
         assert_eq!(again.read(1).unwrap(), b"next");
         assert_eq!(again.read(0).unwrap(), b"third");

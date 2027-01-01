@@ -27,6 +27,8 @@ use zune_jpeg::{
 
 /// There's nothing for undeveloped sensor data yet, and neither for AVIF.
 pub const READS_ALL: bool = false;
+/// Writing HEIC takes x265, whose license would then be Pica's too.
+pub const WRITES_HEIC: bool = false;
 
 /// The system's own parts set nothing aside here.
 pub fn tidy<T>(what: impl FnOnce() -> T) -> T {
@@ -280,6 +282,7 @@ impl Original {
             exif: self.exif.clone(),
             words: match (says, &self.kind) {
                 (Says::Everything, Kind::Jpeg) => words(&self.bytes),
+                (Says::NoPlace, Kind::Jpeg) => words(&self.bytes).and_then(|w| without_place(&w)),
                 _ => None,
             },
             with_place: says == Says::Everything,
@@ -311,6 +314,45 @@ fn words(jpeg: &[u8]) -> Option<Vec<u8>> {
             _ => at += 2 + size,
         }
     }
+}
+
+/// The same words, except for those that say where it was. None if nothing is left.
+fn without_place(words: &[u8]) -> Option<Vec<u8>> {
+    // The place in the town, the town, the state, and the country twice. Then places that
+    // the content is about, as a code and as a name.
+    const PLACES: [u8; 7] = [92, 90, 95, 100, 101, 26, 27];
+    const START: &[u8] = b"Photoshop 3.0\0";
+    let mut rest = words.strip_prefix(START)?;
+    let mut kept = Vec::new();
+    while let Some(block) = rest.strip_prefix(b"8BIM") {
+        // A number, a name with its length, and how much there is. All of them are even.
+        let number = block.first_chunk::<2>()?;
+        let name = (1 + usize::from(*block.get(2)?)).next_multiple_of(2);
+        let inside = block.get(2 + name..)?;
+        let size = u32::from_be_bytes(*inside.first_chunk()?) as usize;
+        let mut lines = inside.get(4..size.checked_add(4)?)?;
+        rest = inside.get(4 + size.next_multiple_of(2)..).unwrap_or(&[]);
+        // Others are for programs, and could say anything.
+        if number != &[4, 4] {
+            continue;
+        }
+        while let Some(&[0x1c, record, line, high, low]) = lines.first_chunk() {
+            let size = usize::from(u16::from_be_bytes([high, low]));
+            let (whole, after) = lines.split_at_checked(5 + size)?;
+            if record != 2 || !PLACES.contains(&line) {
+                kept.extend(whole);
+            }
+            lines = after;
+        }
+    }
+    if kept.is_empty() {
+        return None;
+    }
+    let size = (kept.len() as u32).to_be_bytes();
+    if !kept.len().is_multiple_of(2) {
+        kept.push(0);
+    }
+    Some([START, b"8BIM\x04\x04\0\0", &size, &kept].concat())
 }
 
 fn profile_of(colors: Colors) -> Option<ColorProfile> {

@@ -1,12 +1,13 @@
 //! What's behind the interface: the grid of photos, one photo, or something in
 //! between.
 //!
-//! One native view fills the window, and GPUI draws its panels on top of it. The
-//! grid and a photo share its surface, so a photo can grow out of the grid, and
+//! It's drawn below the interface, see [`crate::ground`]. The
+//! grid and a photo share one surface, so a photo can grow out of the grid, and
 //! nothing is resized when that happens.
 
 use crate::{
     films::Films,
+    ground::{FORMAT, Ground, Next},
     making::{Making, Past},
     motion::{Glide, since},
     pictures::{Detail, Pictures, Want},
@@ -16,11 +17,8 @@ use crate::{
     watch::Watch,
     years,
 };
-use anyhow::{Context as _, Result};
-use gpui::{App, NativeView, Pixels, Point, Size, Window};
-use objc2::{MainThreadMarker, rc::Retained};
-use objc2_app_kit::NSView;
-use objc2_quartz_core::CAMetalLayer;
+use anyhow::Result;
+use gpui::{App, Pixels, Point, Size, Window};
 use pica_edit::{
     Developer, Edit, Gpu, Histogram, Histogrammer,
     collage::{Design, Photo},
@@ -29,7 +27,6 @@ use pica_grid::{Area, BACKGROUND, FrameInfo, Grid, Strip, Style};
 use pica_library::Library;
 use std::{
     collections::HashMap,
-    ptr::NonNull,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -68,7 +65,7 @@ pub struct Stage {
     /// What the grid leaves free at the bottom, in points.
     pub tray: f32,
     pub pictures: Pictures,
-    pub native: NativeView,
+    pub ground: Ground,
     pub info: FrameInfo,
     pub room: Room,
     /// When each recent frame was drawn, and how long that took in milliseconds.
@@ -95,9 +92,6 @@ pub struct Stage {
     pub offscreen: Option<wgpu::Texture>,
     developer: Arc<Developer>,
     gpu: Gpu,
-    surface: wgpu::Surface<'static>,
-    config: wgpu::SurfaceConfiguration,
-    _layer: Retained<CAMetalLayer>,
 }
 
 /// Where everything is in the window, in pixels.
@@ -159,40 +153,17 @@ impl Stage {
         window: &mut Window,
         cx: &mut App,
     ) -> Result<Self> {
-        let gpu = Gpu::new()?;
-
-        let main = MainThreadMarker::new().context("windows live on the main thread")?;
-        let view = NSView::new(main);
-        let layer = CAMetalLayer::new();
-        // Setting the layer first makes the view host it instead of making its own.
-        view.setLayer(Some(&layer));
-        view.setWantsLayer(true);
-        // SAFETY: the layer is retained by this struct, which also owns the surface.
-        let surface = unsafe {
-            let layer = Retained::as_ptr(&layer).cast_mut().cast();
-            gpu.instance
-                .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::CoreAnimationLayer(layer))?
-        };
-        // SAFETY: a new NSView that is in no other hierarchy. GPUI retains it.
-        let native = unsafe { NativeView::new(NonNull::from(&*view).cast(), window, cx)? };
-
-        let mut config = surface
-            .get_default_config(&gpu.adapter, 1, 1)
-            .context("this GPU can't draw to the window")?;
-        config.format = wgpu::TextureFormat::Bgra8UnormSrgb;
-        config.present_mode = wgpu::PresentMode::AutoVsync;
-        // Pictures are stored in this color space.
-        config.color_space = wgpu::SurfaceColorSpace::DisplayP3;
+        let (gpu, ground) = Ground::new(window, cx)?;
         let grid = Grid::new(
             &gpu,
-            config.format,
+            FORMAT,
             library.tiles().clone(),
             library.thumbs().clone(),
             library.marks().clone(),
             library.stats(),
             (1, 1, window.scale_factor() as f64),
         );
-        let developer = Arc::new(Developer::new(&gpu, config.format));
+        let developer = Arc::new(Developer::new(&gpu, FORMAT));
         Ok(Self {
             grid,
             viewer: None,
@@ -208,7 +179,7 @@ impl Stage {
             notch: 0.0,
             tray: 0.0,
             pictures: Pictures::new(&developer, library.stats(), library.opener(), ready),
-            native,
+            ground,
             info: FrameInfo::default(),
             room: Room::default(),
             frames: Vec::new(),
@@ -227,9 +198,6 @@ impl Stage {
             offscreen: None,
             developer,
             gpu,
-            surface,
-            config,
-            _layer: layer,
         })
     }
 
@@ -490,30 +458,20 @@ impl Stage {
             self.done(Duration::ZERO, busy);
             return busy;
         }
-        if (width, height) != (self.config.width, self.config.height) {
-            (self.config.width, self.config.height) = (width, height);
-            self.surface.configure(&self.gpu.device, &self.config);
-        }
-        let texture = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            wgpu::CurrentSurfaceTexture::Occluded => {
+        let frame = match self.ground.next(&self.gpu, (width, height)) {
+            Next::Draw(frame) => frame,
+            Next::Unseen => {
                 self.watch.skip();
                 return false;
             }
-            wgpu::CurrentSurfaceTexture::Timeout => {
+            Next::Later => {
                 self.watch.skip();
-                return true;
-            }
-            _ => {
-                self.watch.skip();
-                self.surface.configure(&self.gpu.device, &self.config);
                 return true;
             }
         };
         let waited = started.elapsed();
-        let busy = self.draw_into(&texture.texture);
-        self.gpu.queue.present(texture);
+        let busy = self.draw_into(frame.texture());
+        self.ground.show(&self.gpu, frame);
         if self.frames.len() > 4096 {
             self.frames.drain(..2048);
         }
@@ -786,7 +744,7 @@ impl Stage {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: self.config.format,
+            format: FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
             texture_binding_view_dimension: None,
@@ -796,43 +754,57 @@ impl Stage {
     /// Draws a frame into a picture instead of the window.
     #[cfg(feature = "shot")]
     pub fn picture(&mut self) -> Result<image::RgbaImage> {
-        let (width, height) = self.room.size;
-        let texture = self.texture((width, height));
-        let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let buffer = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("picture"),
-            size: (row * height) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-        self.paint(&mut encoder, &texture.create_view(&Default::default()));
-        encoder.copy_texture_to_buffer(
-            texture.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(row),
-                    rows_per_image: None,
-                },
-            },
-            texture.size(),
-        );
-        self.gpu.queue.submit([encoder.finish()]);
-        buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-        self.gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
-        let mapped = buffer.slice(..).get_mapped_range()?;
-        let mut picture = image::RgbaImage::new(width, height);
-        for (x, y, pixel) in picture.enumerate_pixels_mut() {
-            let at = (y * row + x * 4) as usize;
-            let [b, g, r, a] = mapped[at..at + 4] else {
-                unreachable!()
-            };
-            *pixel = image::Rgba([r, g, b, a]);
-        }
-        Ok(picture)
+        let texture = self.texture(self.room.size);
+        self.draw_into(&texture);
+        read(&self.gpu.device, &self.gpu.queue, &texture)
     }
+}
+
+/// Gets a picture back from the graphics card.
+#[cfg(feature = "shot")]
+pub fn read(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+) -> Result<image::RgbaImage> {
+    let (width, height) = (texture.width(), texture.height());
+    let row = (width * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("picture"),
+        size: (row * height) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: None,
+            },
+        },
+        texture.size(),
+    );
+    queue.submit([encoder.finish()]);
+    buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+    device.poll(wgpu::PollType::wait_indefinitely())?;
+    let mapped = buffer.slice(..).get_mapped_range()?;
+    let is_bgra = texture.format().remove_srgb_suffix() == wgpu::TextureFormat::Bgra8Unorm;
+    let mut picture = image::RgbaImage::new(width, height);
+    for (x, y, pixel) in picture.enumerate_pixels_mut() {
+        let at = (y * row + x * 4) as usize;
+        let [mut r, g, mut b, a] = mapped[at..at + 4] else {
+            unreachable!()
+        };
+        if is_bgra {
+            (r, b) = (b, r);
+        }
+        *pixel = image::Rgba([r, g, b, a]);
+    }
+    Ok(picture)
 }
 
 /// Where a photo of the grid is in the window.

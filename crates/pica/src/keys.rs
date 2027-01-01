@@ -1,18 +1,20 @@
 //! Every shortcut and menu.
 
-use crate::{views::Arrangement, window::*};
-use gpui::{KeyBinding, Menu, MenuItem};
-use pica_library::{Auto, Flag};
+use crate::{lock, system, views::Arrangement, window::*};
+use gpui::{Action, KeyBinding, Menu, MenuItem};
+use pica_library::{Auto, Flag, HAS_CLOUDS, HAS_TRASH, HAS_UPDATES, HAS_VIDEOS, HAS_VISION};
 
 /// Keys work in the places named last: the grid, an open photo, or anywhere
 /// that nothing is being typed or asked.
 pub fn keys() -> Vec<KeyBinding> {
     macro_rules! keys {
         ($($place:expr => { $($key:literal $action:expr;)* })*) => {
-            vec![$($(KeyBinding::new($key, $action, $place),)*)*]
+            vec![$($(
+                is_here(&$action).then(|| KeyBinding::new(system::key($key), $action, $place)),
+            )*)*]
         };
     }
-    keys! {
+    let all = keys! {
         None => {
             "cmd-q" Quit;
             "escape" Back;
@@ -23,6 +25,9 @@ pub fn keys() -> Vec<KeyBinding> {
         // A sign-in is pasted there.
         Some("dialog") => {
             "cmd-v" PasteEdits;
+        }
+        Some("grid || photo || stats || collage || dialog") => {
+            "f10" ShowMenu;
         }
         Some("homes") => {
             "up" Up;
@@ -296,11 +301,79 @@ pub fn keys() -> Vec<KeyBinding> {
             // There's nothing to mirror.
             "m" ToggleSound;
         }
+    };
+    all.into_iter().flatten().collect()
+}
+
+/// Whether this system has what it takes. What it doesn't have is offered nowhere.
+fn is_here(action: &dyn Action) -> bool {
+    let is = |others: &[&dyn Action]| others.iter().any(|other| action.partial_eq(*other));
+    let needs_videos: [&dyn Action; 8] = [
+        &SaveShow,
+        &ToggleMusic,
+        &ChooseMusic,
+        &PlayVideo,
+        &PlayClip,
+        &SkipBack,
+        &SkipOn,
+        &ToggleSound,
+    ];
+    let needs_vision: [&dyn Action; 10] = [
+        &CleanUp,
+        &SuggestAlbums,
+        &AutoPick,
+        &ShowAuto(Auto::Best),
+        &ShowAuto(Auto::Rejects),
+        &RejectAll,
+        &KeepSuggested,
+        &NextSuggestions,
+        &PreviousSuggestions,
+        &LookAtEverything,
+    ];
+    let needs_clouds: [&dyn Action; 9] = [
+        &ConnectAmazon,
+        &ConnectGoogle,
+        &ConnectICloud,
+        &Favorite,
+        &Hide,
+        &Recover,
+        &Upload,
+        &Download,
+        &DownloadTo,
+    ];
+    (HAS_VIDEOS || !is(&needs_videos))
+        && (HAS_VISION || !is(&needs_vision))
+        && (HAS_CLOUDS || !is(&needs_clouds))
+        && (HAS_TRASH || !is(&[&TrashRejected]))
+        && (HAS_UPDATES || !is(&[&CheckForUpdates]))
+        && (lock::ASKS || !is(&[&ShowHidden]))
+        && (!system::HAS_MENU_BAR || !is(&[&ShowMenu]))
+}
+
+/// The same menu without what isn't here, and without lines that divide nothing.
+fn only_here(mut menu: Menu) -> Option<Menu> {
+    let mut items: Vec<MenuItem> = Vec::new();
+    for item in menu.items {
+        let item = match item {
+            MenuItem::Action { ref action, .. } if !is_here(&**action) => continue,
+            MenuItem::Submenu(inner) => match only_here(inner) {
+                Some(inner) => MenuItem::Submenu(inner),
+                None => continue,
+            },
+            MenuItem::Separator if matches!(items.last(), None | Some(MenuItem::Separator)) => {
+                continue;
+            }
+            item => item,
+        };
+        items.push(item);
     }
+    items.pop_if(|last| matches!(last, MenuItem::Separator));
+    menu.items = items;
+    (!menu.items.is_empty()).then_some(menu)
 }
 
 pub fn menus() -> Vec<Menu> {
-    vec![
+    let all = vec![
         Menu::new("Pica").items([
             MenuItem::action("Settings…", Settings),
             MenuItem::action("Check for Updates…", CheckForUpdates),
@@ -377,12 +450,12 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("More Like This", MoreLikeThis),
             MenuItem::action("Who Is This?… or Rename Album…", NamePerson),
             MenuItem::action("Describe in Words", Describe),
-            MenuItem::action("Show in Finder", ShowInFinder),
+            MenuItem::action(system::SHOW_FILE, ShowInFinder),
             MenuItem::action("Open in Maps", ShowOnMap),
         ]),
         // What it does, it does to the cloud library on screen, or to Pica's own
         // albums and people.
-        Menu::new("Cloud").items([
+        Menu::new(if HAS_CLOUDS { "Cloud" } else { "Albums" }).items([
             MenuItem::action("Favorite", Favorite),
             MenuItem::action("Hide", Hide),
             MenuItem::action("Add to Album…", AddToAlbum),
@@ -471,5 +544,6 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Newest", First),
             MenuItem::action("Oldest", Last),
         ]),
-    ]
+    ];
+    all.into_iter().filter_map(only_here).collect()
 }

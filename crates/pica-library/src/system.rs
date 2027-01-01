@@ -79,6 +79,10 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 pub const HAS_VIDEOS: bool = cfg!(target_os = "macos");
 /// Whether there's something that finds faces, and says how good photos are.
 pub const HAS_VISION: bool = cfg!(target_os = "macos");
+/// Whether there's a safe place for the sign-ins of cloud libraries.
+pub const HAS_CLOUDS: bool = cfg!(target_os = "macos");
+/// Whether the app can replace itself with a newer one.
+pub const HAS_UPDATES: bool = cfg!(target_os = "macos");
 
 /// Whether there's a Trash that files can come back from.
 pub const HAS_TRASH: bool = own::HAS_TRASH;

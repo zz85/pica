@@ -61,6 +61,11 @@ pub enum Format {
 }
 
 impl Format {
+    /// Whether files like that can be made here.
+    pub fn is_here(self) -> bool {
+        self != Self::Heic || media::WRITES_HEIC
+    }
+
     /// What Apple calls it.
     pub fn kind(self) -> &'static str {
         match self {

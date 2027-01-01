@@ -9,6 +9,7 @@ use crate::{
     dialog::Dialog,
     drag::Drag,
     editing::Editing,
+    frame::Frame,
     improve::Improving,
     lock::Lock,
     map, measure,
@@ -39,13 +40,11 @@ use gpui::{
     ScrollEvent, SharedString, Task, TouchPhase, Window, actions, canvas, div, prelude::*, px, rgb,
     rgba,
 };
-use objc2::rc::Retained;
-use objc2_app_kit::{NSView, NSWindow};
 use pica_edit::{Curve, auto::Fix};
 use pica_grid::{Style, Touch};
 use pica_library::{
-    Auto, Change, Description, Door, EVERYTHING, Flag, Library, Part, Service, Show, Source, Stack,
-    Status, View,
+    Auto, Change, Description, Door, EVERYTHING, Flag, HAS_VISION, Library, Part, Service, Show,
+    Source, Stack, Status, View,
 };
 use std::{
     cell::RefCell,
@@ -58,7 +57,6 @@ use std::{
     },
     time::Instant,
 };
-use wgpu::rwh::{HasWindowHandle, RawWindowHandle};
 
 actions!(
     pica,
@@ -161,6 +159,7 @@ actions!(
         CheckForUpdates,
         Statistics,
         ToggleConsole,
+        ShowMenu,
         CleanUp,
         AutoPick,
         RejectAll,
@@ -304,6 +303,7 @@ pub struct Pica {
     /// A photo to go to as soon as it's in the list, and what happens to it then.
     pub awaited: Option<(u32, Arrival)>,
     pub lock: Lock,
+    pub frame: Frame,
     pub signing: Signing,
     pub updates: Updates,
     pub yearly: Yearly,
@@ -380,6 +380,7 @@ impl Pica {
             looking_up: None,
             awaited: None,
             lock: Lock::default(),
+            frame: Frame::default(),
             signing: Signing::default(),
             updates: Updates::default(),
             yearly: Yearly::new(None),
@@ -710,7 +711,7 @@ impl Pica {
             self.press_map(event, cx);
             return;
         }
-        let (shift, mut toggle) = (event.modifiers.shift, event.modifiers.platform);
+        let (shift, mut toggle) = (event.modifiers.shift, event.modifiers.secondary(cx));
         let gathers = self.is_gathering() && !self.is_overview();
         toggle |= gathers;
         let touched = {
@@ -994,36 +995,42 @@ impl Pica {
         looking.chain(sources.iter().filter(|s| s.kept))
     }
 
-    /// Whether something moves, loads or is being found out, so that the window
-    /// will look different in a moment.
+    /// What moves, loads or is being found out, so that the window will look different in
+    /// a moment.
     #[cfg(feature = "shot")]
-    pub fn is_busy(&self) -> bool {
+    pub fn busy_with(&self) -> Vec<&'static str> {
         let stage = self.stage.borrow();
-        stage.watch.is_moving()
-            || stage.pictures.is_busy()
-            || self.library.status().is_busy()
-            || self.library.is_changing()
-            || self.library.is_sharpening()
-            || self.library.is_recognizing()
-            || self.library.is_meeting()
-            || self.library.is_describing()
-            || self.looking_up.is_some()
-            || self.is_searching()
-            || self.lock.is_asking()
-            || self.editing.previews.is_busy()
-            || self.improving.is_busy()
-            || self.is_suggesting()
-            || self.prompting.is_busy()
-            || self.workshop.is_busy()
-            || self.shelf.is_busy()
-            || self.library.is_drawing()
-            || self.library.is_catching_up()
-            || self.library.is_stacking()
-            || self.clipboard.is_busy()
-            || self.tray.is_busy()
-            || self.people.is_busy()
-            || self.updates.is_busy()
-            || self.is_looking_back()
+        let all = [
+            ("moving", stage.watch.is_moving()),
+            ("loading pictures", stage.pictures.is_busy()),
+            ("the library", self.library.status().is_busy()),
+            ("changing", self.library.is_changing()),
+            ("sharpening", self.library.is_sharpening()),
+            ("recognizing", self.library.is_recognizing()),
+            ("meeting", self.library.is_meeting()),
+            ("describing", self.library.is_describing()),
+            ("looking up", self.looking_up.is_some()),
+            ("searching", self.is_searching()),
+            ("asking", self.lock.is_asking()),
+            ("previews", self.editing.previews.is_busy()),
+            ("improving", self.improving.is_busy()),
+            ("suggesting", self.is_suggesting()),
+            ("prompting", self.prompting.is_busy()),
+            ("workshop", self.workshop.is_busy()),
+            ("shelf", self.shelf.is_busy()),
+            ("drawing", self.library.is_drawing()),
+            ("catching up", self.library.is_catching_up()),
+            ("stacking", self.library.is_stacking()),
+            ("clipboard", self.clipboard.is_busy()),
+            ("tray", self.tray.is_busy()),
+            ("people", self.people.is_busy()),
+            ("updates", self.updates.is_busy()),
+            ("looking back", self.is_looking_back()),
+        ];
+        all.into_iter()
+            .filter(|what| what.1)
+            .map(|what| what.0)
+            .collect()
     }
 
     fn measure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1068,16 +1075,6 @@ pub fn select(stage: &mut Stage, at: u32, extend: bool, toggle: bool) {
     } else {
         grid.selection.only(photo);
     }
-}
-
-/// What AppKit knows the window as.
-pub fn native(window: &Window) -> Option<Retained<NSWindow>> {
-    let handle = HasWindowHandle::window_handle(window).ok()?;
-    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-        return None;
-    };
-    // SAFETY: the view is alive as long as the window, which is borrowed here.
-    unsafe { handle.ns_view.cast::<NSView>().as_ref() }.window()
 }
 
 /// Something to call from any thread. Then `then` runs on this one, once for any
@@ -1165,12 +1162,13 @@ impl Render for Pica {
             self.measure(window, cx);
         }
         // The photos have the room above the console.
+        self.frame.look(window);
         let alone = self.stage.borrow().is_playing();
         let console = px(if alone { 0.0 } else { self.console.height() });
         let mut room = window.viewport_size();
         room.height -= console;
         let has_bar = self.has_sight_bar() || self.is_gathering();
-        let (moving, opened, made, panel, native) = {
+        let (moving, opened, made, panel, ground) = {
             let mut stage = self.stage.borrow_mut();
             stage.watch.frames = self.dialog != Some(Dialog::Stats);
             stage.tray = self.tray.height();
@@ -1192,7 +1190,7 @@ impl Render for Pica {
                 stage.viewer.is_some().then(|| stage.opened()),
                 stage.made(),
                 panel,
-                stage.native.clone(),
+                stage.ground.element(),
             )
         };
         if panel && self.current().is_some() {
@@ -1230,9 +1228,9 @@ impl Render for Pica {
             .left_0()
             .right_0()
             .bottom(console)
-            .child(div().absolute().size_full().child(native))
-            // Keeps the mouse from the native view. AppKit would send it whatever
-            // is dragged after a press there, and GPUI wouldn't hear of it.
+            .child(div().absolute().size_full().children(ground))
+            // Keeps the mouse from the view for the photos. AppKit would send it
+            // whatever is dragged after a press there, and GPUI wouldn't hear of it.
             .child(div().absolute().size_full().occlude())
             .child(photos.absolute().size_full())
             .when(alone, |above| above.child(self.show_view(cx)));
@@ -1256,6 +1254,7 @@ impl Render for Pica {
             .children(self.darkness())
             .children(self.dialog(cx))
             .children(self.drag_listener(cx))
+            .children(self.edges())
     }
 }
 
@@ -1502,6 +1501,7 @@ impl Pica {
             CheckForUpdates => |this, cx| this.check_for_updates(cx);
             Statistics => |this, cx| this.toggle_stats(cx);
             ToggleConsole => |this, cx| this.toggle_console(cx);
+            ShowMenu => |this, cx| this.show_menu(cx);
         );
         root.on_action(cx.listener(|this, _: &Back, window, cx| this.back(window, cx)))
             .on_action(cx.listener(|this, Decide(flag): &Decide, _, cx| this.decide(*flag, cx)))
@@ -1595,11 +1595,11 @@ impl Pica {
             room >= 0.0
         };
         let has_autos = !self.view.part.is_suggested() && self.albums_shown().is_none();
-        let autos = has_autos && fits(200.0);
+        let autos = HAS_VISION && has_autos && fits(200.0);
         let stars = fits(95.0) || filter.stars > 0;
         let long = count.chars().count() as f32 * 6.5;
         let (count, zoom) = (fits(long.max(160.0)).then_some(count), fits(70.0));
-        div()
+        self.as_title(div(), cx)
             .h(px(TOOLBAR))
             .flex_none()
             .px(px(14.0))

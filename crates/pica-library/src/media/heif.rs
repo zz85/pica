@@ -77,7 +77,9 @@ static HEIF: LazyLock<Option<Heif>> = LazyLock::new(|| {
         all.flat_map(|folder| names.iter().map(move |name| folder.join(name)))
     });
     let own = own.filter(|path| path.is_file());
-    own.chain(names.iter().map(Into::into))
+    // Windows would also look where anybody can put something, so there it has to be that.
+    let installed: &[&str] = if cfg!(windows) { &[] } else { names };
+    own.chain(installed.iter().map(Into::into))
         // SAFETY: libheif does nothing special when it's loaded.
         .find_map(|name| unsafe { Heif::new(Library::new(name).ok()?) })
 });

@@ -51,6 +51,8 @@ pub enum Dialog {
     Rename(i64),
     /// Whether to replace Pica with a newer one.
     Update,
+    /// Everything that can be done, and which of the menus is open.
+    Menu(usize),
 }
 
 const SIZES: [(Option<u32>, &str); 4] = [
@@ -118,7 +120,7 @@ impl Pica {
                 self.finish_typing(true, cx);
             }
             // Those apply as soon as they change.
-            Some(Dialog::Settings | Dialog::Stats) | None => {}
+            Some(Dialog::Settings | Dialog::Stats | Dialog::Menu(_)) | None => {}
         }
         cx.notify();
     }
@@ -165,6 +167,7 @@ impl Pica {
             Dialog::Person(naming) => (Self::naming_title(naming), "Done"),
             Dialog::Rename(_) => ("Rename the Album".into(), "Rename"),
             Dialog::Update => self.update_title(),
+            Dialog::Menu(_) => ("Menu".into(), "Done"),
         };
         let content = match dialog {
             Dialog::Paste(groups) => self.paste_choices(groups, cx),
@@ -188,6 +191,7 @@ impl Pica {
             Dialog::Person(naming) => self.naming(naming, cx),
             Dialog::Rename(_) => self.album_name_field(),
             Dialog::Update => self.explain_update(),
+            Dialog::Menu(shown) => self.menu_page(*shown, cx),
         };
         let card =
             div()
@@ -195,6 +199,7 @@ impl Pica {
                     Dialog::Settings | Dialog::SignIn => 420.0,
                     Dialog::Export(..) | Dialog::Movie(_) => 420.0,
                     Dialog::Stats | Dialog::Collages => 1120.0,
+                    Dialog::Menu(_) => 560.0,
                     _ => 340.0,
                 }))
                 .max_w(relative(0.96))
@@ -222,7 +227,7 @@ impl Pica {
                         .justify_end()
                         .gap_2()
                         .when(
-                            !matches!(dialog, Dialog::Settings | Dialog::Stats),
+                            !matches!(dialog, Dialog::Settings | Dialog::Stats | Dialog::Menu(_)),
                             |answers| {
                                 answers.child(button("cancel", "Cancel").on_click(
                                     cx.listener(|this, _, window, cx| this.back(window, cx)),
@@ -327,7 +332,15 @@ impl Pica {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(row("Format", named(FORMATS), recipe.format, format, cx))
+            .child(row(
+                "Format",
+                named(FORMATS)
+                    .into_iter()
+                    .filter(|(format, _)| format.is_here()),
+                recipe.format,
+                format,
+                cx,
+            ))
             .child(matters(
                 made,
                 row("Size", named(SIZES), recipe.longest, longest, cx),

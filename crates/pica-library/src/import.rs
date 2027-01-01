@@ -156,10 +156,10 @@ impl Importer<'_> {
                 continue;
             }
             if let Some(Reach::Mounted(mount)) = was {
-                let _ = self.watcher.unwatch(&mount.join(&source.path));
+                let _ = self.watcher.unwatch(&volumes::place(mount, &source.path));
             }
             if let Some(Reach::Mounted(mount)) = is {
-                self.watch(&mount.join(&source.path));
+                self.watch(&volumes::place(mount, &source.path));
                 self.due.insert(source.id, Instant::now());
             }
         }
@@ -250,7 +250,7 @@ impl Importer<'_> {
         let mut signed_in = false;
         match online.get(&source.volume) {
             Some(Reach::Mounted(mount)) => {
-                let _ = self.watcher.unwatch(&mount.join(&source.path));
+                let _ = self.watcher.unwatch(&volumes::place(mount, &source.path));
             }
             Some(Reach::Cloud(_)) => {
                 signed_in = true;
@@ -355,7 +355,7 @@ fn walk(folder: &catalog::Source, mount: &Path, library: &Path) -> Walk {
     let mounts: Vec<PathBuf> = volumes::mounted().into_iter().map(|v| v.mount).collect();
     let mut folders = vec![folder.path.clone()];
     while let Some(folder) = folders.pop() {
-        let path = mount.join(&folder);
+        let path = volumes::place(mount, &folder);
         let Ok(entries) = std::fs::read_dir(&path) else {
             walk.unread.push(folder);
             continue;
@@ -601,9 +601,10 @@ fn read(
     stamp: Stamp,
     stills: &[&str],
 ) -> Result<Content> {
-    let full = mount.join(path);
+    let full = volumes::place(mount, path);
     let mut stills = stills.iter();
-    if let Some(still) = stills.find(|still| media::are_pair(&mount.join(still), &full)) {
+    if let Some(still) = stills.find(|still| media::are_pair(&volumes::place(mount, still), &full))
+    {
         return Ok(Content::Companion((*still).to_owned()));
     }
     let content = media::identity(&full)?;
@@ -679,7 +680,7 @@ fn store(
                     continue;
                 }
                 Err(error) => {
-                    let missing = !mount.join(&path).exists();
+                    let missing = !volumes::place(mount, &path).exists();
                     if !missing {
                         let why = format!("{error:#}");
                         catalog.record_problem(volume, &path, stamp, &why)?;
@@ -693,11 +694,11 @@ fn store(
             };
             if reading.is_none() && catalog.find(&found.content)?.is_none() {
                 // The copy we were going to rely on has just changed.
-                let Ok(again) = media::read(&mount.join(&path)) else {
+                let Ok(again) = media::read(&volumes::place(mount, &path)) else {
                     continue;
                 };
                 found.details = again.details.clone();
-                (found.taken, found.dated) = date(&mount.join(&path), &found.details)?;
+                (found.taken, found.dated) = date(&volumes::place(mount, &path), &found.details)?;
                 reading = Some(again);
             }
             let catalog::Outcome {

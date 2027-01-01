@@ -30,7 +30,7 @@ use windows_sys::Win32::{
         },
         Threading::{
             GetCurrentProcess, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
-            THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_LOWEST,
+            THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL,
         },
         WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOTE, DRIVE_REMOVABLE},
     },
@@ -229,10 +229,12 @@ pub fn memory() -> u64 {
 }
 
 pub fn set_priority(priority: Priority) {
+    // Whoever is below others gets no time at all while those are busy, and that can be
+    // any other program.
     let level = match priority {
         Priority::Drawing => THREAD_PRIORITY_ABOVE_NORMAL,
-        Priority::Loading => THREAD_PRIORITY_BELOW_NORMAL,
-        Priority::Background => THREAD_PRIORITY_LOWEST,
+        Priority::Loading => THREAD_PRIORITY_NORMAL,
+        Priority::Background => THREAD_PRIORITY_BELOW_NORMAL,
     };
     // SAFETY: only changes the calling thread's scheduling.
     unsafe { SetThreadPriority(GetCurrentThread(), level) };

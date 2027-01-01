@@ -18,7 +18,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    io::{self, Read},
+    io,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -382,7 +382,7 @@ pub fn unlock(store: &dyn Store, stop: &Stop, tell: &dyn Fn(&str)) -> Result<()>
 /// A random number, as Apple writes those.
 pub fn uuid() -> io::Result<String> {
     let mut bytes = [0; 16];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    getrandom::fill(&mut bytes)?;
     bytes[6] = bytes[6] & 0x0f | 0x40;
     bytes[8] = bytes[8] & 0x3f | 0x80;
     let text: String = bytes.iter().map(|b| format!("{b:02x}")).collect();

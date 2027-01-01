@@ -6,6 +6,7 @@ use crate::{
     editing::Step,
     slides::Slides,
     stage::Stage,
+    system,
     table::{MOST, Spot, Table},
     viewer::Compare,
     window::{self, ACCENT, BORDER, Pica, SECONDARY, button, overlay},
@@ -16,7 +17,7 @@ use gpui::{
 };
 use pica_edit::history::Change;
 use pica_grid::Bits;
-use pica_library::{Auto, Filter, Flag, Mark, Stack};
+use pica_library::{Auto, Filter, Flag, HAS_TRASH, Mark, Stack};
 use std::time::Duration;
 
 pub const GREEN: u32 = 0x34c759;
@@ -376,7 +377,7 @@ impl Pica {
     /// Shows a few words for a moment.
     pub fn say(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
         let number = self.said.as_ref().map_or(0, |said| said.0 + 1);
-        self.said = Some((number, words.into()));
+        self.said = Some((number, system::with_keys(words.into())));
         cx.notify();
     }
 
@@ -488,7 +489,7 @@ impl Pica {
             .flex_none()
             .items_center()
             .gap_2()
-            .when(filter.flag == Some(Flag::Reject), |bar| {
+            .when(HAS_TRASH && filter.flag == Some(Flag::Reject), |bar| {
                 bar.child(
                     part("trash", "Move to Trash…", false)
                         .on_click(cx.listener(|this, _, _, cx| this.ask_trash(cx))),

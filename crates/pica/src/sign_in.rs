@@ -6,8 +6,8 @@
 
 use crate::{
     dialog::Dialog,
-    webpage::{GOOGLE, Outcome, Page, Site},
-    window::{Pica, SECONDARY, button, native},
+    webpage::{GOOGLE, Outcome, Page, Site, over},
+    window::{Pica, SECONDARY, button},
 };
 use futures::{
     StreamExt as _,
@@ -76,7 +76,7 @@ impl Pica {
         let page = async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let over = cx.update(|cx| {
                 let window = cx.windows().first().copied()?;
-                window.update(cx, |_, window, _| native(window)).ok()?
+                window.update(cx, |_, window, _| over(window)).ok()?
             });
             let page = match cfg!(feature = "shot") {
                 // While the app works by itself, nothing is ever shown.

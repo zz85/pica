@@ -7,7 +7,7 @@ license.workspace = true
 [features]
 # Adds `--shot`, which saves a picture of the window, and `--cloud`. Cloud libraries
 # and models are only pretend then.
-shot = ["dep:pica-cloud", "dep:pica-models", "gpui/test-support", "gpui_platform/test-support"]
+shot = ["dep:pica-cloud", "dep:pica-models", "gpui/test-support", "gpui_platform/test-support", "gpui_renderer_wgpu/test-support"]
 
 [[test]]
 name = "window"
@@ -37,6 +37,19 @@ objc2-foundation = "0.3"
 objc2-local-authentication = { version = "0.3", features = ["LAContext", "block2"] }
 objc2-quartz-core = { version = "0.3", features = ["CALayer", "CAMetalLayer"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "bitflags", "objc2-app-kit", "objc2-core-foundation", "WKFrameInfo", "WKHTTPCookieStore", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKPreferences", "WKSnapshotConfiguration", "WKUIDelegate", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore", "WKWindowFeatures"] }
+
+# Each of those two systems needs a changed copy of GPUI's renderer, see vendor/README.md.
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
+gpui_renderer_wgpu = "0.3"
+zbus = "6"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Console", "Win32_System_DataExchange", "Win32_System_Power"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+dirs = "6"
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }

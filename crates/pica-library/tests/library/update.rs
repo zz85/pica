@@ -37,7 +37,10 @@ fn app(folder: &Path, id: &str, version: &str, build: &str, system: &str) -> Pat
 }
 
 fn tool(name: &str, arguments: &[&str]) {
-    let output = Command::new(name).args(arguments).output().unwrap();
+    let output = std::process::Command::new(name)
+        .args(arguments)
+        .output()
+        .unwrap();
     assert!(output.status.success(), "{name}: {output:?}");
 }
 

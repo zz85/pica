@@ -3,11 +3,12 @@
 //! password of the Mac. Pica has no password of its own, and learns none.
 
 use crate::{settings::Setting, window::Pica};
-use futures::channel::oneshot;
 use gpui::{Context, Task};
 use pica_library::{EVERYTHING, Part};
 use std::time::{Duration, Instant};
 
+/// Whether there's anybody to ask. Nothing hidden is mentioned without that.
+pub const ASKS: bool = cfg!(target_os = "macos");
 /// They're locked again when nobody has looked at them for this long.
 const AWAY: Duration = Duration::from_secs(60);
 /// The same if they're on screen, but nobody touches the Mac.
@@ -121,53 +122,10 @@ use pretend as who;
 #[cfg(not(feature = "shot"))]
 use system as who;
 
-/// What only macOS can tell.
+#[cfg_attr(target_os = "macos", path = "lock/mac.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "lock/other.rs")]
 #[cfg_attr(feature = "shot", allow(dead_code))]
-mod system {
-    use super::*;
-    use block2::RcBlock;
-    use objc2::runtime::Bool;
-    use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
-    use objc2_foundation::{NSError, NSString};
-    use objc2_local_authentication::{LAContext, LAPolicy};
-    use std::cell::RefCell;
-
-    /// Whether the person in front of the Mac is its user. An error says why that
-    /// can't be found out.
-    pub fn ask(reason: &str) -> impl Future<Output = Result<bool, String>> + use<> {
-        let (sender, receiver) = oneshot::channel();
-        let policy = LAPolicy::DeviceOwnerAuthentication;
-        // SAFETY: these can be called from any thread, and the answer comes once.
-        let context = unsafe { LAContext::new() };
-        let can = unsafe { context.canEvaluatePolicy_error(policy) };
-        if can.is_ok() {
-            let sender = RefCell::new(Some(sender));
-            let answer = RcBlock::new(move |yes: Bool, _: *mut NSError| {
-                if let Some(sender) = sender.borrow_mut().take() {
-                    let _ = sender.send(yes.as_bool());
-                }
-            });
-            let reason = NSString::from_str(reason);
-            unsafe {
-                context.evaluatePolicy_localizedReason_reply(policy, &reason, &answer);
-            }
-        }
-        async move {
-            // Letting go of it would take the question back.
-            let _context = context;
-            can.map_err(|_| "Your Mac needs a password for that".to_owned())?;
-            Ok(receiver.await.unwrap_or(false))
-        }
-    }
-
-    /// How long nobody has used the mouse or a key.
-    pub fn idle() -> Duration {
-        let any = CGEventType(u32::MAX);
-        let state = CGEventSourceStateID::CombinedSessionState;
-        let seconds = CGEventSource::seconds_since_last_event_type(state, any);
-        Duration::from_secs_f64(seconds.max(0.0))
-    }
-}
+mod system;
 
 /// While the app works by itself, nobody is asked anything.
 #[cfg(feature = "shot")]
@@ -185,9 +143,8 @@ pub mod pretend {
     }
 
     pub fn ask(_: &str) -> impl Future<Output = Result<bool, String>> + use<> {
-        let (sender, receiver) = oneshot::channel();
-        let _ = sender.send(ANSWER.get());
-        async move { Ok(receiver.await.unwrap_or(false)) }
+        let yes = ANSWER.get();
+        async move { Ok(yes) }
     }
 
     pub fn idle() -> Duration {

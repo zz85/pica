@@ -15,7 +15,7 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::HashMap,
-    io::{self, Read},
+    io,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -172,7 +172,7 @@ pub fn finish(cookie: &str, store: &dyn Store, stop: &Stop) -> Result<String> {
 
 fn new_number() -> io::Result<String> {
     let mut bytes = [0; 8];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    getrandom::fill(&mut bytes)?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 

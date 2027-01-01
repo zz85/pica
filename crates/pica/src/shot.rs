@@ -11,18 +11,22 @@ use gpui::{
     TouchPhase, Window, point, px, size,
 };
 use image::{Pixel as _, RgbaImage, imageops};
-use objc2::rc::Retained;
-use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow};
-use objc2_foundation::{NSPoint, NSProcessInfo};
 use pica_cloud::pretend::Pretend;
 use pica_library::{Service, dates, update::Releases};
 use std::{
     cell::{Cell, RefCell},
+    collections::BTreeMap,
     path::PathBuf,
     rc::Rc,
     sync::Arc,
     time::Instant,
 };
+
+#[cfg_attr(target_os = "macos", path = "shot/mac.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "shot/other.rs")]
+mod system;
+
+use system::Mouse;
 
 /// What takes longer than this many seconds isn't waited for.
 const LONGEST: f64 = 90.0;
@@ -112,12 +116,13 @@ impl Step {
                 let (from, by) = both.split_once('>').context("a scroll is x,y>x,y")?;
                 let held = Modifiers {
                     shift: how == "shift-scroll",
-                    platform: how == "cmd-scroll",
+                    platform: how == "cmd-scroll" && cfg!(target_os = "macos"),
+                    control: how == "cmd-scroll" && !cfg!(target_os = "macos"),
                     ..Modifiers::default()
                 };
                 Self::Scroll(at(from)?, at(by)?, held)
             }
-            _ => Self::Press(Keystroke::parse(step)?),
+            _ => Self::Press(Keystroke::parse(crate::system::key(step))?),
         })
     }
 
@@ -157,10 +162,11 @@ impl Step {
             }
             Self::Click(at, times) => {
                 cx.update(|window, cx| window.dispatch_event(to(at, false), cx))?;
-                let mouse = cx.update(|window, _| Mouse::new(window))??;
+                let held = Modifiers::default();
+                let mouse = cx.update(|window, _| Mouse::new(window, held))??;
                 for count in 1..=times {
-                    mouse.send(NSEventType::LeftMouseDown, at, count)?;
-                    mouse.send(NSEventType::LeftMouseUp, at, count)?;
+                    mouse.send(Deed::Press, at, count, cx)?;
+                    mouse.send(Deed::LetGo, at, count, cx)?;
                 }
             }
             Self::RightClick(at) => {
@@ -175,19 +181,20 @@ impl Step {
             }
             Self::Drag(from, to_here, how) => {
                 cx.update(|window, cx| window.dispatch_event(to(from, false), cx))?;
-                let mut mouse = cx.update(|window, _| Mouse::new(window))??;
-                if how == "alt-drag" {
-                    mouse.held = NSEventModifierFlags::Option;
-                }
-                mouse.send(NSEventType::LeftMouseDown, from, 1)?;
+                let held = Modifiers {
+                    alt: how == "alt-drag",
+                    ..Modifiers::default()
+                };
+                let mouse = cx.update(|window, _| Mouse::new(window, held))??;
+                mouse.send(Deed::Press, from, 1, cx)?;
                 // What follows the mouse is there after the next frame.
                 cx.update(frame)?;
                 for step in 1..=10 {
                     let at = from + (to_here - from) * (step as f32 / 10.0);
-                    mouse.send(NSEventType::LeftMouseDragged, at, 1)?;
+                    mouse.send(Deed::Drag, at, 1, cx)?;
                 }
                 if how != "hold" {
-                    mouse.send(NSEventType::LeftMouseUp, to_here, 1)?;
+                    mouse.send(Deed::LetGo, to_here, 1, cx)?;
                 }
             }
         }
@@ -195,64 +202,12 @@ impl Step {
     }
 }
 
-/// Presses, drags and releases like a real mouse: AppKit decides whether they're
-/// for GPUI or for the view with the photos below it, and that view gets all of
-/// them until the button is let go. A window does the same, but not while it's
-/// hidden. This calls back into the app, so it can't be done while the app is
-/// borrowed.
-struct Mouse {
-    window: Retained<NSWindow>,
-    height: Pixels,
-    /// Keys.
-    held: NSEventModifierFlags,
-    pressed: RefCell<Option<Retained<NSView>>>,
-}
-
-fn native(window: &Window) -> Result<Retained<NSWindow>> {
-    crate::window::native(window).context("not a window of AppKit")
-}
-
-impl Mouse {
-    fn new(window: &Window) -> Result<Self> {
-        Ok(Self {
-            window: native(window)?,
-            height: window.viewport_size().height,
-            held: NSEventModifierFlags::empty(),
-            pressed: RefCell::default(),
-        })
-    }
-
-    fn send(&self, kind: NSEventType, at: Point<Pixels>, clicks: usize) -> Result<()> {
-        // AppKit counts from the bottom.
-        let place = NSPoint::new(at.x.into(), (self.height - at.y).into());
-        let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-            kind,
-            place,
-            self.held,
-            NSProcessInfo::processInfo().systemUptime(),
-            self.window.windowNumber(),
-            None,
-            0,
-            clicks as isize,
-            1.0,
-        );
-        let event = event.context("not an event of the mouse")?;
-        if kind == NSEventType::LeftMouseDown {
-            let content = self.window.contentView();
-            // SAFETY: the window is there, and so is what it's made of.
-            let all = content.and_then(|content| unsafe { content.superview() });
-            let hit = all.context("the window is empty")?.hitTest(place);
-            self.pressed.replace(hit);
-        }
-        let view = self.pressed.borrow().clone();
-        let view = view.context("nothing is there")?;
-        match kind {
-            NSEventType::LeftMouseDown => view.mouseDown(&event),
-            NSEventType::LeftMouseDragged => view.mouseDragged(&event),
-            _ => view.mouseUp(&event),
-        }
-        Ok(())
-    }
+/// What a hand does with the left button.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Deed {
+    Press,
+    Drag,
+    LetGo,
 }
 
 /// Draws a frame, whether the window is on a screen or not.
@@ -330,11 +285,7 @@ impl Shot {
             return;
         }
         COPIED.set(Some(""));
-        if let Ok(window) = native(window) {
-            // Should AppKit ever bring it up, it isn't in anyone's way.
-            window.setAlphaValue(0.0);
-            window.setIgnoresMouseEvents(true);
-        }
+        system::hide(window);
         // It may have been made to fit the screen, and pictures have to be the same
         // on every one.
         let size = self.size.map(|(width, height)| size(px(width), px(height)));
@@ -346,9 +297,14 @@ impl Shot {
             });
             // Frames since something has changed.
             let still = Rc::new(Cell::new(0));
+            let changes = Rc::new(Cell::new(0));
             if let Some(pica) = pica.upgrade() {
                 let still = still.clone();
-                let note = move |_, _: &mut App| still.set(0);
+                let changes = changes.clone();
+                let note = move |_, _: &mut App| {
+                    still.set(0);
+                    changes.set(changes.get() + 1);
+                };
                 let _ = cx.update(|_, cx| cx.observe(&pica, note).detach());
             }
             // Time passes at 120 frames a second.
@@ -357,7 +313,9 @@ impl Shot {
                     let took = started.elapsed();
                     let frames = &mut pica.stage.borrow_mut().frames;
                     frames.push((started, took.as_secs_f64() * 1e3));
-                    BUDGET.saturating_sub(took)
+                    // Without a graphics card, drawing takes all of the processor. What
+                    // it's waiting for needs some of that, too.
+                    if took > BUDGET { took } else { BUDGET - took }
                 };
                 loop {
                     let started = Instant::now();
@@ -395,7 +353,12 @@ impl Shot {
             let settle = async |cx: &mut AsyncWindowContext, frames: u32, moving: f64| {
                 let started = Instant::now();
                 still.set(0);
+                changes.set(0);
+                // How many frames it was busy with each thing.
+                let why = RefCell::new(BTreeMap::<&str, u32>::new());
+                let passed = Cell::new(0);
                 pass(cx, &|pica| {
+                    passed.set(passed.get() + 1);
                     let took = started.elapsed().as_secs_f64();
                     // Someone who goes on doesn't wait for what a service has to say,
                     // or for a video.
@@ -405,19 +368,31 @@ impl Shot {
                         || look::is_loading();
                     // Nor for something they'd have to do elsewhere.
                     let waits = pica.library.status().ask.is_some();
-                    let busy = pica.is_busy() && !waits;
-                    still.set(if busy || (slow || waits) && frames == CALM {
-                        0
-                    } else {
-                        still.get() + 1
-                    });
-                    let plays = pica.stage.borrow().is_playing() && took >= moving;
-                    if took > LONGEST {
-                        eprintln!("something never came to rest");
+                    let mut busy = pica.busy_with();
+                    if waits {
+                        busy.clear();
                     }
+                    if (slow || waits) && frames == CALM {
+                        busy.push("something slow");
+                    }
+                    for what in &busy {
+                        *why.borrow_mut().entry(what).or_default() += 1;
+                    }
+                    still.set(if busy.is_empty() { still.get() + 1 } else { 0 });
+                    let plays = pica.stage.borrow().is_playing() && took >= moving;
                     still.get() >= frames || plays || took > LONGEST
                 })
                 .await;
+                let took = started.elapsed().as_secs_f64();
+                if took > LONGEST / 10.0 {
+                    let end = match took > LONGEST {
+                        true => "something never came to rest".into(),
+                        false => format!("it came to rest after {took:.0} s"),
+                    };
+                    let (passed, changes) = (passed.get(), changes.get());
+                    let why = why.borrow();
+                    eprintln!("{end}: {passed} frames, {changes} changes, busy with {why:?}");
+                }
             };
             match self.after {
                 Some(seconds) => wait(cx, seconds).await,
@@ -439,7 +414,10 @@ impl Shot {
             settle(cx, calm, 0.6).await;
             let scale = cx.update(|window, _| window.scale_factor());
             let page = look::picture(scale.unwrap_or(1.0)).await;
-            let saved = pica.update_in(cx, |pica, window, _| save(pica, window, page, &to));
+            let saved = match system::interface(cx).await {
+                Ok(interface) => pica.update(cx, |pica, _| save(pica, &interface, page, &to)),
+                Err(error) => Err(error),
+            };
             if let Ok(Err(error)) | Err(error) = saved {
                 eprintln!("can't take a picture: {error:#}");
             }
@@ -449,10 +427,13 @@ impl Shot {
     }
 }
 
-fn save(pica: &mut Pica, window: &Window, page: Option<RgbaImage>, to: &PathBuf) -> Result<()> {
-    ensure!(!native(window)?.isVisible(), "the window was shown");
+fn save(
+    pica: &mut Pica,
+    interface: &RgbaImage,
+    page: Option<RgbaImage>,
+    to: &PathBuf,
+) -> Result<()> {
     println!("previews made: {}", pica.editing.previews.rounds);
-    let interface = window.render_to_image()?;
     let photos = pica.stage.borrow_mut().picture()?;
     let mut all = RgbaImage::from_pixel(
         interface.width(),

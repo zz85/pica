@@ -4,7 +4,7 @@
 use crate::{
     browse::{Arrival, Hop, List},
     dialog::Dialog,
-    text,
+    system, text,
     views::{Arrangement, arrangements, caption},
     window::{ACCENT, HOVER, LINK, Pica, SECONDARY},
 };
@@ -74,7 +74,7 @@ impl Place {
             Self::List(home) => home,
             Self::Event { about, .. } => return ("Event".into(), about.clone().into()),
             Self::Map { about, .. } => return ("Map".into(), about.clone().into()),
-            Self::Finder(_) => return ("Finder".into(), "The original".into()),
+            Self::Finder(_) => return (system::FILES.into(), "The original".into()),
         };
         let of = |what: &str| match home.within.is_empty() {
             true => what.to_owned(),

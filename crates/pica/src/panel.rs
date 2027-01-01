@@ -451,7 +451,10 @@ impl Pica {
         let picture = self.editing.previews.get(name);
         div()
             .id(("look", at))
-            .w(px((WIDTH - 1.0 - 2.0 * PAD - 12.0) / 3.0))
+            .w(px(
+                // Rounded up, the third one in a row would be in the next.
+                ((WIDTH - 1.0 - 2.0 * PAD - 12.0) / 3.0).floor(),
+            ))
             .flex()
             .flex_col()
             .gap(px(3.0))

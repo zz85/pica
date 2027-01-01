@@ -129,7 +129,8 @@ impl Screen {
             if !info.busy {
                 return pixels;
             }
-            let late = started.elapsed() > Duration::from_secs(10);
+            // Without a graphics card, a frame can take a tenth of a second.
+            let late = started.elapsed() > Duration::from_secs(60);
             assert!(!late, "never finished: {info:?}");
         }
     }

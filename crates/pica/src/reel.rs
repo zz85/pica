@@ -351,7 +351,7 @@ fn wait(
     Some(fresh)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
     use crate::slides::{Effect, length};

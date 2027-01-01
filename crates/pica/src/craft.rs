@@ -9,7 +9,7 @@ use crate::{
     making::{Making, Outline},
     panel::{Track, knob_line, small_text},
     stage::{PANEL as WIDTH, TOOLBAR},
-    text,
+    system, text,
     window::{ACCENT, BACKGROUND, BORDER, PANEL, Pica, SECONDARY, button},
 };
 use gpui::{
@@ -49,7 +49,8 @@ impl Pica {
             None if self.workshop.saving => "Saving".into(),
             None => text::photos(count as u32),
         };
-        let bar = div()
+        let bar = self
+            .as_title(div(), cx)
             .absolute()
             .top_0()
             .left_0()
@@ -165,7 +166,7 @@ impl Pica {
                     .child(
                         choices([])
                             .child(
-                                button("finder", "Show in Finder")
+                                button("finder", system::SHOW_FILE)
                                     .on_click(move |_, _, cx| cx.reveal_path(&path)),
                             )
                             .child(button("collages", "Show in Pica").on_click(

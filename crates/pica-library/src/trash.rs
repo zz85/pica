@@ -11,6 +11,7 @@ use crate::{
     review::extra_copies,
     system::{left_trash, number, rename_new, to_trash},
     view::covers,
+    volumes,
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::{
@@ -81,8 +82,8 @@ impl File {
                 continue;
             }
             all.push(Self {
-                full: mount.join(&path),
-                stays: other.map(|(path, stamp)| (mount.join(path), stamp)),
+                full: volumes::place(mount, &path),
+                stays: other.map(|(path, stamp)| (volumes::place(mount, &path), stamp)),
                 path,
                 stamp,
                 ..self.clone()
@@ -188,7 +189,7 @@ pub fn collect(shared: &Shared, source: Option<i64>) -> Result<Rejects> {
             if !sources.iter().any(|s| s.contains(volume, &path)) {
                 continue;
             }
-            let full = mount.join(&path);
+            let full = volumes::place(mount, &path);
             let file = File {
                 photo,
                 volume,
@@ -247,9 +248,9 @@ pub fn collect_extra(shared: &Shared, source: Option<i64>, photos: &[u32]) -> Re
             photo: copy.photo,
             volume: copy.volume,
             path: copy.path.clone(),
-            full: mount.join(&copy.path),
+            full: volumes::place(mount, &copy.path),
             stamp: stamp(copy),
-            stays: Some((mount.join(&kept.path), stamp(kept))),
+            stays: Some((volumes::place(mount, &kept.path), stamp(kept))),
         };
         if file.is_unchanged() {
             found.photos += u32::from(seen.insert(copy.photo));

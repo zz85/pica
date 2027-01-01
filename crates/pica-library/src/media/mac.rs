@@ -21,6 +21,8 @@ use std::{fs::File, path::Path};
 
 /// Whether every format in the lists can be read.
 pub const READS_ALL: bool = true;
+/// Whether pictures can also be written as HEIC.
+pub const WRITES_HEIC: bool = true;
 
 /// Gives back at its end what the system's own parts set aside for what's done.
 pub fn tidy<T>(what: impl FnOnce() -> T) -> T {

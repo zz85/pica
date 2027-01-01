@@ -7,6 +7,7 @@ mod collage;
 mod exif;
 mod export;
 mod faces;
+mod heic;
 mod homes;
 mod map;
 mod sight;
@@ -25,7 +26,6 @@ use pica_library::{
 use std::{
     fs,
     path::{Path, PathBuf},
-    process::Command,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -281,57 +281,100 @@ fn changes_to_a_folder_show_up_by_themselves() {
     });
 }
 
-/// A disk image, which macOS treats like any other drive.
+/// A disk image, which the system treats like any other drive.
+#[cfg(unix)]
 struct Drive {
     image: PathBuf,
     mount: Option<PathBuf>,
 }
 
-impl Drive {
-    fn hdiutil(arguments: &[&str]) {
-        let output = Command::new("hdiutil").args(arguments).output().unwrap();
-        let error = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "hdiutil {arguments:?}: {error}");
-    }
+#[cfg(unix)]
+fn run(command: &[&str]) {
+    let output = std::process::Command::new(command[0])
+        .args(&command[1..])
+        .output();
+    let output = output.unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{command:?}: {error}");
+}
 
+#[cfg(target_os = "macos")]
+impl Drive {
     fn new(temp: &Temp) -> Self {
         let image = temp.0.join("drive.dmg");
         let path = image.to_str().unwrap();
         // The format most removable drives have.
-        Self::hdiutil(&[
-            "create", "-size", "24m", "-fs", "ExFAT", "-volname", "PICATEST", path,
-        ]);
+        let kind = ["-fs", "ExFAT", "-volname", "PICATEST"];
+        let size = ["hdiutil", "create", "-size", "24m"];
+        run(&[&size[..], &kind, &[path]].concat());
         Self { image, mount: None }
     }
 
     fn plug_in(&mut self, at: PathBuf) -> PathBuf {
         fs::create_dir_all(&at).unwrap();
         let (image, mount) = (self.image.to_str().unwrap(), at.to_str().unwrap());
-        Self::hdiutil(&["attach", image, "-noautoopen", "-mountpoint", mount]);
+        let attach = ["hdiutil", "attach", image, "-noautoopen"];
+        run(&[&attach[..], &["-mountpoint", mount]].concat());
         self.mount = Some(at.clone());
         at
     }
 
+    const PULL_OUT: [&str; 3] = ["hdiutil", "detach", "-force"];
+}
+
+#[cfg(target_os = "linux")]
+impl Drive {
+    fn new(temp: &Temp) -> Self {
+        let image = temp.0.join("drive.img");
+        let path = image.to_str().unwrap();
+        run(&["truncate", "-s", "24M", path]);
+        run(&["mkfs.vfat", "-n", "PICATEST", path]);
+        Self { image, mount: None }
+    }
+
+    fn plug_in(&mut self, at: PathBuf) -> PathBuf {
+        use std::os::unix::fs::MetadataExt as _;
+        fs::create_dir_all(&at).unwrap();
+        let (image, mount) = (self.image.to_str().unwrap(), at.to_str().unwrap());
+        // Files there don't say whose they are, so they're those of who plugged it in.
+        let user = fs::metadata(&self.image).unwrap();
+        let how = format!("loop,uid={},gid={}", user.uid(), user.gid());
+        run(&["sudo", "-n", "mount", "-o", &how, image, mount]);
+        self.mount = Some(at.clone());
+        at
+    }
+
+    const PULL_OUT: [&str; 4] = ["sudo", "-n", "umount", "-l"];
+}
+
+#[cfg(unix)]
+impl Drive {
     fn pull_out(&mut self) {
         if let Some(mount) = self.mount.take() {
-            Self::hdiutil(&["detach", mount.to_str().unwrap(), "-force"]);
+            run(&[&Self::PULL_OUT[..], &[mount.to_str().unwrap()]].concat());
         }
     }
 }
 
+#[cfg(unix)]
 impl Drop for Drive {
     fn drop(&mut self) {
         if let Some(mount) = self.mount.take() {
-            let _ = Command::new("hdiutil")
-                .arg("detach")
+            let [program, how @ ..] = Self::PULL_OUT;
+            let _ = std::process::Command::new(program)
+                .args(how)
                 .arg(mount)
-                .arg("-force")
                 .output();
         }
     }
 }
 
 #[test]
+#[cfg(unix)]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "only an administrator can mount a drive"
+)]
 fn a_drive_can_come_and_go() {
     let temp = Temp::new("drive");
     let dir = temp.folder("library");
@@ -568,8 +611,9 @@ fn edits_show_up_everywhere_but_in_the_original() {
     assert_eq!(library.tiles().tile(2, plain).len(), tile.len());
     assert!(is_grey(&library, plain, 60));
 
-    // A folder nobody can write to.
-    library.export(vec![plain], Path::new("/System/nope"), Recipe::default());
+    // A folder nobody can make, because it would be in a file.
+    let nowhere = photos.join("2026-03-01_10-00-00_000.jpg").join("nope");
+    library.export(vec![plain], &nowhere, Recipe::default());
     let error = wait("an explanation", || library.status().error);
     assert!(error.contains("Can't save in"), "{error}");
     library.dismiss_error();
@@ -796,6 +840,7 @@ fn numbers(rejects: &Rejects) -> [u32; 4] {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "there's no way back from the Trash yet")]
 fn rejected_photos_go_to_the_trash_and_come_back() {
     let temp = Temp::new("trash");
     let (trip, other) = (temp.folder("trip"), temp.folder("other"));

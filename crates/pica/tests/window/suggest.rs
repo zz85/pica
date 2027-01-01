@@ -22,15 +22,6 @@ fn scene(path: &Path, color: [u8; 3], kind: u32, across: u32) {
 }
 
 impl Desk {
-    /// Nothing but an empty folder for photos.
-    pub fn empty(name: &str) -> (Self, PathBuf) {
-        let desk = Self::new(name);
-        let photos = desk.dir.join("photos");
-        fs::remove_dir_all(&photos).unwrap();
-        fs::create_dir_all(&photos).unwrap();
-        (desk, photos)
-    }
-
     /// How many photos are rejected, and how many are picked.
     fn decided(&self, count: usize) -> (usize, usize) {
         let library = self.remembers(count);

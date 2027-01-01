@@ -12,6 +12,7 @@ use crate::{
     marks::Mark,
     media, priority,
     stats::Measure,
+    volumes,
 };
 use anyhow::{Context, Result, ensure};
 use pica_cloud::{Digest, Size, Trouble};
@@ -381,7 +382,7 @@ impl Shared {
             let Reach::Mounted(mount) = online.get(volume)? else {
                 return None;
             };
-            Some(mount.join(path))
+            Some(volumes::place(mount, path))
         });
         paths.into_iter().find(|path| path.exists())
     }

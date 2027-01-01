@@ -31,6 +31,14 @@ pub fn locate<'a>(volumes: &'a [Volume], path: &Path) -> Option<(&'a Volume, Str
     ))
 }
 
+/// The full path of what's on a drive.
+pub fn place(mount: &Path, inside: &str) -> PathBuf {
+    match cfg!(windows) {
+        true => mount.join(inside.replace('/', "\\")),
+        false => mount.join(inside),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -40,7 +48,7 @@ mod tests {
         let volumes = mounted();
         let home = resolve(&std::env::home_dir().unwrap()).unwrap();
         let (volume, inside) = locate(&volumes, &home).unwrap();
-        assert_eq!(volume.mount.join(inside), home);
+        assert_eq!(place(&volume.mount, &inside), home);
         assert!(!volume.uuid.starts_with("name:"), "{volume:?}");
     }
 

@@ -12,6 +12,7 @@
 
 use block2::{DynBlock, RcBlock};
 use futures::channel::mpsc::UnboundedSender;
+use gpui::Window;
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
     rc::Retained,
@@ -434,6 +435,11 @@ impl Sheet {
         this.setAppearance(dark.as_deref());
         this
     }
+}
+
+/// What a page is shown over.
+pub fn over(window: &Window) -> Option<Retained<NSWindow>> {
+    crate::system::native(window)
 }
 
 /// The open page. It closes when this is dropped, which must not happen while

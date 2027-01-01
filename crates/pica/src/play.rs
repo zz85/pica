@@ -5,18 +5,16 @@ use crate::{
     culling::part,
     music::Heard,
     slides::{Choice, Effect, Phase, SECONDS, Slides},
+    system::{self, Awake},
     text,
-    window::{BORDER, Pica, SECONDARY, button, native},
+    window::{BORDER, Pica, SECONDARY, button},
 };
 use gpui::{
     AppContext as _, Bounds, Canvas, Context, Div, FontWeight, IntoElement, MouseButton,
     PathBuilder, Pixels, Point, SharedString, Stateful, Task, Window, canvas, div, fill, point,
     prelude::*, px, rgb, rgba, size,
 };
-use objc2::{rc::Retained, runtime::ProtocolObject};
-use objc2_app_kit::NSCursor;
-use objc2_foundation::{NSActivityOptions, NSObjectProtocol, NSProcessInfo, NSString, ns_string};
-use pica_library::{Flag, Part, Show};
+use pica_library::{Flag, HAS_VIDEOS, Part, Show};
 use std::time::{Duration, SystemTime};
 
 /// What the catalog calls the choices.
@@ -65,30 +63,6 @@ pub struct Playback {
     /// The user is looking for music.
     pub choosing: bool,
     pub heard: Option<Heard>,
-}
-
-/// Keeps the Mac from going to sleep for as long as it's there.
-pub struct Awake(Retained<ProtocolObject<dyn NSObjectProtocol>>);
-
-impl Awake {
-    pub fn new(options: NSActivityOptions, why: &NSString) -> Self {
-        let process = NSProcessInfo::processInfo();
-        Self(process.beginActivityWithOptions_reason(options, why))
-    }
-
-    /// The display stays on, too.
-    pub fn with_display(why: &NSString) -> Self {
-        let options =
-            NSActivityOptions::UserInitiated | NSActivityOptions::IdleDisplaySleepDisabled;
-        Self::new(options, why)
-    }
-}
-
-impl Drop for Awake {
-    fn drop(&mut self) {
-        // SAFETY: it came from there, and ends only once.
-        unsafe { NSProcessInfo::processInfo().endActivity(&self.0) };
-    }
 }
 
 /// For putting photos in another order every time.
@@ -393,17 +367,14 @@ impl Pica {
             return;
         }
         if bare && !self.play.bare && !ALONE {
-            NSCursor::setHiddenUntilMouseMoves(true);
+            system::hide_mouse();
         }
         self.play.bare = bare;
         let on = phase == Phase::Playing && plays && !ALONE;
         if on != self.play.awake.is_some() {
-            self.play.awake = on.then(|| Awake::with_display(ns_string!("Slideshow")));
+            self.play.awake = on.then(|| Awake::with_display("Slideshow"));
         }
-        self.stage.borrow_mut().notch = match window.is_simple_fullscreen() {
-            true => notch(window),
-            false => 0.0,
-        };
+        self.stage.borrow_mut().notch = system::notch(window);
         self.look_ahead(cx);
         self.open_films(cx);
         self.tell_date(cx);
@@ -479,8 +450,8 @@ impl Pica {
     /// Covers the whole screen, or goes back. In a full screen of the user's own,
     /// nothing changes.
     fn fill_screen(&self, full: bool, window: &Window) {
-        if !ALONE && !window.is_fullscreen() && window.is_simple_fullscreen() != full {
-            window.toggle_simple_fullscreen();
+        if !ALONE {
+            system::fill_screen(window, full);
         }
     }
 
@@ -598,10 +569,10 @@ impl Pica {
                     .child(quiet(number.into()))
                     .children(date.map(|(_, date)| quiet(date.clone()))),
             )
-            .child(
+            .children(HAS_VIDEOS.then(|| {
                 button("save video", "Save Video…")
-                    .on_click(cx.listener(|this, _, _, cx| this.plan_movie(cx))),
-            )
+                    .on_click(cx.listener(|this, _, _, cx| this.plan_movie(cx)))
+            }))
             .child(
                 part("full", "Full Screen", self.wants_full())
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_full(cx))),
@@ -652,7 +623,7 @@ impl Pica {
                 part("shuffle", "Shuffle", choice.shuffled)
                     .on_click(cx.listener(|this, _, _, cx| this.shuffle(cx))),
             )
-            .child(self.music_buttons(cx))
+            .children(HAS_VIDEOS.then(|| self.music_buttons(cx)))
             .when(several, |bar| bar.child(group().children(lists)));
         div()
             .id("slideshow")
@@ -673,12 +644,6 @@ impl Pica {
             .child(upper)
             .child(lower)
     }
-}
-
-/// How much of the top of the screen is taken by its camera, in points.
-fn notch(window: &Window) -> f32 {
-    let screen = native(window).and_then(|window| window.screen());
-    screen.map_or(0.0, |screen| screen.safeAreaInsets().top as f32)
 }
 
 #[derive(Clone, Copy)]

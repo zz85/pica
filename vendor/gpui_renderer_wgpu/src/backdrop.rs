@@ -12,6 +12,8 @@ use parking_lot::Mutex;
 static WANTED: Mutex<Option<(wgpu::Features, wgpu::Limits)>> = Mutex::new(None);
 static CONTEXT: Mutex<Option<WgpuContext>> = Mutex::new(None);
 static SHOWN: Mutex<Option<(wgpu::Device, wgpu::TextureView)>> = Mutex::new(None);
+#[cfg(feature = "test-support")]
+static ASKED: Mutex<Option<std::sync::mpsc::Sender<wgpu::Texture>>> = Mutex::new(None);
 
 const SHADER: &str = "
 @group(1) @binding(0) var picture: texture_2d<f32>;
@@ -70,10 +72,28 @@ pub fn show(device: &wgpu::Device, picture: Option<wgpu::TextureView>) {
     *SHOWN.lock() = picture.map(|picture| (device.clone(), picture));
 }
 
+/// The next frame that's drawn to the window also comes here, without the picture behind
+/// it. Where there's nothing, it can be seen through.
+#[cfg(feature = "test-support")]
+pub fn ask_for_interface() -> std::sync::mpsc::Receiver<wgpu::Texture> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    *ASKED.lock() = Some(sender);
+    receiver
+}
+
+/// Who asked for it since the last time.
+#[cfg(feature = "test-support")]
+pub(crate) fn asked() -> Option<std::sync::mpsc::Sender<wgpu::Texture>> {
+    ASKED.lock().take()
+}
+
 /// What a renderer needs for that.
 #[derive(Default)]
 pub(crate) struct Backdrop {
     made: Option<Made>,
+    /// For a frame without it.
+    #[cfg(feature = "test-support")]
+    pub is_left_out: bool,
 }
 
 struct Made {
@@ -119,6 +139,10 @@ impl Backdrop {
 
     /// Draws it wherever no opaque quad is. Those have to be there already.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, size: Size<DevicePixels>) {
+        #[cfg(feature = "test-support")]
+        if self.is_left_out {
+            return;
+        }
         let Some(made) = &self.made else { return };
         let Some((_, group)) = &made.picture else {
             return;

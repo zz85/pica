@@ -7,8 +7,9 @@ use crate::{
     motion::Glide,
     panel::{Track, knob_line},
     photo_view::mark,
-    play::{ALONE, Awake, Sign, drawing, sign},
+    play::{ALONE, Sign, drawing, sign},
     stage::{PANEL, STRIP, TOOLBAR},
+    system::Awake,
     text,
     window::{ACCENT, BORDER, Pica, SECONDARY},
 };
@@ -16,7 +17,6 @@ use gpui::{
     AnyElement, AppContext as _, Bounds, Context, IntoElement, MouseButton, MouseDownEvent,
     MouseMoveEvent, Pixels, Point, Task, div, prelude::*, px, relative, rgb, rgba,
 };
-use objc2_foundation::ns_string;
 use pica_library::{Journey, clips::Playing};
 use std::{
     cell::Cell,
@@ -381,7 +381,7 @@ impl Pica {
         }
         let on = plays && !ALONE;
         if on != self.projector.awake.is_some() {
-            self.projector.awake = on.then(|| Awake::with_display(ns_string!("Video")));
+            self.projector.awake = on.then(|| Awake::with_display("Video"));
         }
     }
 

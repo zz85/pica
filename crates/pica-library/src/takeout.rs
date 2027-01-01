@@ -9,6 +9,7 @@ use crate::{
     catalog::{Source, Stamp},
     dates::Origin,
     library::{Progress, Shared},
+    volumes,
 };
 use anyhow::{Context, Result};
 use jiff::{Timestamp, tz::TimeZone};
@@ -236,7 +237,7 @@ pub fn read(
     (shared.changed)();
 
     let read = |file: &&(String, Stamp)| -> Option<Note> {
-        serde_json::from_slice(&std::fs::read(mount.join(&file.0)).ok()?).ok()
+        serde_json::from_slice(&std::fs::read(volumes::place(mount, &file.0)).ok()?).ok()
     };
     let said: Vec<Option<Note>> = notes.par_iter().map(read).collect();
     let mut names = Names::default();

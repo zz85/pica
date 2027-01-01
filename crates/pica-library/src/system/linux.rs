@@ -103,15 +103,15 @@ fn names(folder: &str) -> HashMap<PathBuf, String> {
 
 /// The file in `/dev` that stands for a drive.
 fn device(mount: &Mount) -> Option<PathBuf> {
-    if let Ok(path) = Path::new(&mount.from).canonicalize()
-        && path.starts_with("/dev")
-    {
-        return Some(path);
+    // By its number, because the first drive is sometimes only called "/dev/root".
+    let about = fs::read_to_string(format!("/sys/dev/block/{}/uevent", mount.device));
+    let about = about.unwrap_or_default();
+    if let Some(name) = about.lines().find_map(|l| l.strip_prefix("DEVNAME=")) {
+        return Some(Path::new("/dev").join(name));
     }
-    // The first drive is sometimes only called "/dev/root", which doesn't exist.
-    let about = fs::read_to_string(format!("/sys/dev/block/{}/uevent", mount.device)).ok()?;
-    let name = about.lines().find_map(|l| l.strip_prefix("DEVNAME="))?;
-    Some(Path::new("/dev").join(name))
+    // Some kinds of drives have numbers of their own for each part.
+    let path = Path::new(&mount.from).canonicalize().ok()?;
+    path.starts_with("/dev").then_some(path)
 }
 
 pub fn mounted() -> Vec<Volume> {

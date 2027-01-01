@@ -5,20 +5,26 @@
 
 mod albums;
 mod around;
+#[cfg(target_os = "macos")]
 mod clouds;
 mod collage;
 mod export;
 mod faces;
 mod homes;
 mod map;
+#[cfg(target_os = "macos")]
 mod movie;
 mod play;
 mod sight;
+#[cfg(target_os = "macos")]
 mod sign_in;
+#[cfg(target_os = "macos")]
 mod suggest;
 mod timeline;
 mod tray;
+#[cfg(target_os = "macos")]
 mod update;
+#[cfg(target_os = "macos")]
 mod video;
 mod yearly;
 
@@ -40,7 +46,8 @@ const PHOTO: (u32, u32) = (574, 435);
 const EXPOSURE: (u32, u32) = (1295, 546);
 
 /// What can be switched in the settings, from the top.
-const SWITCHES: [&str; 10] = [
+#[cfg(target_os = "macos")]
+const SWITCHES: &[&str] = &[
     "edit at once",
     "film strip",
     "scroll through",
@@ -52,16 +59,32 @@ const SWITCHES: [&str; 10] = [
     "hidden",
     "stacks",
 ];
+/// The others have nobody who knows what could go, or whose photos are hidden.
+#[cfg(not(target_os = "macos"))]
+const SWITCHES: &[&str] = &[
+    "edit at once",
+    "film strip",
+    "scroll through",
+    "docked info",
+    "all looks",
+    "all sections",
+    "fisheye",
+    "stacks",
+];
+
+/// How much lower than on a Mac the settings begin. They're in the middle of the window.
+const LOWER: usize = (10 - SWITCHES.len()) * 575 / 20;
 
 /// Clicks a switch in the settings.
 fn switch(name: &str) -> String {
     let number = SWITCHES.iter().position(|s| *s == name).expect(name);
-    format!("click:896,{}", 163 + number * 575 / 10)
+    format!("click:896,{}", 163 + LOWER + number * 575 / 10)
 }
 
 /// Clicks how long a stack can take: the first choice is 0.
 fn span(choice: u32) -> String {
-    format!("click:{},746", [567, 655, 739, 822][choice as usize])
+    let x = [567, 655, 739, 822][choice as usize];
+    format!("click:{x},{}", 746 - LOWER)
 }
 
 struct Desk {
@@ -95,6 +118,15 @@ impl Desk {
             picture.save(dir.join("photos").join(name)).unwrap();
         }
         Self::of(dir, Vec::new())
+    }
+
+    /// Nothing but an empty folder for photos.
+    fn empty(name: &str) -> (Self, PathBuf) {
+        let desk = Self::new(name);
+        let photos = desk.dir.join("photos");
+        fs::remove_dir_all(&photos).unwrap();
+        fs::create_dir_all(&photos).unwrap();
+        (desk, photos)
     }
 
     fn of(dir: PathBuf, clouds: Vec<String>) -> Self {
@@ -652,6 +684,7 @@ fn photos_are_culled_from_the_keyboard() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "nothing could come back from there")]
 fn rejects_go_to_the_trash_only_after_a_yes() {
     let desk = Desk::new("trash");
     // Names that nothing else in the Trash has.
@@ -661,7 +694,12 @@ fn rejects_go_to_the_trash_only_after_a_yes() {
         let to = photos.join(ours(i as u32));
         fs::rename(file.unwrap().path(), to).unwrap();
     }
-    let trash = PathBuf::from(std::env::var("HOME").unwrap()).join(".Trash");
+    let trash = std::env::home_dir()
+        .unwrap()
+        .join(match cfg!(target_os = "macos") {
+            true => ".Trash",
+            false => ".local/share/Trash/files",
+        });
     let here = || {
         (0..4)
             .map(|i| photos.join(ours(i)).exists())
@@ -690,6 +728,8 @@ fn rejects_go_to_the_trash_only_after_a_yes() {
     let (here, there) = (here(), there());
     for i in 0..4 {
         let _ = fs::remove_file(trash.join(ours(i)));
+        let note = trash.join("../info").join(ours(i) + ".trashinfo");
+        let _ = fs::remove_file(note);
     }
     assert_eq!(here.iter().filter(|here| **here).count(), 2);
     let elsewhere: Vec<_> = here.iter().map(|here| !here).collect();

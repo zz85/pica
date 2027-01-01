@@ -6,7 +6,7 @@ use crate::{
     editing::Field,
     gather::Gathering,
     making::{Known, Making, Past, Said, State},
-    text,
+    system, text,
     window::{Pica, choose},
 };
 use gpui::{
@@ -173,9 +173,9 @@ fn recall(text: &str) -> Option<Design> {
 /// Where collages are saved unless the user wants them elsewhere. A library that
 /// isn't the usual one keeps them for itself.
 fn folder_for(library: &Path) -> PathBuf {
-    let home = std::env::home_dir().filter(|home| library == home.join(crate::LIBRARY));
-    match home {
-        Some(home) => home.join("Pictures/Pica/Collages"),
+    let is_usual = system::library().is_some_and(|usual| library == usual);
+    match system::pictures().filter(|_| is_usual) {
+        Some(pictures) => pictures.join("Pica").join("Collages"),
         None => library.join("Collages"),
     }
 }
@@ -1023,9 +1023,9 @@ mod tests {
     fn a_library_that_is_not_the_usual_one_keeps_its_collages() {
         let own = Path::new("/tmp/another");
         assert_eq!(folder_for(own), own.join("Collages"));
-        let home = std::env::home_dir().unwrap();
-        let usual = folder_for(&home.join(crate::LIBRARY));
-        assert_eq!(usual, home.join("Pictures/Pica/Collages"));
+        let usual = folder_for(&system::library().unwrap());
+        let pictures = system::pictures().unwrap();
+        assert_eq!(usual, pictures.join("Pica").join("Collages"));
     }
 
     #[test]
