@@ -1,5 +1,6 @@
-# Builds Pica for macOS with every push, on any branch or tag. The app is at the
-# bottom of the run's page, under Artifacts, for those who are signed in to GitHub.
+# Builds Pica for macOS, Linux and Windows with every push, on any branch or tag. The
+# apps are at the bottom of the run's page, under Artifacts, for those who are signed in
+# to GitHub.
 #
 # A tag with a version, such as v0.2.0, also becomes a release. That's what
 # scripts/install.sh gets, and what anybody can download.
@@ -68,11 +69,130 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ github.ref_type == 'tag' && 90 || 14 }}
 
-  # By itself, because only this may change anything, and it runs nobody's code.
+  linux:
+    name: Linux
+    # ONNX Runtime needs what's new in this one, so Pica doesn't run on anything older.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq --no-install-recommends \
+            libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev \
+            mesa-vulkan-drivers xvfb xauth fonts-dejavu-core
+
+      - name: Rust, as in rust-toolchain.toml
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build
+        run: cargo build --release --locked --bin pica
+
+      - name: The download
+        id: app
+        run: |
+          scripts/package.sh linux target/release/pica dist
+          name="Pica-linux-${GITHUB_REF_NAME//\//-}-${GITHUB_SHA::7}.tar.gz"
+          mv dist/pica.tar.gz "dist/$name"
+          echo "file=dist/$name" >> "$GITHUB_OUTPUT"
+
+      # With that in place of the newest release, and somebody else's home folder.
+      - name: It can be installed, and starts
+        run: |
+          mkdir "$RUNNER_TEMP/programs" "$RUNNER_TEMP/home"
+          printf '#!/bin/bash\ncp "%s" "${@: -1}"\n' "$PWD/${{ steps.app.outputs.file }}" \
+            > "$RUNNER_TEMP/programs/curl"
+          chmod +x "$RUNNER_TEMP/programs/curl"
+          export HOME="$RUNNER_TEMP/home" PATH="$RUNNER_TEMP/programs:$PATH"
+          unset XDG_DATA_HOME XDG_CONFIG_HOME
+          scripts/install.sh
+          scripts/install.sh
+          cat ~/.local/share/applications/*.desktop
+          xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp" \
+            .github/starts.sh ~/.local/bin/pica
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.app.outputs.file }}
+          archive: false
+          if-no-files-found: error
+          retention-days: ${{ github.ref_type == 'tag' && 90 || 14 }}
+
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      # So that it doesn't take another assembler.
+      AWS_LC_SYS_PREBUILT_NASM: 1
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust, as in rust-toolchain.toml
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      # Without "core", it would come with x265, which is GPL.
+      - name: libheif
+        run: |
+          "$VCPKG_INSTALLATION_ROOT/vcpkg" install "libheif[core,libde265]:x64-windows-release"
+
+      - name: Build
+        run: cargo build --release --locked --bin pica
+
+      - name: The download
+        id: app
+        run: |
+          scripts/package.sh windows target/release/pica.exe dist \
+            "$VCPKG_INSTALLATION_ROOT/installed/x64-windows-release"
+          name="Pica-windows-${GITHUB_REF_NAME//\//-}-${GITHUB_SHA::7}.zip"
+          mv dist/pica.zip "dist/$name"
+          echo "file=dist/$name" >> "$GITHUB_OUTPUT"
+
+      # With that in place of the newest release, the way the README says, and with the
+      # PowerShell that every Windows has.
+      - name: It can be installed
+        shell: powershell
+        run: |
+          function Invoke-WebRequest([switch]$UseBasicParsing, $Uri, $OutFile) {
+            Copy-Item '${{ steps.app.outputs.file }}' $OutFile
+          }
+          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\home"
+          Get-Content -Raw scripts/install.ps1 | Invoke-Expression
+          Get-Content -Raw scripts/install.ps1 | Invoke-Expression
+          Get-ChildItem -Force "$env:LOCALAPPDATA\Programs", "$env:LOCALAPPDATA\Programs\Pica"
+          $link = "$([Environment]::GetFolderPath('Programs'))\Pica.lnk"
+          (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath
+
+      - name: It starts
+        run: .github/starts.sh "$(cygpath "$RUNNER_TEMP")/home/Programs/Pica/pica.exe"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.app.outputs.file }}
+          archive: false
+          if-no-files-found: error
+          retention-days: ${{ github.ref_type == 'tag' && 90 || 14 }}
+
+  # By itself, because only this may change anything, and it runs nobody's code. It waits
+  # for all of them: a version is the same everywhere. If one failed because GitHub had no
+  # computer for it, "Re-run failed jobs" on the run's page makes the release after all.
   release:
     name: Release
     if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
-    needs: mac
+    needs: [mac, linux, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -89,13 +209,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           NOTES: |
-            For Macs with Apple silicon and macOS 15 or later. To install it, or bring it up to date:
+            For Macs with Apple silicon and macOS 15 or later, and as an early preview for Linux with an Intel or AMD processor. To install it, or bring it up to date:
 
             ```
             curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/scripts/install.sh | bash
             ```
+
+            An early preview for Windows 10 or later, in PowerShell:
+
+            ```
+            irm https://raw.githubusercontent.com/${{ github.repository }}/main/scripts/install.ps1 | iex
+            ```
         run: |
+          mv "$(find dist -name 'Pica-windows-*.zip')" Pica-windows-x86_64.zip
+          mv "$(find dist -name 'Pica-linux-*.tar.gz')" Pica-linux-x86_64.tar.gz
+          # Installed copies replace themselves with this one.
           mv "$(find dist -name '*.zip')" Pica.zip
           unzip -l Pica.zip | grep -q " Pica.app/Contents/MacOS/pica$"
-          gh release create "$GITHUB_REF_NAME" Pica.zip --verify-tag \
+          unzip -l Pica-windows-x86_64.zip | grep -q " Pica/pica.exe$"
+          tar -tzf Pica-linux-x86_64.tar.gz | grep -qx "pica/pica"
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            Pica.zip Pica-linux-x86_64.tar.gz Pica-windows-x86_64.zip \
             --title "Pica ${GITHUB_REF_NAME#v}" --notes "$NOTES" --generate-notes

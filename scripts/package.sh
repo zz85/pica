@@ -1,0 +1,61 @@
+#!/bin/bash
+# Makes the download for Linux or Windows out of a build, which is a folder with
+# everything in it:
+#
+#   scripts/package.sh linux <program> <folder>
+#   scripts/package.sh windows <program> <folder> <vcpkg's folder with libheif>
+#
+# libheif and libde265 are under the LGPL, and that's why they stay files of their own
+# that anybody can replace. On Linux, they come from the system.
+set -euo pipefail
+
+system=$1 program=$2 folder=$3 libraries=${4:-}
+root=$(cd "$(dirname "$0")/.." && pwd)
+mkdir -p "$folder"
+
+case $system in
+linux)
+  pica=$folder/pica
+  rm -rf "$pica"
+  mkdir "$pica"
+  cp "$program" "$pica/pica"
+  strip --strip-debug "$pica/pica"
+  python3 "$root/scripts/licenses.py" "$pica/Licenses.txt" x86_64-unknown-linux-gnu
+  cat > "$pica/io.github.zz85.pica.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=Pica
+Comment=Browse and edit photos
+Exec=pica
+Terminal=false
+Categories=Graphics;Photography;Viewer;
+StartupWMClass=io.github.zz85.pica
+DESKTOP
+  tar -C "$folder" --owner=0 --group=0 -czf "$folder/pica.tar.gz" pica
+  tar -tzf "$folder/pica.tar.gz"
+  ;;
+windows)
+  pica=$folder/Pica
+  rm -rf "$pica"
+  mkdir "$pica"
+  cp "$program" "$pica/pica.exe"
+  cp "$libraries/bin/heif.dll" "$libraries/bin/libde265.dll" "$pica/"
+  # What Microsoft's compiler needs everywhere, and lets everybody pass on. Not every
+  # computer has it.
+  studio=$("$(cygpath "$PROGRAMFILES (x86)")/Microsoft Visual Studio/Installer/vswhere.exe" \
+    -latest -products '*' -property installationPath)
+  runtime=$(find "$(cygpath "$studio")/VC/Redist/MSVC" -ipath '*/x64/Microsoft.VC*.CRT' | sort | tail -1)
+  for file in "$pica"/*.exe "$pica"/*.dll; do
+    objdump -p "$file" | sed -n 's/^.*DLL Name: //p'
+  done | tr '[:upper:]' '[:lower:]' | grep -E '^(vcruntime|msvcp|concrt|vcomp)' | sort -u |
+    while read -r name; do cp "$runtime/$name" "$pica/"; done
+  python "$root/scripts/licenses.py" "$pica/Licenses.txt" x86_64-pc-windows-msvc \
+    "libheif=$libraries/share/libheif/copyright" "libde265=$libraries/share/libde265/copyright"
+  (cd "$folder" && rm -f pica.zip && python -m zipfile -c pica.zip Pica)
+  python -m zipfile -l "$folder/pica.zip"
+  ;;
+*)
+  echo "$system isn't linux or windows. For a Mac, it's scripts/bundle.sh." >&2
+  exit 2
+  ;;
+esac
