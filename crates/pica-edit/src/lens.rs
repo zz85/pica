@@ -13,6 +13,8 @@ pub struct Lens {
     photo: (f64, f64),
     now: State,
     going_to: Option<State>,
+    /// Which photo it is, and its size without any edit.
+    of: Option<(u32, (u32, u32))>,
 }
 
 /// Screen pixels per photo pixel, and the photo's pixel in the middle.
@@ -38,6 +40,7 @@ impl Lens {
                 fit: true,
             },
             going_to: None,
+            of: None,
         };
         lens.now = lens.whole();
         lens
@@ -55,6 +58,30 @@ impl Lens {
             y: self.photo.1 / 2.0,
             fit: true,
         }
+    }
+
+    /// Says which photo it is and how large that is without edits. If there are more or
+    /// fewer pixels of the same one now, the same part of it stays in view, as large as it
+    /// was.
+    pub fn follow(&mut self, photo: u32, size: (u32, u32)) {
+        let before = self.of.replace((photo, size));
+        let Some((_, old)) = before.filter(|before| before.0 == photo) else {
+            return;
+        };
+        let by = |new: u32, old: u32| new as f64 / old.max(1) as f64;
+        let (by, down) = (by(size.0, old.0), by(size.1, old.1));
+        if by <= 0.0 || (down / by - 1.0).abs() > 0.02 {
+            return;
+        }
+        let change = |state: State| State {
+            scale: state.scale / by,
+            x: state.x * by,
+            y: state.y * by,
+            fit: state.fit,
+        };
+        self.photo = (self.photo.0 * by, self.photo.1 * by);
+        self.now = change(self.now);
+        self.going_to = self.going_to.map(change);
     }
 
     /// Changes the view's size, or the photo's after a crop.
@@ -251,6 +278,34 @@ mod tests {
         assert_eq!(lens.place(), [0.0, 0.0, 1000.0, 1000.0]);
         lens.move_by(50.0, 50.0);
         assert_eq!(lens.place(), [0.0, 0.0, 1000.0, 1000.0]);
+    }
+
+    #[test]
+    fn a_photo_with_more_pixels_stays_where_it_is() {
+        let mut lens = lens();
+        let place = |lens: &Lens| lens.place().map(f64::round);
+        lens.follow(7, (4000, 3000));
+        let whole = place(&lens);
+        // All of it is still there, and twice as many pixels are half as large.
+        let scale = lens.scale();
+        lens.follow(7, (8000, 6000));
+        lens.resize(VIEW, 20.0, (8000, 6000));
+        assert!(lens.is_whole() && place(&lens) == whole);
+        assert!((lens.scale() - scale / 2.0).abs() < 1e-9);
+
+        // A part of it, and back to fewer.
+        lens.zoom_by(5.0, (300.0, 200.0));
+        let (part, scale) = (place(&lens), lens.scale());
+        lens.follow(7, (4000, 3000));
+        lens.resize(VIEW, 20.0, (4000, 3000));
+        assert!(!lens.is_whole() && place(&lens) == part);
+        assert!((lens.scale() - scale * 2.0).abs() < 1e-9);
+
+        // Another photo, or another shape, isn't the same one with more pixels.
+        for (photo, size) in [(8, (8000, 6000)), (8, (6000, 8000))] {
+            lens.follow(photo, size);
+            assert_eq!((place(&lens), lens.scale()), (part, scale * 2.0));
+        }
     }
 
     #[test]

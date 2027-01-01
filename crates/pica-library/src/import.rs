@@ -741,6 +741,7 @@ fn store(
     shared.stacks.forget(&new);
     shared.glances.forget(&new);
     shared.sight.forget(&new)?;
+    shared.upscales.forget(&new);
     shared.faces.forget(&catalog, &new)?;
     if problems > 0 {
         shared.status.lock().unwrap().problems = catalog.problems()?.len() as u32;

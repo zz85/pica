@@ -380,6 +380,7 @@ mod tests {
                 pixels: Pixels::from_fn(width, height, |_, _| [light(photo); 3]),
                 full: (1600, 900),
                 original: !small,
+                own: None,
             })
         };
         Supply {
@@ -533,6 +534,7 @@ mod tests {
                 pixels: Pixels::from_fn(width, 180, |_, _| [light(photo); 3]),
                 full: (width, 180),
                 original: longest.is_some(),
+                own: None,
             })
         };
         let path = film(&folder.path().join("film.mp4"), SIZE, 2.5, None, |_| {

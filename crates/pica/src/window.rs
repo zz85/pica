@@ -44,7 +44,7 @@ use pica_edit::{Curve, auto::Fix};
 use pica_grid::{Style, Touch};
 use pica_library::{
     Auto, Change, Description, Door, EVERYTHING, Flag, HAS_VISION, Library, Part, Service, Show,
-    Source, Stack, Status, View,
+    Source, Stack, Status, Upscaler, View,
 };
 use std::{
     cell::RefCell,
@@ -87,6 +87,7 @@ actions!(
         NamePerson,
         MoreLikeThis,
         Describe,
+        Upscale,
         Favorite,
         Hide,
         ShowHidden,
@@ -228,6 +229,11 @@ pub struct Decide(pub Flag);
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = pica, no_json)]
 pub struct Stars(pub u8);
+
+/// Makes photos larger in a certain way.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = pica, no_json)]
+pub struct UpscaleWith(pub Upscaler);
 
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = pica, no_json)]
@@ -425,6 +431,9 @@ impl Pica {
             self.cloud_did(done, cx);
         }
         self.forget_dropped();
+        for (photo, full) in self.library.take_resized() {
+            self.stage.borrow_mut().pictures.renew(photo, full);
+        }
         let updated = self.library.take_updated();
         let view = self.library.view();
         let open = self.current();
@@ -1009,6 +1018,7 @@ impl Pica {
             ("recognizing", self.library.is_recognizing()),
             ("meeting", self.library.is_meeting()),
             ("describing", self.library.is_describing()),
+            ("upscaling", self.library.is_any_upscaling()),
             ("looking up", self.looking_up.is_some()),
             ("searching", self.is_searching()),
             ("asking", self.lock.is_asking()),
@@ -1328,6 +1338,7 @@ impl Pica {
             NamePerson => |this, cx| this.name_person(cx);
             MoreLikeThis => |this, cx| this.find_similar(cx);
             Describe => |this, cx| this.describe_photos(cx);
+            Upscale => |this, cx| this.upscale(None, cx);
             ZoomIn => |this, cx| match this.current() {
                 Some(_) => this.zoom_photo_by(1.5, cx),
                 None => this.zoom_step(1, cx),
@@ -1511,6 +1522,9 @@ impl Pica {
             .on_action(cx.listener(|this, Stars(n): &Stars, _, cx| this.give_stars(*n, cx)))
             .on_action(cx.listener(|this, ShowAuto(auto): &ShowAuto, _, cx| {
                 this.show_auto(*auto, cx);
+            }))
+            .on_action(cx.listener(|this, UpscaleWith(how): &UpscaleWith, _, cx| {
+                this.upscale(Some(*how), cx);
             }))
             .on_action(cx.listener(|this, ShowOnly(flag): &ShowOnly, _, cx| {
                 this.show_flag(*flag, cx);

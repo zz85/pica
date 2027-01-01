@@ -107,6 +107,23 @@ pub fn faces(photo: &Pixels) -> Vec<Face> {
     faces.map(face).collect()
 }
 
+/// What becomes of a color when a photo is made larger, so that it can be seen.
+pub fn brighter(value: u8) -> u8 {
+    value.saturating_add(51)
+}
+
+/// Makes the pixels of a piece larger, and brighter.
+pub fn upscale(piece: &[f32], side: usize, times: usize) -> Vec<f32> {
+    let large = side * times;
+    let mut all = Vec::with_capacity(3 * large * large);
+    for at in 0..3 * large * large {
+        let (color, at) = (at / (large * large), at % (large * large));
+        let (x, y) = (at % large / times, at / large / times);
+        all.push((piece[(color * side + y) * side + x] + 0.2).min(1.0));
+    }
+    all
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -457,6 +457,7 @@ impl Keeper<'_> {
                 if let Recorded::New(photo) = outcome.recorded {
                     shared.tiles.clear(photo)?;
                     shared.sight.forget(&[photo])?;
+                    shared.upscales.forget(&[photo]);
                 }
             }
             progress.done += batch.len() as u32;

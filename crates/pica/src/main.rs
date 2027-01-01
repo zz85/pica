@@ -77,6 +77,7 @@ mod timeline;
 mod trash;
 mod tray;
 mod update;
+mod upscale;
 mod viewer;
 mod views;
 mod watch;

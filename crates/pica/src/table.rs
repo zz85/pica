@@ -94,10 +94,11 @@ impl Table {
     ) -> bool {
         let mut size = |spot: &Spot| {
             let picture = pictures.get(spot.photo)?;
-            Some(spot.edit.frame.size(picture.full))
+            Some((spot.edit.frame.size(picture.full), picture.full))
         };
         let sizes: Vec<_> = self.spots.iter().map(&mut size).collect();
-        let shape = |size: &Option<(u32, u32)>| size.map_or(1.5, |(w, h)| w as f64 / h as f64);
+        let shape = |(w, h): (u32, u32)| w as f64 / h as f64;
+        let shape = |size: &Option<_>| size.map_or(1.5, |(size, _)| shape(size));
         let shapes: Vec<f64> = sizes.iter().map(shape).collect();
         let part = 1.0 - (-seconds / PACE).exp();
         let mut busy = false;
@@ -116,7 +117,8 @@ impl Table {
                 from.towards(place, part)
             };
             spot.area = Some(area);
-            if let Some(size) = size {
+            if let Some((size, full)) = size {
+                spot.lens.follow(spot.photo, full);
                 spot.lens.resize((area.width, area.height), margin, size);
             }
             busy |= spot.lens.tick(seconds);

@@ -176,6 +176,7 @@ impl Pica {
                     .items_start()
                     .gap(px(8.0))
                     .children(self.around_marks(cx))
+                    .children(self.upscale_mark(cx))
                     .children(self.live_mark(cx))
                     .children(self.stack_mark(cx))
                     .children(self.why_mark(cx)),
@@ -533,7 +534,8 @@ impl Pica {
             None => div().flex_1(),
         };
         let cropping = self.editing.crop.is_some();
-        let edited = !self.editing.now.is_default();
+        // What was upscaled can be compared with what it was before, too.
+        let edited = !self.editing.now.is_default() || self.has_other_pixels();
         let video = self.video().is_some();
         // In a small window, what's needed least makes room for the rest.
         let narrow = width < 1200.0 && edited && !cropping && !table;
@@ -714,6 +716,10 @@ impl Pica {
 
     fn split_line(&self) -> Option<impl IntoElement> {
         let x = self.line_on_screen()?;
+        let now = match self.editing.now.is_default() && self.has_other_pixels() {
+            true => "Upscaled",
+            false => "Edited",
+        };
         let label = |words: &'static str| {
             overlay()
                 .top(px(TOOLBAR + 10.0))
@@ -738,7 +744,7 @@ impl Pica {
                         .bg(rgba(0xffffffb0)),
                 )
                 .child(label("Original").left(x - px(72.0)))
-                .child(label("Edited").left(x + px(12.0))),
+                .child(label(now).left(x + px(12.0))),
         )
     }
 

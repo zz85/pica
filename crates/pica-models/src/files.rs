@@ -41,10 +41,12 @@ pub enum Model {
     Captions,
     /// Finds faces, and tells people apart.
     Faces,
+    /// Makes photos larger. All ways to do that are in one download, because they're small.
+    Upscalers,
 }
 
 impl Model {
-    pub const ALL: [Self; 3] = [Self::Sight, Self::Captions, Self::Faces];
+    pub const ALL: [Self; 4] = [Self::Sight, Self::Captions, Self::Faces, Self::Upscalers];
 
     /// What it's called where it comes from.
     pub fn name(self) -> &'static str {
@@ -52,6 +54,7 @@ impl Model {
             Self::Sight => "SigLIP 2",
             Self::Captions => "LFM3-VL-2B",
             Self::Faces => "InsightFace",
+            Self::Upscalers => "NERVE and PULSE",
         }
     }
 
@@ -60,6 +63,7 @@ impl Model {
             Self::Sight => (std::slice::from_ref(&PHOTOS), &WORDS),
             Self::Captions => (&CAPTIONS, &[]),
             Self::Faces => (&FACES, &[]),
+            Self::Upscalers => (&UPSCALERS, &[]),
         };
         first.iter().chain(second)
     }
@@ -176,5 +180,39 @@ pub(crate) const FACES: [File; 2] = [
         from: (BUFFALO.0, BUFFALO.1, "recognition/model.onnx"),
         size: 174_383_860,
         sha256: "4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43",
+    },
+];
+
+/// Apache 2.0, and trained with pictures that are free for everything.
+const NERVE: (&str, &str) = ("Phips/NERVE", "f61758b67f7fd14b778f4ce93fc2694d2295b3a9");
+/// MIT.
+const PULSE: (&str, &str) = ("Phips/PULSE", "2a9a25986ac33f92e192935116091a596878540c");
+/// In the order of [`Upscaler::ALL`](crate::Upscaler::ALL).
+pub(crate) const UPSCALERS: [File; 3] = [
+    File {
+        name: "nerve-2x.onnx",
+        from: (
+            NERVE.0,
+            NERVE.1,
+            "onnx/2x_NERVE_OTF_gan_1x3xHxW_fp32_op20.onnx",
+        ),
+        size: 7_145_533,
+        sha256: "85a6f5d8afc1b8cd1d2513ab6f87dafc083c921e9d5a7fb948ccaa98f3c7cb38",
+    },
+    File {
+        name: "nerve-4x.onnx",
+        from: (
+            NERVE.0,
+            NERVE.1,
+            "onnx/4x_NERVE_OTF_gan_1x3xHxW_fp32_op20.onnx",
+        ),
+        size: 7_228_477,
+        sha256: "cb2513d504cdec4694d82c8a226609f75b684963d5f44b1a482987fa987fcdb2",
+    },
+    File {
+        name: "pulse-2x.onnx",
+        from: (PULSE.0, PULSE.1, "onnx/2x_pulse.onnx"),
+        size: 1_361_094,
+        sha256: "baeeb9f310aa4dfad5f3a5f7961254270ba09256d6fb49fbcb4b2b5e63c34251",
     },
 ];

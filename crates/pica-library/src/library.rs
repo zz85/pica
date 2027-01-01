@@ -40,6 +40,7 @@ use crate::{
     tiles::TileStore,
     transfers::{self, Journey},
     trash::{self, Rejects, Trashed},
+    upscale::{self, Upscaled, Upscales, Upscaling},
     versions::{self, Versions},
     view::{
         self, Album, AlbumPhoto, Part, Shots, Show, View, Wish, album_of, covers, is_same_name,
@@ -55,7 +56,7 @@ use pica_edit::{
     auto::{Fix, Remedy},
     looks::Preset,
 };
-use pica_models::{THINGS, files::Model};
+use pica_models::{THINGS, Upscaler, files::Model};
 use rayon::prelude::*;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -98,6 +99,8 @@ pub struct Status {
     pub meet: Option<Progress>,
     /// Photos being described in words.
     pub describe: Option<Progress>,
+    /// A photo that's being made larger.
+    pub upscale: Option<Upscaling>,
     /// Which of [`Model::ALL`] are there.
     pub models: [Readiness; Model::ALL.len()],
     /// Previews that are fetched for suggestions.
@@ -142,6 +145,7 @@ impl Status {
         let is_coming = |model: &Readiness| matches!(model, Readiness::Coming(_));
         !self.ready
             || all.into_iter().any(Option::is_some)
+            || self.upscale.is_some()
             || !self.listing.is_empty()
             || self.models.iter().any(is_coming)
             || self.sign_in.as_ref().is_some_and(|sign_in| sign_in.busy)
@@ -409,6 +413,7 @@ pub(crate) struct Shared {
     pub sight: Sight,
     pub faces: Faces,
     pub captions: Captions,
+    pub upscales: Upscales,
     pub models: Models,
     pub versions: Versions,
     pub drafts: Drafts,
@@ -545,6 +550,7 @@ impl Library {
             sight: Sight::open(&dir.join("sight"))?,
             faces: Faces::open(&dir.join("faces"))?,
             captions: Captions::default(),
+            upscales: Upscales::open(dir.join("upscaled")),
             models: Models::new(&dir),
             columns: RwLock::default(),
             texts: Mutex::default(),
@@ -775,6 +781,9 @@ impl Library {
     pub fn stop_model(&self, model: Model) {
         if self.status().model(model) != Readiness::Ready {
             self.shared.models.stop(model);
+            if model == Model::Upscalers {
+                self.shared.upscales.clear();
+            }
             self.shared.set_readiness(model, Readiness::Missing);
         }
     }
@@ -832,6 +841,48 @@ impl Library {
     /// and there is a model.
     pub fn describe_soon(&self, photo: Option<u32>) {
         self.shared.captions.look_at(photo);
+    }
+
+    /// Makes photos larger, as soon as there's the model. Videos stay as they are, and so
+    /// does what already is like that. Returns how many are to come.
+    pub fn upscale(&self, photos: &[u32], how: Upscaler) -> u32 {
+        let videos = self.shared.columns.read().unwrap().videos.clone();
+        let photos = photos.iter().copied().filter(|p| !videos.contains_key(p));
+        let count = self.shared.upscales.ask(&photos.collect::<Vec<_>>(), how);
+        (self.shared.changed)();
+        count
+    }
+
+    /// The larger version of a photo, if there's one.
+    pub fn upscaled(&self, photo: u32) -> Option<Upscaled> {
+        self.shared.upscales.of(photo)
+    }
+
+    /// Whether any of these is about to become larger.
+    pub fn is_upscaling(&self, photos: &[u32]) -> bool {
+        self.shared.upscales.is_coming(photos)
+    }
+
+    /// Whether any photo is about to become larger.
+    pub fn is_any_upscaling(&self) -> bool {
+        self.is_ready(Model::Upscalers) && self.shared.upscales.is_busy()
+    }
+
+    pub fn stop_upscaling(&self, photos: &[u32]) {
+        self.shared.upscales.stop(photos);
+        (self.shared.changed)();
+    }
+
+    /// Goes back to what photos have by themselves. What was made of them is deleted, and
+    /// can be made again.
+    pub fn downscale(&self, photos: &[u32]) {
+        self.shared.upscales.forget(photos);
+        (self.shared.changed)();
+    }
+
+    /// Photos that have become larger or smaller since the last call, and their sizes.
+    pub fn take_resized(&self) -> Vec<(u32, (u32, u32))> {
+        self.shared.upscales.take_resized()
     }
 
     /// Shows only the best of several shots of the same thing that were all taken
@@ -1724,6 +1775,7 @@ impl Shared {
         self.sight.lookout.wake();
         self.faces.lookout.wake();
         self.captions.wake();
+        self.upscales.wake();
         self.models.close();
         self.versions.wake();
         self.rebuild_view();
@@ -1788,6 +1840,7 @@ impl Shared {
             scope.spawn(|| sight::run(self));
             scope.spawn(|| faces::run(self));
             scope.spawn(|| captions::run(self));
+            scope.spawn(|| upscale::run(self));
             scope.spawn(|| models::run(self));
             scope.spawn(|| versions::run(self));
             for (service, inbox) in inboxes.clouds.into_iter().enumerate() {
@@ -2511,7 +2564,7 @@ impl Shared {
             facts.push((photo, catalog.facts_of(photo)?.unwrap_or_default()));
         }
         self.know(facts);
-        Ok(())
+        self.upscales.check(catalog, photos)
     }
 
     /// What's in the tray.
@@ -2546,6 +2599,7 @@ impl Shared {
         self.stacks.forget(&gone);
         self.glances.forget(&gone);
         self.sight.forget(&gone)?;
+        self.upscales.forget(&gone);
         self.faces.forget(catalog, &gone)?;
         let groups = self.versions.groups();
         if gone.iter().any(|photo| groups.of(*photo).is_some()) {

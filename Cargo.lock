@@ -5075,6 +5075,7 @@ dependencies = [
  "rayon",
  "serde_json",
  "tokenizers",
+ "wgpu",
 ]
 
 [[package]]

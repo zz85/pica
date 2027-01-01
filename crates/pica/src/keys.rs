@@ -1,8 +1,10 @@
 //! Every shortcut and menu.
 
-use crate::{lock, system, views::Arrangement, window::*};
+use crate::{lock, system, upscale, views::Arrangement, window::*};
 use gpui::{Action, KeyBinding, Menu, MenuItem};
-use pica_library::{Auto, Flag, HAS_CLOUDS, HAS_TRASH, HAS_UPDATES, HAS_VIDEOS, HAS_VISION};
+use pica_library::{
+    Auto, Flag, HAS_CLOUDS, HAS_TRASH, HAS_UPDATES, HAS_VIDEOS, HAS_VISION, Upscaler,
+};
 
 /// Keys work in the places named last: the grid, an open photo, or anywhere
 /// that nothing is being typed or asked.
@@ -187,6 +189,7 @@ pub fn keys() -> Vec<KeyBinding> {
             "cmd-+" ZoomIn;
             "cmd--" ZoomOut;
             "e" ToggleEdit;
+            "shift-e" Upscale;
             "r" Crop;
             "a" AutoEnhance;
             "alt-b" AutoBrightness;
@@ -373,6 +376,7 @@ fn only_here(mut menu: Menu) -> Option<Menu> {
 }
 
 pub fn menus() -> Vec<Menu> {
+    let with = |how| MenuItem::action(upscale::name(how), UpscaleWith(how));
     let all = vec![
         Menu::new("Pica").items([
             MenuItem::action("Settings…", Settings),
@@ -435,6 +439,13 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Brightness", AutoBrightness),
                 MenuItem::action("Contrast", AutoContrast),
                 MenuItem::action("Color", AutoColor),
+            ])),
+            MenuItem::submenu(Menu::new("Upscale").items([
+                MenuItem::action("Upscale, or Undo That", Upscale),
+                MenuItem::separator(),
+                with(Upscaler::Restore),
+                with(Upscaler::RestoreMore),
+                with(Upscaler::Careful),
             ])),
             MenuItem::action("Crop & Straighten", Crop),
             MenuItem::action("Rotate Left", RotateLeft),

@@ -345,14 +345,18 @@ fn export(
         && recipe.longest.is_none()
         && recipe.quality != Quality::Small
         && recipe.says == Says::Everything
-        && edit.is_none();
+        && edit.is_none()
+        && shared.upscales.of(photo).is_none();
     let (bytes, extension) = if is_done || recipe.format == Format::Original {
         let extension = path.extension().unwrap_or_default();
         (std::fs::read(path)?, extension.to_string_lossy())
     } else {
         let edit = edit.as_deref().cloned().unwrap_or_default();
         let extension = recipe.format.extensions()[0];
-        (develop(shared, path, &edit, recipe)?, extension.into())
+        (
+            develop(shared, (photo, path), &edit, recipe)?,
+            extension.into(),
+        )
     };
     let saved = save(folder, &name, &extension, &bytes)?;
     let line = Line::new(Topic::App, "Export", name).bytes(bytes.len() as u64);
@@ -360,8 +364,13 @@ fn export(
     Ok(saved)
 }
 
-fn develop(shared: &Shared, path: &Path, edit: &Edit, recipe: &Recipe) -> Result<Vec<u8>> {
-    let pixels = media::open(path, pica_edit::LARGEST)?.pixels;
+fn develop(
+    shared: &Shared,
+    (photo, path): (u32, &Path),
+    edit: &Edit,
+    recipe: &Recipe,
+) -> Result<Vec<u8>> {
+    let pixels = shared.best_pixels(photo, path, pica_edit::LARGEST)?;
     let size = edit.frame.size((pixels.width, pixels.height));
     let size = shrink(size, None, recipe.longest.unwrap_or(u32::MAX));
     let developer = shared.darkroom.developer()?;
@@ -409,7 +418,8 @@ fn make(shared: &Shared, collage: &Collage, folder: &Path) -> Result<PathBuf> {
     let mut sizes = Vec::new();
     for (at, piece) in pieces {
         let photo = photos[*at];
-        let size = shared.catalog.lock().unwrap().size(photo)?;
+        let own = shared.catalog.lock().unwrap().size(photo)?;
+        let size = shared.upscales.of(photo).map(|one| one.size).or(own);
         let edit = shared.edit(photo);
         let frame = edit.map(|edit| edit.frame).unwrap_or_default();
         if let Some(size) = size.map(|size| frame.size(size)) {
@@ -430,7 +440,8 @@ fn make(shared: &Shared, collage: &Collage, folder: &Path) -> Result<PathBuf> {
         anyhow::ensure!(!shared.closing(), "Pica was closed");
         let original = transfers::original(shared, photo)?;
         let opened = shared.stats.time(Measure::Export, || {
-            let pixels = media::open(&original.file, longest.min(pica_edit::LARGEST))?.pixels;
+            let longest = longest.min(pica_edit::LARGEST);
+            let pixels = shared.best_pixels(photo, &original.file, longest)?;
             developer.load(&pixels)
         })?;
         done += 1;
@@ -440,7 +451,7 @@ fn make(shared: &Shared, collage: &Collage, folder: &Path) -> Result<PathBuf> {
     };
     let made = collage.draw(&developer, longest as u32, open)?;
     // It says nothing about who took the photos, or where.
-    let bytes = media::encode(made)?;
+    let bytes = media::encode(made, Quality::High.value())?;
     let name = file_name(&design.title, "Collage");
     let path = save(folder, &name, "jpg", &bytes)?;
     let line = Line::new(Topic::App, "Collage", name).bytes(bytes.len() as u64);

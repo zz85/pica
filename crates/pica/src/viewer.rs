@@ -104,6 +104,7 @@ impl Viewer {
             && let Some(picture) = pictures.get(*photo)
         {
             let size = edit.frame.size(picture.full);
+            self.lens.follow(*photo, picture.full);
             self.lens.resize((own.width, own.height), room.margin, size);
         }
         self.waited += seconds;
@@ -286,8 +287,11 @@ impl Viewer {
                 part: around.opened.value() * self.opened.value(),
                 ..onto(room.photo, room.size)
             };
-            // There's no overview now that would need this one.
-            let print = &mut picture.map;
+            // There's no overview now that would need the other one.
+            let print = match self.compare {
+                Compare::Original => &mut picture.before,
+                _ => &mut picture.map,
+            };
             developer.draw_around(pass, print, edit, (&around.globe, &around.gaze), place);
         }
     }

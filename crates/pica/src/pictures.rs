@@ -51,6 +51,11 @@ pub struct Picture {
     /// For the overview, which is drawn in the same frame as the photo.
     pub map: Print,
     pub original: Original,
+    /// This is a larger version that was made of the photo, and `before` shows what the photo
+    /// has by itself.
+    pub has_own: bool,
+    /// Its size has changed, so this only stays until the new one is there.
+    stale: bool,
 }
 
 impl Picture {
@@ -65,6 +70,8 @@ impl Picture {
             before: developer.print(&original),
             map: developer.print(&original),
             original,
+            has_own: false,
+            stale: false,
         }
     }
 
@@ -99,7 +106,10 @@ pub struct Pictures {
 struct Loaded {
     photo: u32,
     detail: Detail,
-    result: Result<(Opened, Original)>,
+    /// When it was begun, by [`Wanted::turn`].
+    turn: u64,
+    /// The last one is what the photo has by itself, if it's a larger version.
+    result: Result<(Opened, Original, Option<Original>)>,
 }
 
 #[derive(Default)]
@@ -116,6 +126,16 @@ struct Wanted {
     list: Vec<Want>,
     loading: Vec<Want>,
     quit: bool,
+    /// Counts how often a photo turned out to be something else, and when each did.
+    turn: u64,
+    renewed: HashMap<u32, u64>,
+}
+
+impl Wanted {
+    /// Whether the photo has changed since that turn.
+    fn is_over(&self, photo: u32, turn: u64) -> bool {
+        self.renewed.get(&photo).is_some_and(|now| turn < *now)
+    }
 }
 
 impl Pictures {
@@ -156,7 +176,10 @@ impl Pictures {
         self.ready.retain(|photo, _| listed(photo));
         self.failed.retain(|photo, _| listed(photo));
         self.films.retain(|photo, _| listed(photo));
+        let most = |photo: u32| list.iter().filter(|w| w.0 == photo).map(|w| w.1).max();
         let missing = |(photo, detail): &Want| match self.ready.get(photo) {
+            // It's good enough until there's all of what's needed.
+            Some(picture) if picture.stale => most(*photo) == Some(*detail),
             Some(picture) => picture.detail < *detail && !picture.limited,
             None => !self.failed.contains_key(photo),
         };
@@ -168,6 +191,19 @@ impl Pictures {
         }
     }
 
+    /// Loads a photo again that has become larger or smaller. Until that's done, it looks the
+    /// way it did.
+    pub fn renew(&mut self, photo: u32, full: (u32, u32)) {
+        {
+            let wanted = &mut *self.shared.wanted.lock().unwrap();
+            wanted.turn += 1;
+            wanted.renewed.insert(photo, wanted.turn);
+        }
+        if let Some(picture) = self.ready.get_mut(&photo) {
+            (picture.full, picture.stale) = (full, true);
+        }
+    }
+
     /// Takes in what has been loaded. Returns the photos.
     pub fn receive(&mut self) -> Vec<u32> {
         let mut photos = Vec::new();
@@ -175,28 +211,36 @@ impl Pictures {
             let Loaded {
                 photo,
                 detail,
+                turn,
                 result,
             } = loaded;
+            if self.shared.wanted.lock().unwrap().is_over(photo, turn) {
+                continue;
+            }
             photos.push(photo);
-            let (opened, original) = match result {
+            let (opened, original, own) = match result {
                 Ok(both) => both,
                 Err(error) => {
                     // What's there already is better than nothing.
                     match self.ready.get_mut(&photo) {
-                        Some(picture) => picture.limited = true,
+                        Some(picture) => (picture.limited, picture.stale) = (true, false),
                         None => _ = self.failed.insert(photo, format!("{error:#}")),
                     }
                     continue;
                 }
             };
             let whole = opened.original && (original.width, original.height) == opened.full;
-            let picture = Picture {
+            let mut picture = Picture {
                 longest: original.width.max(original.height),
                 detail: if whole { Detail::Full } else { detail },
                 limited: !opened.original && detail > Detail::Thumb,
                 ..Picture::new(&self.developer, original, opened.full)
             };
-            let better = |old: &Picture| old.detail > picture.detail;
+            if let Some(own) = own {
+                picture.before = self.developer.print(&own);
+                picture.has_own = true;
+            }
+            let better = |old: &Picture| old.detail > picture.detail && !old.stale;
             if !self.ready.get(&photo).is_some_and(better) {
                 self.ready.insert(photo, picture);
             }
@@ -298,7 +342,7 @@ impl Drop for Pictures {
 }
 
 impl Shared {
-    fn next(&self) -> Option<Want> {
+    fn next(&self) -> Option<(Want, u64)> {
         let mut wanted = self.wanted.lock().unwrap();
         loop {
             if wanted.quit {
@@ -309,7 +353,7 @@ impl Shared {
             let free = |want: &&Want| !wanted.loading.contains(want) && !(full && is_large(want));
             if let Some(&want) = wanted.list.iter().find(free) {
                 wanted.loading.push(want);
-                return Some(want);
+                return Some((want, wanted.turn));
             }
             wanted = self.changed.wait(wanted).unwrap();
         }
@@ -322,7 +366,7 @@ impl Shared {
         ready: &dyn Fn(),
         send: &Sender<Loaded>,
     ) {
-        while let Some(want) = self.next() {
+        while let Some((want, turn)) = self.next() {
             let (photo, detail) = want;
             let longest = match detail {
                 Detail::Thumb => None,
@@ -334,18 +378,24 @@ impl Shared {
                 let original = stats.time(Measure::ToGpu, load)?;
                 // It's on the GPU now.
                 opened.pixels.rgba = Vec::new();
-                Ok((opened, original))
+                let own = opened.own.take();
+                let own = own.map(|own| developer.load(&own)).transpose()?;
+                Ok((opened, original, own))
             });
             {
                 let mut wanted = self.wanted.lock().unwrap();
-                wanted.list.retain(|w| *w != want);
                 wanted.loading.retain(|w| *w != want);
+                // If the photo has changed since, it's wanted again.
+                if !wanted.is_over(photo, turn) {
+                    wanted.list.retain(|w| *w != want);
+                }
             }
             // Another large one may have waited for this.
             self.changed.notify_all();
             let loaded = Loaded {
                 photo,
                 detail,
+                turn,
                 result,
             };
             if send.send(loaded).is_err() {
@@ -373,6 +423,72 @@ mod tests {
     }
 
     #[test]
+    fn a_photo_with_more_pixels_takes_the_place_of_the_one_before() {
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let developer = Arc::new(Developer::new(&Gpu::new().unwrap(), format));
+        let (large, held) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(())));
+        let begun = Arc::new(AtomicU32::new(0));
+        let (is_large, door, count) = (large.clone(), held.clone(), begun.clone());
+        let open = move |_: u32, longest: Option<u32>| {
+            let large = is_large.load(Ordering::SeqCst);
+            count.fetch_add(1, Ordering::SeqCst);
+            drop(door.lock().unwrap());
+            let full = if large { 600 } else { 300 };
+            let width = longest.map_or(60, |longest| longest.min(full));
+            let pixels = |width| Pixels::from_fn(width, width / 2, |_, _| [9, 9, 9]);
+            Ok(Opened {
+                pixels: pixels(width),
+                full: (full, full / 2),
+                original: longest.is_some(),
+                own: (large && longest.is_some()).then(|| pixels(300)),
+            })
+        };
+        let mut pictures = Pictures::new(&developer, &Arc::default(), open, || {});
+        let list = [(1, Detail::Thumb), (1, Detail::Full)];
+        pictures.want(&list, 200);
+        wait(&mut pictures, |p| {
+            p.get(1).is_some_and(|p| p.detail == Detail::Full)
+        });
+        assert!(!pictures.get(1).unwrap().has_own);
+
+        // What was there stays until all of the new one is, also if somebody looks closer.
+        let door = held.lock().unwrap();
+        large.store(true, Ordering::SeqCst);
+        pictures.renew(1, (600, 300));
+        pictures.want(&list, 200);
+        pictures.receive();
+        let old = pictures.get(1).unwrap();
+        assert_eq!((old.longest, old.full), (300, (600, 300)));
+        drop(door);
+        wait(&mut pictures, |p| {
+            let now = p.get(1).unwrap();
+            assert!(now.longest >= 300, "less than there was");
+            now.longest == 600
+        });
+        let new = pictures.get(1).unwrap();
+        assert!(new.has_own && new.detail == Detail::Full && !new.limited);
+        pictures.want(&list, 200);
+        assert!(pictures.shared.wanted.lock().unwrap().list.is_empty());
+
+        // And back. What was still being loaded before that is of no use.
+        let door = held.lock().unwrap();
+        let before = begun.load(Ordering::SeqCst);
+        pictures.renew(1, (600, 300));
+        pictures.want(&list, 200);
+        let started = Instant::now();
+        while begun.load(Ordering::SeqCst) == before {
+            assert!(started.elapsed() < Duration::from_secs(20), "never begun");
+            thread::sleep(Duration::from_millis(2));
+        }
+        large.store(false, Ordering::SeqCst);
+        pictures.renew(1, (300, 150));
+        pictures.want(&list, 200);
+        drop(door);
+        wait(&mut pictures, |p| p.get(1).unwrap().longest == 300);
+        assert!(!pictures.get(1).unwrap().has_own);
+    }
+
+    #[test]
     fn loads_what_is_wanted_and_forgets_the_rest() {
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
         let developer = Arc::new(Developer::new(&Gpu::new().unwrap(), format));
@@ -387,6 +503,7 @@ mod tests {
                 pixels: Pixels::from_fn(width, width / 2, |_, _| [9, 9, 9]),
                 full: (600, 300),
                 original: longest.is_some(),
+                own: None,
             })
         };
         let mut pictures = Pictures::new(&developer, &Arc::default(), open, || {});

@@ -56,6 +56,7 @@ mod transfers;
 mod trash;
 #[cfg(target_os = "macos")]
 pub mod update;
+mod upscale;
 mod versions;
 #[cfg(target_os = "macos")]
 pub mod video;
@@ -85,7 +86,7 @@ pub use marks::{Auto, Filter, Flag, Mark, Marks};
 pub use models::Readiness;
 pub use photo_set::PhotoSet;
 pub use pica_cloud::{About, Change, Kind, Service};
-pub use pica_models::{Caption, Place, THINGS, files::Model};
+pub use pica_models::{Caption, Place, THINGS, Upscaler, files::Model};
 pub use review::{Fault, Faulty, Review, Scope, Search};
 pub use search::{Findings, Found};
 pub use system::{HAS_CLOUDS, HAS_TRASH, HAS_UPDATES, HAS_VIDEOS, HAS_VISION, on_disk};
@@ -93,6 +94,7 @@ pub use thumbs::Thumbs;
 pub use tiles::TileStore;
 pub use transfers::Journey;
 pub use trash::{Rejects, Trashed};
+pub use upscale::{Upscaled, Upscaling};
 pub use view::{Among, EVERYTHING, Event, Folder, Month, Part, Show, Stack, View, thing_of};
 pub use why::{Verdict, Why};
 pub use yearly::LookBack;

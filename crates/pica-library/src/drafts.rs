@@ -3,7 +3,13 @@
 //! Each has a small picture of what it looks like. Those are only for show, so they're
 //! files next to the catalog, and made again if one is missing.
 
-use crate::{catalog::Catalog, edits, export::Collage, library::Shared, media};
+use crate::{
+    catalog::Catalog,
+    edits,
+    export::{Collage, Quality},
+    library::Shared,
+    media,
+};
 use anyhow::{Context, Result};
 use std::{
     path::PathBuf,
@@ -146,7 +152,7 @@ pub fn draw(shared: &Shared, collage: &Collage, id: i64) -> Result<()> {
     std::fs::create_dir_all(&drafts.folder)?;
     // With another name each time, nobody shows an old one.
     let path = drafts.folder.join(format!("{id}-{changed}.jpg"));
-    std::fs::write(&path, media::encode(made)?)?;
+    std::fs::write(&path, media::encode(made, Quality::High.value())?)?;
     let mut before = None;
     let kept = drafts.change(id, |draft| before = draft.preview.replace(path.clone()));
     let old = match kept {

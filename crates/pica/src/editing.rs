@@ -765,6 +765,14 @@ impl Pica {
         Some(stage.pictures.get(photo)?.full)
     }
 
+    /// Whether the open photo is a larger version, and its own pixels are there as well.
+    pub fn has_other_pixels(&self) -> bool {
+        let stage = &mut *self.stage.borrow_mut();
+        let photo = stage.viewer.as_ref().map(|viewer| viewer.photo);
+        let picture = photo.and_then(|photo| stage.pictures.get(photo));
+        picture.is_some_and(|picture| picture.has_own)
+    }
+
     /// Crops to a shape, or lets it change freely.
     pub fn crop_to(&mut self, shape: Option<f32>, cx: &mut Context<Self>) {
         let (Some(crop), Some(size)) = (self.editing.crop, self.full_size()) else {

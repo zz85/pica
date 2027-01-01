@@ -290,6 +290,9 @@ pub struct Opened {
     pub full: (u32, u32),
     /// Whether this is the photo itself, rather than just a thumbnail.
     pub original: bool,
+    /// If `pixels` are from a larger version that was made of the photo, what the photo has
+    /// by itself. None if that isn't at hand.
+    pub own: Option<Pixels>,
 }
 
 /// Decodes a whole photo, or a smaller version if its longest side is over a limit.
@@ -300,6 +303,7 @@ pub fn open(path: &Path, longest: u32) -> Result<Opened> {
             pixels: clips::still(path, longest)?.pixels()?,
             full: (details.width, details.height),
             original: true,
+            own: None,
         });
     }
     tidy(|| {
@@ -318,6 +322,7 @@ pub fn open(path: &Path, longest: u32) -> Result<Opened> {
             pixels: picture.context("the picture is damaged")?.pixels()?,
             full: (details.width, details.height),
             original: true,
+            own: None,
         })
     })
 }
@@ -375,8 +380,8 @@ pub fn export(pixels: Pixels, original: &Path, recipe: &Recipe) -> Result<Vec<u8
 }
 
 /// Makes a JPEG that says nothing but what it looks like.
-pub fn encode(pixels: Pixels) -> Result<Vec<u8>> {
-    tidy(|| Picture::from_pixels(pixels)?.encode(Format::Jpeg, 0.92, None))
+pub fn encode(pixels: Pixels, quality: f64) -> Result<Vec<u8>> {
+    tidy(|| Picture::from_pixels(pixels)?.encode(Format::Jpeg, quality, None))
 }
 
 enum Decode {

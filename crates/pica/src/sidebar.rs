@@ -3,7 +3,7 @@
 use crate::{
     stage::{SIDEBAR, TOOLBAR},
     suggest::{self, Page},
-    text,
+    text, upscale,
     window::{ACCENT, BORDER, HOVER, PANEL, Pica, SECONDARY, button},
 };
 use gpui::{AnyElement, Context, Div, SharedString, Stateful, div, prelude::*, px, relative, rgb};
@@ -311,6 +311,10 @@ impl Pica {
                 .as_ref()
                 .map(|p| named("Describing photos", p)),
         );
+        lines.extend(status.upscale.as_ref().map(|now| {
+            let (words, percent) = upscale::progress(now);
+            ("Upscaling photos".to_owned(), words, percent, 100)
+        }));
         let shown = self.view.photos.len() as u32;
         let reading = !lines.is_empty();
         // Those in the cloud only come when they're in view.

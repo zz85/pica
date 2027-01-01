@@ -1482,6 +1482,7 @@ mod tests {
                     pixels: Pixels::from_fn(60, 40, |_, _| [90, 20u8.wrapping_mul(photo as u8), 0]),
                     full: (60, 40),
                     original: longest.is_some(),
+                    own: None,
                 })
             };
             let about = |photo: u32| {

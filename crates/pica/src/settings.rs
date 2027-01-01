@@ -219,7 +219,8 @@ impl Pica {
                 .children(all.into_iter().map(|setting| self.setting(setting, cx)))
                 .when(self.has(Setting::Stacks), |all| {
                     all.child(self.span_choices(cx))
-                }),
+                })
+                .child(self.upscaler_choices(cx)),
         )
     }
 

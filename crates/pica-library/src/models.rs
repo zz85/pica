@@ -57,6 +57,7 @@ fn setting(model: Model) -> &'static str {
         Model::Sight => "model.sight",
         Model::Captions => "model.captions",
         Model::Faces => "model.faces",
+        Model::Upscalers => "model.upscalers",
     }
 }
 
@@ -180,9 +181,13 @@ pub fn run(shared: &Shared) {
                 shared.sight.lookout.look_again();
                 shared.faces.lookout.look_again();
                 shared.captions.wake();
+                shared.upscales.wake();
             }
             Err(error) => {
                 shared.set_readiness(model, Readiness::Missing);
+                if model == Model::Upscalers {
+                    shared.upscales.clear();
+                }
                 if !stop.is_stopped() {
                     shared.report(&error.context("The model couldn't be downloaded"));
                 }

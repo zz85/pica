@@ -60,6 +60,9 @@ cargo run --release --bin library-bench -- days /tmp/pica-try
 # Pica use those, unless it pretends: a hidden one does if the folder has a file "pretend"
 cargo run --release -p pica-models --example models-bench -- speed /tmp/models test-photos
 cargo run --release -p pica-models --example models-bench -- things /tmp/models
+# Each way of making a photo larger: how long it takes, if it holds up drawing, and a
+# picture of each in the folder
+cargo run --release -p pica-models --example models-bench -- upscale /tmp/models test-photos/landscapes/landscape_01.jpg /tmp/upscaled
 # How well people are told apart, with a folder of photos for each person, such as LFW
 cargo run --release --bin library-bench -- people /tmp/models /tmp/lfw
 

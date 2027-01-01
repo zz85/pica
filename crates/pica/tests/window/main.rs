@@ -24,6 +24,7 @@ mod timeline;
 mod tray;
 #[cfg(target_os = "macos")]
 mod update;
+mod upscale;
 #[cfg(target_os = "macos")]
 mod video;
 mod yearly;
@@ -78,13 +79,19 @@ const LOWER: usize = (10 - SWITCHES.len()) * 575 / 20;
 /// Clicks a switch in the settings.
 fn switch(name: &str) -> String {
     let number = SWITCHES.iter().position(|s| *s == name).expect(name);
-    format!("click:896,{}", 163 + LOWER + number * 575 / 10)
+    format!("click:896,{}", 110 + LOWER + number * 575 / 10)
 }
 
 /// Clicks how long a stack can take: the first choice is 0.
 fn span(choice: u32) -> String {
     let x = [567, 655, 739, 822][choice as usize];
-    format!("click:{x},{}", 746 - LOWER)
+    format!("click:{x},{}", 692 - LOWER)
+}
+
+/// Clicks a way of making photos larger: the first choice is 0.
+fn upscaler(choice: u32) -> String {
+    let x = [571, 661, 749][choice as usize];
+    format!("click:{x},{}", 758 - LOWER)
 }
 
 struct Desk {
@@ -281,8 +288,8 @@ fn all_settings_can_be_reached_in_the_smallest_window() {
         desk.remembers(4).setting("stacks")
     };
     // The last one is further down.
-    assert_eq!(stacks("click:675,403"), None);
-    let off = stacks("scroll:500,300>0,-900 click:675,403");
+    assert_eq!(stacks("click:675,314"), None);
+    let off = stacks("scroll:500,300>0,-900 click:675,314");
     assert_eq!(off.as_deref(), Some("off"));
 }
 

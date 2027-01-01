@@ -1104,7 +1104,7 @@ Choices are kept by name in the catalog's `setting` table, and in memory for the
 - **Kept numbers**: 776 bytes per photo in one mapped file, `sight`. Things are worked out from those, so a better list of things needs no second look at any photo.
 - **Hidden photos** aren't in any of it, the same as everywhere else
 
-**The models** run in ONNX Runtime on the plain CPU, on four threads with little priority, and leave the memory after 90 s without work.
+**The models** run in ONNX Runtime on the plain CPU (except for the one that makes [photos larger](#feature-photos-can-be-made-larger)), on four threads with little priority, and leave the memory after 90 s without work.
 - They come from Hugging Face, at a fixed version, over HTTPS. Each file has to have the size and SHA-256 that Pica knows. A download that was cut off goes on where it stopped.
 - The request says nothing about the user or their photos, and no photo ever leaves the Mac
 - `PICA_MODELS` names a folder with models that are there already
@@ -1582,6 +1582,40 @@ The files are made in the folder `copied` in the library, in the background, and
 - (-) Every camera is a bit different, so the seam of another one may be off by a few pixels
 - (-) What was turned by hand is forgotten when the photo is closed
 - (-) Thumbnails and exported files still are the flat photo, and 360° videos are flat as well
+
+## [Feature] Photos can be made larger
+
+**Date**: 2027-01-01
+**Status**: Decided, working on a Mac. Elsewhere it runs on the processor, and how long that takes wasn't measured there
+**Context**: A 360° photo of 4,000 pixels has about 750 for what's on the screen while looking around, so it looks soft. Old photos and small copies do, too. The user wants a good and fast model that runs here, and to say which one.
+**Decision**: **Upscale** (`⇧E`) makes the open or selected photos larger. Pressed again, it stops, or goes back to their own pixels. Which way it's done is in the settings and in the menu **Photo ▸ Upscale**:
+
+| Way | Model | For |
+|---|---|---|
+| **Restore, 2×**, unless another one is chosen | NERVE, a GAN | Most photos: takes away noise and JPEG blocks, and draws fine detail |
+| **Restore, 4×** | NERVE | Tiny ones |
+| **Careful, 2×** | PULSE | Sharp ones, and many at once: six times as fast, and it invents little |
+
+- **One download of 15.7 MB** has all three, after a click and checked like the other models.
+- **On the graphics card.** The other models are fine on the processor, and this one isn't: it took 3.7 s there for each million pixels, instead of 1.6 s with Core ML. Core ML only gets there if it knows all sizes beforehand, so a photo is done in tiles of 256 pixels. Each has 24 more on all sides that are thrown away, so no seams show. The Neural Engine is left out: it was slower than the processor with most of these models, and had given wrong numbers before.
+- **In a 360° photo, the left edge goes on at the right one**, so there's no line behind the camera.
+- **The larger one is a file in the library**, a JPEG in `upscaled`. Pica never touches the original. What's on the screen, exports and collages use the larger one. Exports of the original file and uploads don't. If the photo changes or goes, so does the larger one.
+- **Edits stay**, and are on the larger one. While zoomed in, the same part stays in view.
+- **Before and after** is the one that edits have: Original, Split and Side by Side also show what was there before, while looking around as well.
+- 134 million pixels is the most, and 16,384 on a side, which is what graphics cards take. A photo that would be larger is turned down.
+**Measured**: on an M4 Pro, a photo of 3,840 × 1,920 takes 11.4 s with Restore 2×, 26.4 s with 4×, and 1.9 s with Careful. Opening a model takes .1-.3 s. Meanwhile a photo was drawn 120 times a second: 3.3 ms for each frame, 1 in 20 over 5.0 ms, and 2 of 1,370 too late. Without any work beside it, that was 2 of 238. Before that, models were compared on 14 photos that had been made small, soft, noisy and compressed: NERVE came closest to the originals, with a PSNR of 29.45 and an LPIPS of .154, where plain scaling had 28.88 and .225.
+**Alternatives Considered**:
+- A GAN with the `compact` design: faster than NERVE, but those with a free license come without a file that ONNX Runtime reads
+- Real-ESRGAN: what many apps have, but it smears fine detail
+- Models that imagine detail from noise (diffusion): not tried, as they are gigabytes, far slower, and can change faces
+- What macOS has for this: fast, but hardly better than plain scaling here, and only on a Mac
+- To do it by itself for every photo, or every 360° one: 12 s and some megabytes each, for photos that nobody may look at closely. Clean and sharp ones even came out worse than with plain scaling
+- To keep only the tiles that were looked at: nothing could be exported, and looking around would be soft first
+**Consequences**:
+- (+) Looking around in 360° photos is sharp
+- (-) What's drawn is likely, and not what was there. Small faces and writing show that first, which is why Original is one key away
+- (-) About 1 MB for every 4 million pixels in the library's folder
+- (-) Thumbnails still come from the original, as nobody would see a difference
 
 ## [Technical] Pica on Linux and Windows
 

@@ -159,7 +159,7 @@ pub fn live_photo(pixels: Pixels, identifier: &str) -> Result<Vec<u8>> {
     exif.extend(list(&[entry(0x927c, 7, note.len(), make + 6 + 18)]));
     exif.extend(note);
     let exif = [b"Exif\0\0", &exif[..]].concat();
-    say(media::encode(pixels)?, &exif)
+    say(media::encode(pixels, 0.92)?, &exif)
 }
 
 /// What a Pixel writes: the movie is in the same file, and only its length is told.
@@ -172,7 +172,7 @@ pub fn moving_photo(pixels: Pixels, movie: &Path) -> Result<Vec<u8>> {
          GCamera:MicroVideoOffset=\"{}\"/></rdf:RDF></x:xmpmeta>",
         movie.len()
     );
-    Ok([say(media::encode(pixels)?, about.as_bytes())?, movie].concat())
+    Ok([say(media::encode(pixels, 0.92)?, about.as_bytes())?, movie].concat())
 }
 
 /// Adds what a photo says about itself to its start.

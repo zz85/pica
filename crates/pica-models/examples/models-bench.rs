@@ -7,14 +7,18 @@
 //! models-bench read <models> <lines> <to>   the same for each line of a text
 //! models-bench things <models>              what THINGS mean, for the assets
 //! models-bench faces <models> <photos> <to> all faces in photos, as a file of lines
+//! models-bench upscale <models> <photo> <to> makes it larger in every way, and draws
+//!                                            meanwhile, as the app would
 //! ```
 
 use anyhow::{Context as _, Result, bail};
-use pica_edit::Pixels;
-use pica_models::{Eye, Faces, Meaning, Reader, THINGS, Writer};
+use pica_edit::{Developer, Edit, Gpu, Pixels, Place};
+use pica_models::{Enlarger, Eye, Faces, Meaning, Reader, THINGS, Upscaler, Writer};
 use std::{
     path::{Path, PathBuf},
-    time::Instant,
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::{Duration, Instant},
 };
 
 fn main() -> Result<()> {
@@ -27,6 +31,7 @@ fn main() -> Result<()> {
         ["read", models, lines, to] => read(models.as_ref(), lines.as_ref(), to.as_ref()),
         ["things", models] => things(models.as_ref()),
         ["faces", models, photos, to] => faces(models.as_ref(), photos.as_ref(), to.as_ref()),
+        ["upscale", models, photo, to] => upscale(models.as_ref(), photo.as_ref(), to.as_ref()),
         _ => bail!("see the top of models-bench.rs"),
     }
 }
@@ -179,4 +184,120 @@ fn faces(models: &Path, folder: &Path, to: &Path) -> Result<()> {
         photos.len()
     );
     Ok(std::fs::write(to, lines)?)
+}
+
+fn upscale(models: &Path, photo: &Path, to: &Path) -> Result<()> {
+    let photo = image::open(photo)?.to_rgba8();
+    let photo = Pixels {
+        width: photo.width(),
+        height: photo.height(),
+        rgba: photo.into_raw(),
+    };
+    println!("{} x {} pixels", photo.width, photo.height);
+    println!(
+        "nothing else: {}",
+        draw(&photo, || thread::sleep(Duration::from_secs(2)))?
+    );
+    for how in Upscaler::ALL {
+        let started = Instant::now();
+        let mut enlarger = Enlarger::open(models, how)?;
+        let opened = ms(started);
+        // The first piece takes longer.
+        enlarger.enlarge(&Pixels::from_fn(64, 64, |_, _| [99; 3]), |_| true)?;
+        println!(
+            "{how:?}: {opened:.0} ms to open, {:.0} ms until it's going",
+            ms(started)
+        );
+        if how.size((photo.width, photo.height)).is_none() {
+            println!("    too large");
+            continue;
+        }
+        let started = Instant::now();
+        let mut larger = None;
+        let frames = draw(&photo, || larger = Some(enlarger.enlarge(&photo, |_| true)))?;
+        let took = ms(started) / 1e3;
+        let larger = larger.expect("just made")?;
+        let each = took / (photo.width as f64 * photo.height as f64 / 1e6);
+        println!("    {took:.1} s, {each:.2} s for each megapixel, meanwhile {frames}");
+        let larger = image::RgbaImage::from_raw(larger.width, larger.height, larger.rgba);
+        let larger = image::DynamicImage::from(larger.context("the size is wrong")?);
+        let file = to.join(format!("{}.png", how.id()));
+        larger.to_rgb8().save(file)?;
+    }
+    Ok(())
+}
+
+/// Draws a photo on a screen of its own 120 times a second while something else is going on,
+/// and says how long frames took.
+fn draw(photo: &Pixels, meanwhile: impl FnOnce()) -> Result<String> {
+    const FRAME: Duration = Duration::from_micros(8333);
+    let gpu = Gpu::new()?;
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let developer = Developer::new(&gpu, format);
+    let original = developer.load(photo)?;
+    let mut print = developer.print(&original);
+    // The screen of a 14" MacBook Pro.
+    let (width, height) = (3024, 1964);
+    let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let target = target.create_view(&Default::default());
+    let done = AtomicBool::new(false);
+    let mut times = thread::scope(|scope| -> Result<Vec<f64>> {
+        let frames = scope.spawn(|| -> Result<Vec<f64>> {
+            let mut times = Vec::new();
+            let mut next = Instant::now();
+            while !done.load(Ordering::Relaxed) {
+                let started = Instant::now();
+                let mut encoder = gpu.device.create_command_encoder(&Default::default());
+                {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: None,
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &target,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        ..Default::default()
+                    });
+                    let place = Place::all(width, height);
+                    developer.draw(&mut pass, &mut print, &Edit::default(), place);
+                }
+                gpu.queue.submit([encoder.finish()]);
+                gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
+                times.push(ms(started));
+                next = (next + FRAME).max(Instant::now());
+                thread::sleep(next - Instant::now());
+            }
+            Ok(times)
+        });
+        meanwhile();
+        done.store(true, Ordering::Relaxed);
+        frames.join().expect("drawing works")
+    })?;
+    times.sort_by(f64::total_cmp);
+    let count = times.len();
+    let late = times.iter().filter(|time| **time > 8.3).count();
+    Ok(format!(
+        "a frame takes {:.1} ms, 1 in 20 {:.1} ms or more, at most {:.1} ms, {late} of {count} late",
+        times[count / 2],
+        times[count * 19 / 20],
+        times[count - 1],
+    ))
 }

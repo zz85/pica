@@ -258,8 +258,10 @@ impl Pica {
     /// Downloads a model, and then does what it was needed for.
     pub fn get_model(&mut self, model: Model, cx: &mut Context<Self>) {
         self.library.get_model(model);
-        if model == Model::Captions {
-            self.library.describe_in_words(&self.targets());
+        match model {
+            Model::Captions => _ = self.library.describe_in_words(&self.targets()),
+            Model::Upscalers => self.begin_upscaling(cx),
+            Model::Sight | Model::Faces => {}
         }
         cx.notify();
     }
@@ -317,6 +319,7 @@ pub fn title(model: Model) -> (&'static str, String) {
         Model::Sight => "Find Photos by What's in Them",
         Model::Captions => "Describe Photos in Words",
         Model::Faces => "Find People in Your Photos",
+        Model::Upscalers => "Upscale Photos",
     };
     (title, format!("Download {}", text::bytes(model.size())))
 }
@@ -336,14 +339,27 @@ pub fn explain(model: Model) -> Div {
                          are the same person's. You say who they are, and then find them by \
                          their names."
             .to_owned(),
+        Model::Upscalers => "Pica can make photos two or four times as wide and high, and draw \
+                             detail that plain scaling can't. A large one can take a minute. \
+                             The original stays as it is, and you can always go back to it."
+            .to_owned(),
     };
     let by = match model {
         Model::Sight => "Google",
         Model::Captions => "Liquid AI",
         Model::Faces => "DeepInsight",
+        Model::Upscalers => "Phips",
+    };
+    let what = match model {
+        Model::Upscalers => "two models",
+        _ => "a model",
+    };
+    let they_work = match model {
+        Model::Upscalers => "They work",
+        _ => "It works",
     };
     let needs = format!(
-        "That needs a model: {} by {by}, from huggingface.co. It works on {}, so your \
+        "That needs {what}: {} by {by}, from huggingface.co. {they_work} on {}, so your \
          photos stay here.",
         model.name(),
         system::COMPUTER

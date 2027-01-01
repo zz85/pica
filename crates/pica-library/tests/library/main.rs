@@ -15,6 +15,7 @@ mod suggest;
 mod takeout;
 #[cfg(target_os = "macos")]
 mod update;
+mod upscale;
 #[cfg(target_os = "macos")]
 mod videos;
 mod yearly;

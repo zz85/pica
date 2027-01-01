@@ -26,6 +26,7 @@ Priorities, in order: browsing and culling, then filters and curves, then AI and
 - Full-screen viewer with instant next/previous, a strip of photos below to scroll through, zoom by scrolling over a photo while editing and go on beside it, an overview to move around in, metadata over the photo or beside it. Photos in the cloud open in full, too
 - Videos between the photos, with their length on them. Open, they play with sound, and any moment is a click away. Live Photos move with a key or a click
 - Look around in 360° photos, also those straight from the camera, or see them as a tiny planet
+- Make photos larger with a model that draws detail, on this computer and only when asked. It can be seen next to the original, which stays as it is
 - On this day: what was taken on the same date in the years before, from everywhere at once
 - Slideshows of an event, an album, the highlights or selected photos: fade, Ken Burns, or whatever suits each photo, and 3D effects such as cover flow. Videos play in them. Any of them can be saved as a video, for a wide screen, a square or a phone. Both can have music, from files of your own, or the sound of the videos in them
 

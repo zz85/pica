@@ -326,8 +326,9 @@ impl Shared {
         }
     }
 
-    /// Opens a photo without its edits. Gets the thumbnail if that's asked for,
-    /// or if the original can't be reached. One that's in the cloud is as good.
+    /// Opens a photo without its edits, or a larger version of it if the user wanted one.
+    /// Gets the thumbnail if that's asked for, or if the original can't be reached. One
+    /// that's in the cloud is as good.
     pub fn open_photo(&self, photo: u32, longest: Option<u32>) -> Result<Opened> {
         let (path, files, thumb, size, private) = {
             let reader = self.reader.lock().unwrap();
@@ -339,6 +340,33 @@ impl Shared {
             let (thumb, size) = (reader.thumbs(photo)?.0, reader.size(photo)?);
             (path, files, thumb, size, private)
         };
+        if let Some(longest) = longest
+            && let Some((file, _)) = self.upscales.find(photo)
+        {
+            let started = Instant::now();
+            match media::open(&file, longest) {
+                Ok(opened) => {
+                    // To see the difference. What's far away isn't worth the time.
+                    let own = match &path {
+                        Some(path) => media::open(path, longest).ok().map(|own| own.pixels),
+                        None => self.closeups.open(&files, longest),
+                    };
+                    let (w, h) = (opened.pixels.width, opened.pixels.height);
+                    let words = format!("A larger version, {w} × {h}");
+                    let line = Line::new(Topic::App, "Disk", words);
+                    self.stats.log.add(line.took(started.elapsed()));
+                    return Ok(Opened { own, ..opened });
+                }
+                Err(error) => {
+                    // Somebody has been in the library's folder.
+                    let why = format!("{} is gone. {error:#}", file.display());
+                    self.stats
+                        .log
+                        .add(Line::new(Topic::Problem, "Upscale", why));
+                    self.upscales.forget(&[photo]);
+                }
+            }
+        }
         let opened = match (&path, longest) {
             (Some(path), Some(longest)) => {
                 let started = Instant::now();
@@ -362,11 +390,13 @@ impl Shared {
         let pixels = self.stats.time(Measure::OpenThumb, || {
             media::open_thumb(&self.thumbs.read_at(thumb).context(why)?)
         })?;
+        // What's only in the cloud has no known size.
+        let full = size.unwrap_or((pixels.width, pixels.height));
         Ok(Opened {
-            // What's only in the cloud has no known size.
-            full: size.unwrap_or((pixels.width, pixels.height)),
+            full: self.upscales.of(photo).map_or(full, |larger| larger.size),
             pixels,
             original: false,
+            own: None,
         })
     }
 }

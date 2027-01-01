@@ -161,6 +161,7 @@ impl Pica {
                         .gap(px(2.0))
                         .text_color(rgb(0xb0b0b0))
                         .children(words)
+                        .children(self.about_upscaled(*id))
                         .children(text::whereabouts(photo))
                         .when(guessed, |about| {
                             about.child(

@@ -12,6 +12,7 @@ use crate::{
 };
 use anyhow::Result;
 use pica_cloud::Size;
+use pica_edit::Pixels;
 use std::{
     collections::VecDeque,
     path::PathBuf,
@@ -108,6 +109,19 @@ impl Closeups {
         {
             bytes -= oldest.bytes;
         }
+    }
+
+    /// Keeps a whole photo on the disk, if there's room.
+    pub fn keep_original(&self, file: &File, photo: &[u8], free: u64) {
+        // Without it, it's fetched again when somebody needs it.
+        let _ = self.disk.keep(file, Size::Full(0), photo, free);
+    }
+
+    /// Opens a photo that was fetched before.
+    pub fn open(&self, files: &[File], longest: u32) -> Option<Pixels> {
+        let find = |file| self.disk.find(file, Size::Screen(longest));
+        let jpeg = files.iter().find_map(find)?;
+        media::open_picture(&jpeg, longest).ok()
     }
 
     /// Bytes on the disk.
@@ -238,6 +252,7 @@ pub fn open(
         pixels,
         full,
         original: longest.is_some() && enough,
+        own: None,
     })
 }
 

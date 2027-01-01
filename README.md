@@ -15,6 +15,7 @@ A fast photo browser and editor for large libraries on a Mac, and on Linux and W
 - **Edit** without touching the original: light, color, curves, film looks, crop, on one photo or hundreds
 - **Watch** videos right where they are, between the photos of that day, and have Live Photos move
 - **Look around** in 360° photos, even those straight from an Insta360 or a 360fly, or turn them into a tiny planet
+- **Upscale** photos that are too small, two or four times as wide and high, with detail that plain scaling can't draw. It happens on your computer, and the original stays as it is
 - **Play** an event, an album, the highlights or what's selected, videos included, with effects that suit each photo
 - **Combine** several photos in one: a mosaic, one large photo with others around it, a grid, or prints on a table
 - **Export** finished photos as new JPEG, HEIC or PNG files, with or without what they say about where they were taken, or copy them for any other app
@@ -111,6 +112,7 @@ On Linux and Windows, it's `Ctrl` instead of Cmd or `⌘`, and `Alt` instead of 
 | On a video | `Space` plays or pauses it, `⌥←` `⌥→` go 5 seconds back or on, `M` turns sound off or on. `Enter` or `Esc` goes back. **Videos** in the sidebar shows only those |
 | `L` | On a Live Photo: have it move. So does **Live** in its corner |
 | `O`, `⇧O` | In a 360° photo: look around, or see it as a tiny planet. Drag to look elsewhere or to turn the planet, and scroll or pinch to zoom. `⌥` with a drag makes it level. `Esc` goes back to the flat photo |
+| `⇧E` | Upscale the open or selected photos, or go back to their own pixels. The menu **Photo ▸ Upscale** and the settings have three ways to do it. `\`, `\|` and `Y` show what has changed |
 | Cmd-`C` | Copy photos, with their edits, for any other app |
 | Cmd-`V`, Cmd-Shift-`V` | In Pica: paste the edits of the copied photo on others, or some of them |
 | Cmd-`Z`, Cmd-Shift-`Z` | Undo, redo |
@@ -167,4 +169,4 @@ How to talk to Google Photos comes from [gotohp](https://github.com/xob0t/gotohp
 
 How to talk to iCloud Photos comes from [icloudpd](https://github.com/icloud-photos-downloader/icloud_photos_downloader), [pyicloud](https://github.com/timlaing/pyicloud), [kei](https://github.com/rhoopr/kei) and [rclone](https://github.com/rclone/rclone), under the [MIT license](crates/pica-cloud/src/icloud/LICENSE-others).
 
-What's in photos is known by [SigLIP 2](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX) by Google, under the Apache License 2.0, and captions are written by [LFM3-VL-2B](https://huggingface.co/onnx-community/LFM3-VL-2B-ONNX) by Liquid AI, under the LFM Open License 1.0. Faces are found and told apart by [InsightFace](https://github.com/deepinsight/insightface)'s buffalo_l, in the form that [Immich](https://huggingface.co/immich-app/buffalo_l) uses. Its makers only allow research with it that isn't commercial. None of the three is part of Pica. What ordinary photos have in common was measured on [COCO](https://cocodataset.org), and how well people are told apart on [Labeled Faces in the Wild](https://people.cs.umass.edu/~elm/papers/lfw.pdf).
+What's in photos is known by [SigLIP 2](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX) by Google, under the Apache License 2.0, and captions are written by [LFM3-VL-2B](https://huggingface.co/onnx-community/LFM3-VL-2B-ONNX) by Liquid AI, under the LFM Open License 1.0. Faces are found and told apart by [InsightFace](https://github.com/deepinsight/insightface)'s buffalo_l, in the form that [Immich](https://huggingface.co/immich-app/buffalo_l) uses. Its makers only allow research with it that isn't commercial. Photos are made larger by [NERVE](https://huggingface.co/Phips/NERVE) under the Apache License 2.0 and [PULSE](https://huggingface.co/Phips/PULSE) under the MIT license, both by Phips. None of these is part of Pica. What ordinary photos have in common was measured on [COCO](https://cocodataset.org), and how well people are told apart on [Labeled Faces in the Wild](https://people.cs.umass.edu/~elm/papers/lfw.pdf).
