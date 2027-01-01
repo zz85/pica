@@ -57,6 +57,7 @@ pub mod volumes;
 pub mod watch;
 mod whereabouts;
 mod why;
+mod yearly;
 
 pub use catalog::{Album, Before, Contents, Copy, Description};
 pub use changes::{Did, Done, OWN};
@@ -78,3 +79,4 @@ pub use transfers::Journey;
 pub use trash::{Rejects, Trashed};
 pub use view::{Among, EVERYTHING, Event, Folder, Month, Part, Show, Stack, View, thing_of};
 pub use why::{Verdict, Why};
+pub use yearly::LookBack;

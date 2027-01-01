@@ -9,6 +9,7 @@
 //!   library-bench glance <library dir>
 //!   library-bench review <library dir>
 //!   library-bench search <library dir> <words>...
+//!   library-bench days <library dir>
 //!   library-bench people <folder with models> <folder with one for each person>
 
 use anyhow::{Context, Result, bail, ensure};
@@ -32,9 +33,10 @@ fn main() -> Result<()> {
         ["glance", library] => glance(library.as_ref()),
         ["review", library] => review(library.as_ref()),
         ["search", library, ref words @ ..] => search(library.as_ref(), words),
+        ["days", library] => days(library.as_ref()),
         ["people", models, folder] => people(models.as_ref(), folder.as_ref()),
         _ => bail!(
-            "usage: library-bench import|amazon|cloud|open|similar|events|glance|review|search|people, see the top of library-bench.rs"
+            "usage: library-bench import|amazon|cloud|open|similar|events|glance|review|search|days|people, see the top of library-bench.rs"
         ),
     }
 }
@@ -496,6 +498,30 @@ fn search(dir: &Path, all: &[&str]) -> Result<()> {
             );
         }
     }
+    Ok(())
+}
+
+/// Looks back from every day of a year.
+fn days(dir: &Path) -> Result<()> {
+    let library = open(dir)?;
+    let look_back = library.look_back();
+    let today = pica_library::dates::today();
+    let (mut times, mut photos) = (Vec::new(), Vec::new());
+    for day in today - 364..=today {
+        let started = Instant::now();
+        photos.push(look_back(day)?.photos);
+        times.push(started.elapsed().as_secs_f64() * 1000.0);
+    }
+    let first = times[0];
+    times.sort_by(f64::total_cmp);
+    photos.sort_unstable();
+    println!(
+        "{} of 365 days have photos, {} on most; {:.1} ms median, {:.1} worst, {first:.1} the first",
+        photos.iter().filter(|photos| **photos > 0).count(),
+        photos[photos.len() / 2],
+        times[times.len() / 2],
+        times[times.len() - 1]
+    );
     Ok(())
 }
 

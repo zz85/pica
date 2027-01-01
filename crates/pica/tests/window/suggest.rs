@@ -23,7 +23,7 @@ fn scene(path: &Path, color: [u8; 3], kind: u32, across: u32) {
 
 impl Desk {
     /// Nothing but an empty folder for photos.
-    fn empty(name: &str) -> (Self, PathBuf) {
+    pub fn empty(name: &str) -> (Self, PathBuf) {
         let desk = Self::new(name);
         let photos = desk.dir.join("photos");
         fs::remove_dir_all(&photos).unwrap();
@@ -345,7 +345,7 @@ fn the_best_are_picked_once_the_user_says_so() {
     assert!(best.0 == 0 && (10..=27).contains(&best.1), "{best:?}");
     desk.after(&format!("{suggest} escape cmd-a u"));
     assert_eq!(desk.decided(all), (0, 0));
-    desk.after("click:60,287 click:1318,874");
+    desk.after("click:60,313 click:1318,874");
     assert_eq!(desk.decided(all), best);
 
     // Of what's selected, and only those that are shown.

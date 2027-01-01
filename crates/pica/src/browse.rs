@@ -131,6 +131,7 @@ impl Pica {
             (Part::Idea(idea, _), _) => suggest::title(idea).into(),
             (Part::Among(among), _) => among.name.clone().into(),
             (Part::Tray(_), _) => "Tray".into(),
+            (Part::OnDay(day), _) => self.day_title(*day).into(),
         })
     }
 

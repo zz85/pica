@@ -15,7 +15,7 @@ use objc2::rc::Retained;
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow};
 use objc2_foundation::{NSPoint, NSProcessInfo};
 use pica_cloud::pretend::Pretend;
-use pica_library::{Service, update::Releases};
+use pica_library::{Service, dates, update::Releases};
 use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
@@ -37,6 +37,8 @@ pub struct Shot {
     after: Option<f64>,
     clouds: Vec<Arc<dyn Service>>,
     releases: Option<Releases>,
+    /// `--today 2026-03-04`: what to take for that, counted from 1970.
+    pub today: Option<i32>,
 }
 
 /// Something the user could do.
@@ -256,6 +258,10 @@ impl Shot {
         match option {
             "--shot" => self.to = Some(value.into()),
             "--after" => self.after = Some(value.parse()?),
+            "--today" => {
+                let (at, _) = dates::from_iso(&value).context("a day is 2026-03-04")?;
+                self.today = Some(dates::day(at));
+            }
             "--updates" => self.releases = Some(Releases::Folder(value.into())),
             "--cloud" => {
                 let (id, folder) = value.split_once('=').context("a cloud is name=folder")?;

@@ -114,10 +114,11 @@ impl Pica {
         }
     }
 
-    pub fn next_fault(&mut self, cx: &mut Context<Self>) {
+    pub fn next_fault(&mut self, by: isize, cx: &mut Context<Self>) {
         if self.page() == Some(Page::CleanUp) {
             let now = self.fault() as usize;
-            let after = (1..5).map(|step| Fault::ALL[(now + step) % 5]);
+            let after = (1..5).map(|step| (now as isize + by * step).rem_euclid(5));
+            let after = after.map(|at| Fault::ALL[at as usize]);
             let open = &self.suggesting.open;
             let next = after.into_iter().find(|fault| open[*fault as usize].0 > 0);
             self.suggesting.fault = next.or(self.suggesting.fault);

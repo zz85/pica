@@ -19,6 +19,7 @@ mod timeline;
 mod tray;
 mod update;
 mod video;
+mod yearly;
 
 use image::{Rgb, RgbImage, RgbaImage};
 use pica_edit::{Edit, Slider};
@@ -69,6 +70,8 @@ struct Desk {
     program: PathBuf,
     /// A folder in place of GitHub, with a newer one.
     updates: Option<PathBuf>,
+    /// What day it is. The one it really is, if it's none.
+    today: Option<&'static str>,
 }
 
 impl Desk {
@@ -96,6 +99,7 @@ impl Desk {
             clouds,
             program: env!("CARGO_BIN_EXE_pica").into(),
             updates: None,
+            today: None,
         }
     }
 
@@ -129,6 +133,7 @@ impl Desk {
                     .iter()
                     .flat_map(|from| ["--updates".as_ref(), from.as_os_str()]),
             )
+            .args(self.today.iter().flat_map(|day| ["--today", day]))
             .args(["--press", steps, "--shot"])
             .arg(&picture)
             .output()

@@ -154,6 +154,7 @@ pub fn keys() -> Vec<KeyBinding> {
         }
         Some("grid || photo") => {
             "cmd-," Settings;
+            "shift-t" OnThisDay;
             "cmd-shift-u" CheckForUpdates;
             "cmd-o" LookAtFolder;
             "cmd-k" Keep;
@@ -213,6 +214,7 @@ pub fn keys() -> Vec<KeyBinding> {
             "shift-b" SuggestAlbums;
             "cmd-shift-p" AutoPick;
             "tab" NextSuggestions;
+            "shift-tab" PreviousSuggestions;
             "l" LookAtEverything;
             "enter" Open;
             "space" Open;
@@ -342,6 +344,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Reject All That's Suggested", RejectAll),
                 MenuItem::action("Keep, and Never Suggest Again", KeepSuggested),
                 MenuItem::action("Next Suggestions", NextSuggestions),
+                MenuItem::action("Previous Suggestions", PreviousSuggestions),
                 MenuItem::action("Look at Everything", LookAtEverything),
             ])),
             MenuItem::action("These Are the Same Photo", SamePhoto),
@@ -397,6 +400,7 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Timeline With or Without Gaps", SkipGaps),
             MenuItem::action("People in Your Photos", ShowPeople),
             MenuItem::action("Things in Your Photos", ShowThings),
+            MenuItem::action("On This Day", OnThisDay),
             MenuItem::separator(),
             MenuItem::action("Slideshow", Play),
             MenuItem::action("Save Slideshow as a Video…", SaveShow),

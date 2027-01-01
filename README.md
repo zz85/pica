@@ -6,6 +6,7 @@ A fast photo browser and editor for large libraries on a Mac, built with Rust, w
 - **Know** where each photo is. The same one in several places, or in a smaller version, is shown once
 - **Look** at them as squares, as whole photos in rows, or by event, which Pica finds by time and place
 - **Travel** along a timeline that works like a map: from the best photos of each year down to every single minute
+- **Look back**: what was there on this day in every year before, with a key for the days around it
 - **See where** photos were taken, on a map that comes with Pica and asks nobody. Those of a camera that doesn't know are placed by the phone that was with it
 - **Search** by anything that's in a photo, like "boat at sunset", see all dogs or beaches at once, and find more like this one. It all happens on your Mac
 - **Cull** from the keyboard: picks, rejects, stars, similar shots in stacks or side by side
@@ -87,7 +88,8 @@ Cloud libraries appear in the sidebar with their albums, people, places and favo
 | Cmd-`⇧P` | Auto Picks: the best of the photos on screen, or of those that are selected. There, it picks them |
 | `⇧B` | Suggested albums. `B` saves one, `⌫` says no to it |
 | `L` | In Clean Up: look at everything, and not only at photos taken at the same time |
-| `Tab` | The next list in Clean Up. In a suggested album or Auto Picks: the best photos, one of each thing, or all of them |
+| `⇧T` | On This Day: what was taken on today's date in the years before. `Tab` and `⇧Tab` go to the next and the previous day that has something |
+| `Tab` | The next list in Clean Up. In a suggested album or Auto Picks: the best photos, one of each thing, or all of them. `⇧` goes the other way |
 | `E` | Adjustments |
 | `A` | Auto |
 | `R`, `[` `]`, `M` | Crop, rotate, mirror |

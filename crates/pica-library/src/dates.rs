@@ -44,6 +44,17 @@ pub fn day(millis: i64) -> i32 {
     millis.div_euclid(DAY) as i32
 }
 
+/// Today, by the clock on the wall here.
+pub fn today() -> i32 {
+    day(from_file_time(SystemTime::now()))
+}
+
+/// The number of a day, if there is one like that.
+pub fn from_civil(year: i16, month: i8, date: i8) -> Option<i32> {
+    let date = jiff::civil::Date::new(year, month, date).ok()?;
+    Some(day(millis(date.at(0, 0, 0, 0))))
+}
+
 /// Year, month and day of a number of days since 1970.
 pub fn civil(day: i32) -> (i16, i8, i8) {
     let at = Timestamp::from_millisecond(day as i64 * DAY).unwrap_or_default();

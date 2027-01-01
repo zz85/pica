@@ -65,10 +65,23 @@ pub fn month(year: i16, month: i8) -> String {
     format!("{} {year}", MONTHS[(month as usize - 1) % 12])
 }
 
+pub fn years(n: u32) -> String {
+    match n {
+        1 => "1 year".into(),
+        n => format!("{n} years"),
+    }
+}
+
 /// A number of days since 1970 as a date.
 pub fn day(day: i32) -> String {
     let (year, month, day) = dates::civil(day);
     format!("{day} {} {year}", MONTHS[(month as usize - 1) % 12])
+}
+
+/// The same without the year, as it comes around every year.
+pub fn date(day: i32) -> String {
+    let (_, month, day) = dates::civil(day);
+    format!("{day} {}", MONTHS[(month as usize - 1) % 12])
 }
 
 /// A date with its time, both from milliseconds since 1970.

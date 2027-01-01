@@ -7,9 +7,9 @@ use image::{ImageEncoder as _, codecs::jpeg::JpegEncoder};
 #[path = "../../../pica-library/tests/library/exif.rs"]
 mod exif;
 
-const RED: [u8; 3] = [200, 20, 20];
-const GREEN: [u8; 3] = [20, 160, 40];
-const BLUE: [u8; 3] = [20, 40, 160];
+pub const RED: [u8; 3] = [200, 20, 20];
+pub const GREEN: [u8; 3] = [20, 160, 40];
+pub const BLUE: [u8; 3] = [20, 40, 160];
 const LISBON: (f64, f64) = (38.72, -9.14);
 const TOKYO: (f64, f64) = (35.68, 139.75);
 /// To the map, from the grid.
@@ -66,7 +66,7 @@ fn is(seen: [u8; 3], color: [u8; 3]) -> bool {
 
 /// The middle of everything of a color to the right of the sidebar, in points, and
 /// how many points of it there are.
-fn find(picture: &RgbaImage, color: [u8; 3]) -> Option<((u32, u32), u32)> {
+pub fn find(picture: &RgbaImage, color: [u8; 3]) -> Option<((u32, u32), u32)> {
     let (mut x, mut y, mut count) = (0, 0, 0);
     for at_y in 40..900 {
         for at_x in 222..1440 {

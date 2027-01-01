@@ -121,6 +121,23 @@ pub fn split(facts: &Facts) -> Vec<Group> {
         .collect()
 }
 
+/// Cuts a list into years, and says where that was.
+pub fn by_year(facts: &Facts) -> Vec<Group> {
+    let year = |at: i64| dates::civil(dates::day(at)).0;
+    let mut start = 0;
+    let runs = facts.taken.chunk_by(|a, b| year(*a) == year(*b));
+    runs.map(|run| {
+        let photos = start..start + run.len();
+        start = photos.end;
+        let towns = facts.towns[photos.clone()].iter().flatten().copied();
+        Group {
+            name: trip(towns).map_or(Name::Unknown, Name::Near),
+            photos: photos.start as u32..photos.end as u32,
+        }
+    })
+    .collect()
+}
+
 fn far(a: Town, b: Town) -> f32 {
     match a == b {
         true => 0.0,
@@ -415,6 +432,23 @@ mod tests {
         }
         assert_eq!(habit.sizes(), [25; 60]);
         assert!(split(&Facts::default()).is_empty());
+    }
+
+    #[test]
+    fn years_are_apart_however_close_they_are() {
+        let mut roll = Roll::default();
+        roll.add("2024-12-31T23:58:00", 5, Some(KYOTO))
+            .add("2022-01-01T10:00:00", 2, None)
+            .add("2022-01-01T20:00:00", 1, None);
+        let years = by_year(&roll.facts());
+        let years: Vec<_> = years.into_iter().map(|g| (g.photos, g.name)).collect();
+        let near = |name: &str| Name::Near(name.into());
+        let kyoto = near("Kyoto");
+        assert_eq!(
+            years,
+            [(0..3, kyoto.clone()), (3..5, kyoto), (5..8, Name::Unknown)]
+        );
+        assert!(by_year(&Facts::default()).is_empty());
     }
 
     #[test]

@@ -442,15 +442,18 @@ impl Pica {
     }
 
     /// Goes to the other suggestions on this page: the next kind of photos that
-    /// could go, or more photos of an idea than the best ones.
-    pub fn next_suggestions(&mut self, cx: &mut Context<Self>) {
+    /// could go, more photos of an idea than the best ones, or another day. Or the
+    /// other way round.
+    pub fn next_suggestions(&mut self, by: isize, cx: &mut Context<Self>) {
         match self.idea() {
+            _ if self.day_shown().is_some() => self.next_day(by, cx),
             Some((idea, share)) => {
                 let shares = idea.shares();
                 let now = shares.iter().position(|own| *own == share).unwrap_or(0);
-                self.show_share(shares[(now + 1) % shares.len()], cx);
+                let next = (now as isize + by).rem_euclid(shares.len() as isize);
+                self.show_share(shares[next as usize], cx);
             }
-            None => self.next_fault(cx),
+            None => self.next_fault(by, cx),
         }
     }
 

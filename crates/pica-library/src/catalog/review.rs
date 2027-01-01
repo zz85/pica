@@ -2,7 +2,10 @@
 //! be an album, and what the user said to that.
 
 use super::{Catalog, albums::GONE, id, slot};
-use crate::glance::{Glance, Print};
+use crate::{
+    dates,
+    glance::{Glance, Print},
+};
 use anyhow::Result;
 use rusqlite::{Row, params};
 use std::collections::{HashMap, HashSet};
@@ -258,5 +261,17 @@ impl Catalog {
         let mut query = self.db.prepare("SELECT id FROM photo WHERE dated <> 1")?;
         let rows = query.query_map([], |r| Ok(slot(r.get(0)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Those of some photos that have more than the date of their file.
+    pub fn dated(&self, mut photos: Vec<u32>) -> Result<Vec<u32>> {
+        let mut query = self.db.prepare("SELECT dated FROM photo WHERE id = ?1")?;
+        let mut how = HashMap::new();
+        for photo in &photos {
+            let dated: i64 = query.query_row([id(*photo)], |r| r.get(0))?;
+            how.insert(*photo, dated);
+        }
+        photos.retain(|photo| how[photo] != dates::Origin::FileTime as i64);
+        Ok(photos)
     }
 }

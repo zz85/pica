@@ -13,7 +13,8 @@
 //! `click:x,y`, `double:x,y`, `move:x,y` and `drag:x,y>x,y` use the mouse.
 //! `--cloud amazon=<folder>` uses a folder in place of a cloud service. What's in
 //! there is described in `pica-cloud/src/pretend.rs`. `--updates <folder>` has a
-//! newer Pica come from there, as in `pica-cloud/src/release.rs`.
+//! newer Pica come from there, as in `pica-cloud/src/release.rs`. `--today 2026-03-04`
+//! takes that day for today.
 
 mod albums;
 mod browse;
@@ -72,6 +73,7 @@ mod watch;
 mod webpage;
 mod why;
 mod window;
+mod yearly;
 mod years;
 
 use anyhow::{Context as _, Result, bail};
@@ -116,7 +118,7 @@ fn options(args: impl Iterator<Item = String>) -> Result<Options> {
                 options.library = args.next().context("--library needs a folder")?.into()
             }
             #[cfg(feature = "shot")]
-            "--shot" | "--press" | "--after" | "--cloud" | "--updates" => {
+            "--shot" | "--press" | "--after" | "--cloud" | "--updates" | "--today" => {
                 let value = args.next().context("missing value")?;
                 options.shot.set(&arg, value)?;
             }
@@ -188,6 +190,8 @@ fn main() {
                 #[cfg(not(feature = "shot"))]
                 let releases = (!measure).then_some(Releases::GitHub);
                 #[cfg(feature = "shot")]
+                let today = shot.today;
+                #[cfg(feature = "shot")]
                 shot.take(measure, window, cx);
                 let pica = Pica::new(&library, services, folder, measure, window, cx);
                 let mut pica = pica.unwrap_or_else(|error| {
@@ -196,6 +200,10 @@ fn main() {
                 });
                 pica.stage.borrow_mut().watch.launched = Some(started);
                 pica.updates = Updates::new(releases);
+                #[cfg(feature = "shot")]
+                {
+                    pica.yearly = yearly::Yearly::new(today);
+                }
                 pica
             })
         });

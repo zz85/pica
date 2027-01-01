@@ -43,6 +43,7 @@ use crate::{
         self, Album, AlbumPhoto, Part, Shots, Show, View, Wish, album_of, covers, is_same_name,
     },
     whereabouts::Lookup,
+    yearly::LookBack,
 };
 use anyhow::{Context, Result};
 use pica_cloud::{About, Change, Kind, Service, amazon::Amazon, google::Google, icloud::ICloud};
@@ -901,6 +902,12 @@ impl Library {
             saved();
             shared.review(scope, search)
         }
+    }
+
+    /// Tells what there is to look back at on a day, from another thread.
+    pub fn look_back(&self) -> impl Fn(i32) -> Result<LookBack> + Send + 'static {
+        let shared = self.shared.clone();
+        move |day| shared.look_back(day)
     }
 
     /// Never suggests again that some photos could go, or takes that back.
@@ -2066,6 +2073,7 @@ impl Shared {
                 return Ok((Some(among.photos.clone()), Some(among.name.clone())));
             }
             Part::Tray(photos) => return Ok((Some(photos.to_vec()), None)),
+            Part::OnDay(day) => return Ok((Some(self.on_day(wish, *day)?), None)),
             Part::Idea(idea, share) => {
                 let photos = idea.photos(*share).clone();
                 return Ok((Some(photos), Some(idea.name.clone())));
@@ -2229,12 +2237,17 @@ impl Shared {
             let edit = edited.get(&photo.1).map(|edit| edit(own));
             edit.unwrap_or(own)
         };
+        let facts = events::Facts {
+            taken: photos.iter().map(|photo| photo.0).collect(),
+            towns: photos.iter().map(town).collect(),
+            folders: photos.iter().map(|p| columns.folders[of(p)]).collect(),
+        };
+        let groups = match wish.part {
+            Part::OnDay(_) => Some(events::by_year(&facts)),
+            _ => sections,
+        };
         let shots = Shots {
-            facts: events::Facts {
-                taken: photos.iter().map(|photo| photo.0).collect(),
-                towns: photos.iter().map(town).collect(),
-                folders: photos.iter().map(|p| columns.folders[of(p)]).collect(),
-            },
+            facts,
             shapes: photos.iter().map(shape).collect(),
             spots,
             guessed,
@@ -2245,7 +2258,7 @@ impl Shared {
                 .collect(),
             looks: photos.iter().map(|photo| looks[of(photo)]).collect(),
             places,
-            groups: sections,
+            groups,
             photos: photos.iter().map(|photo| photo.1).collect(),
         };
         let folder = |number: u32| columns.names[number as usize].clone();

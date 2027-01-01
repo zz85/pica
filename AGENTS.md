@@ -41,7 +41,7 @@ export CARGO_TARGET_DIR=/tmp/pica-hidden CARGO_BUILD_BUILD_DIR=$PWD/target
 cargo run --release --features shot --bin pica -- test-photos --library /tmp/pica-try --shot /tmp/pica.png --press "right enter e"
 
 # With pretend cloud libraries, which are folders (see crates/pica-cloud/src/pretend.rs).
-# Runs with --shot never connect to real ones
+# Runs with --shot never connect to real ones. With --today 2026-03-04, it's that day
 cargo run --release --features shot --bin pica -- --library /tmp/pica-try --cloud amazon=/tmp/some-folder --shot /tmp/pica.png
 
 # Speed. The first makes a library of 1,048,576 photos (5.4 GB); add a number for fewer.
@@ -51,6 +51,7 @@ cargo run --release --bin grid-bench -- run /tmp/pica-grid
 cargo run --release --bin pica -- test-photos --library /tmp/pica-try --measure
 cargo run --release --bin library-bench -- import /tmp/pica-new test-photos
 cargo run --release --bin library-bench -- search /tmp/pica-try beach 2026
+cargo run --release --bin library-bench -- days /tmp/pica-try
 
 # Real models: how fast and how good they are, and what the things in things.rs mean.
 # After changing their phrases, run "things". PICA_MODELS=/tmp/models has any run of

@@ -50,6 +50,9 @@ pub enum Part {
     Folder(Arc<Folder>),
     /// Some of the photos of another part.
     Among(Arc<Among>),
+    /// What was taken on the same date in the years before this day, which is counted
+    /// from 1970.
+    OnDay(i32),
     /// What the user has put together, from anywhere.
     Tray(Arc<[u32]>),
     Found(Arc<Found>),
@@ -266,7 +269,7 @@ pub struct Shots {
     pub stacks: Vec<Option<u32>>,
     /// How good each looks, as far as that's known.
     pub looks: Vec<Looks>,
-    /// What the list is divided into, if it's not by date.
+    /// What the list is divided into, if that's not events.
     pub groups: Option<Vec<Group>>,
 }
 
@@ -373,7 +376,7 @@ impl View {
     /// called.
     pub fn new(wish: &Wish, shots: &Shots, folder: impl Fn(u32) -> String) -> Self {
         let groups = shots.groups.clone();
-        let by_date = groups.is_none();
+        let by_date = groups.is_none() || matches!(wish.part, Part::OnDay(_));
         let mut groups = groups.unwrap_or_else(|| events::split(&shots.facts));
         let oldest_first = wish.oldest_first && by_date;
         if oldest_first {

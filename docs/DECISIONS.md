@@ -1010,6 +1010,31 @@ Choices are kept by name in the catalog's `setting` table, and in memory for the
 **Consequences**:
 - (-) What looks good is general taste, as in suggested albums. Stars and picks of the user's own count more.
 
+## [Feature] On This Day
+
+**Date**: 2027-01-01
+**Status**: Decided, working
+**Context**: Most of a large library is never seen again, because nobody goes looking for it. Google Photos, Apple Photos and Facebook show what was there on the same day in other years.
+**Decision**: **On This Day** is a page in the sidebar, next to the number of photos it has today. `⇧T` goes there, also from an open photo. It has what was taken on today's date in the years before, newest first, with how long ago that was, the date and the town above each year. Among events, each year is a card.
+
+- **It's a list like any other**: it can be narrowed down to picks, turned around, played as a slideshow with `⌘↩`, or put through Auto Picks for the best of it. `Esc` leads back to where the user was.
+- **Other days are one step away**: `Tab` and `⇧Tab`, or the buttons at the bottom, go to the closest day after and before that has something. A day to come shows what there will be to look back at.
+- **It's about all photos**: the library, folders that are only looked at, and every cloud library. What's hidden or in the trash of a service isn't there.
+- Today's own photos aren't either. They're what's new.
+- The 29th of February is on the 28th in years without one. Otherwise it would come back once in four years.
+- A photo that only has the date of its file isn't there. That's the day of a download.
+- In the grid, it has rows like the gallery, as squares have no headings.
+- From the map or the timeline, it opens as a list, and `Esc` brings them back.
+
+**Alternatives Considered**:
+- A card that comes up when Pica starts, or a notification: nobody asked at that moment. The number in the sidebar says enough
+- Only a few photos of each year, chosen by Pica: it has to look at them for that, which takes a while for those in the cloud. The cards of events have one for each year, and Auto Picks does the rest when asked
+- The week around the day as well, as some do when there's little: with the closest days next to it, nothing has to be mixed in
+
+**Consequences**:
+- (+) It takes a few milliseconds to find out what a day has, also in a large library, and that happens in the background (`library-bench days`). The list itself is made like every other
+- (-) A camera whose clock was never set has all its photos on one day of the year
+
 ## [Feature] Pica knows what's in photos
 
 **Date**: 2026-12-31

@@ -14,6 +14,7 @@ mod suggest;
 mod takeout;
 mod update;
 mod videos;
+mod yearly;
 
 use image::{Rgb, RgbImage};
 use pica_library::{

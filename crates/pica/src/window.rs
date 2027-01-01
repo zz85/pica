@@ -26,7 +26,8 @@ use crate::{
     tray::Tray,
     update::Updates,
     viewer::Compare,
-    views::{self, Arrangement, caption},
+    views::{self, Arrangement, caption_in},
+    yearly::Yearly,
     years::{self, month_of},
 };
 use futures::{StreamExt as _, channel::mpsc};
@@ -191,6 +192,8 @@ actions!(
         RedoCollage,
         SuggestAlbums,
         NextSuggestions,
+        PreviousSuggestions,
+        OnThisDay,
         LookAtEverything,
         Play,
         SaveShow,
@@ -289,6 +292,7 @@ pub struct Pica {
     pub lock: Lock,
     pub signing: Signing,
     pub updates: Updates,
+    pub yearly: Yearly,
     /// Shown for a moment. The number tells one from the next.
     pub said: Option<(u64, SharedString)>,
     /// The photo in the middle of each source, or of a part of it, when that was
@@ -362,6 +366,7 @@ impl Pica {
             lock: Lock::default(),
             signing: Signing::default(),
             updates: Updates::default(),
+            yearly: Yearly::new(None),
             said: None,
             places: HashMap::new(),
             unfolding: None,
@@ -391,6 +396,7 @@ impl Pica {
             let film = self.has(Setting::FilmStrip);
             self.stage.borrow_mut().film.jump(film);
             self.begin_updates(cx);
+            self.begin_days(cx);
         }
         self.status = status;
         if self.status.ready {
@@ -506,6 +512,7 @@ impl Pica {
         self.sync_table();
         self.count_suggestions();
         self.follow_suggestions(cx);
+        self.follow_days(true, cx);
         self.go_on_searching(cx);
         self.compare_unfolded(cx);
         self.play_awaited(cx);
@@ -992,6 +999,7 @@ impl Pica {
             || self.tray.is_busy()
             || self.people.is_busy()
             || self.updates.is_busy()
+            || self.is_looking_back()
     }
 
     fn measure(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1146,6 +1154,7 @@ impl Render for Pica {
             let covered = match suggest::page_of(&self.view.part) {
                 Some(Page::CleanUp | Page::Idea | Page::Picks) => BAR * window.scale_factor(),
                 None if has_bar => BAR * window.scale_factor(),
+                _ if matches!(self.view.part, Part::OnDay(_)) => BAR * window.scale_factor(),
                 _ => 0.0,
             };
             stage.grid.camera.set_covered(covered.into());
@@ -1418,7 +1427,9 @@ impl Pica {
             RejectAll => |this, cx| this.reject_all(cx);
             KeepSuggested => |this, cx| this.keep_suggested(cx);
             SuggestAlbums => |this, cx| this.suggest_albums(cx);
-            NextSuggestions => |this, cx| this.next_suggestions(cx);
+            NextSuggestions => |this, cx| this.next_suggestions(1, cx);
+            PreviousSuggestions => |this, cx| this.next_suggestions(-1, cx);
+            OnThisDay => |this, cx| this.show_today(cx);
             LookAtEverything => |this, cx| this.look_at_everything(cx);
             MakeCollage => |this, cx| this.new_collage(cx);
             SaveCollage => |this, cx| this.save_collage(cx);
@@ -1550,7 +1561,8 @@ impl Pica {
             room >= 0.0
         };
         let stars = fits(95.0) || filter.stars > 0;
-        let (zoom, count) = (fits(70.0), fits(170.0).then_some(count));
+        let long = count.chars().count() as f32 * 6.5;
+        let (zoom, count) = (fits(70.0), fits(long.max(170.0)).then_some(count));
         div()
             .h(px(TOOLBAR))
             .flex_none()
@@ -1669,6 +1681,7 @@ impl Pica {
                 None => photos
                     .children(self.bottom_bar(cx))
                     .children(self.suggestion_bar(cx))
+                    .children(self.day_bar(cx))
                     .children(self.sight_bar(cx))
                     .children(self.people_bar(cx))
                     .children(self.albums_bar(cx)),
@@ -1702,7 +1715,10 @@ impl Pica {
             Style::Squares if self.is_overview() => None,
             Style::Squares => self.date(),
             // It has scrolled out of view.
-            _ if covered => Some(caption(self.view.event_at(first)?).title.into()),
+            _ if covered => {
+                let event = self.view.event_at(first)?;
+                Some(caption_in(&self.view, event).title.into())
+            }
             _ => None,
         }
     }
@@ -1742,7 +1758,9 @@ impl Pica {
         let source = self.source().filter(|_| !hidden);
         let trouble = source.and_then(|s| Some((s.door.clone()?, s.trouble.clone()?)));
         let listing = source.and_then(|source| self.listing(source));
+        let that_day = self.nothing_that_day().filter(|_| !hidden);
         let message = match (&trouble, listing) {
+            _ if that_day.is_some() => that_day.unwrap_or_default(),
             (_, Some(listing)) => listing,
             (Some((_, trouble)), None) => trouble.clone(),
             (None, None) => message.into(),

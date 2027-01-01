@@ -11,7 +11,7 @@ use crate::{
 };
 use gpui::{Context, Div, IntoElement, SharedString, div, prelude::*, px, rgb};
 use pica_grid::{Caption, Captions, Grid, List, Style};
-use pica_library::{EVERYTHING, Event, Fault, Kind, Library, Part, Show, Stack, View};
+use pica_library::{EVERYTHING, Event, Fault, Kind, Library, Part, Show, Stack, View, dates};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -73,6 +73,8 @@ impl Arrangement {
             (Show::Events | Show::Albums(_), _) => Style::Cards,
             // What's compared belongs next to each other, and to see it whole.
             _ if matches!(part, Part::Faulty(_)) => Style::Rows,
+            // How long ago it was is above each row.
+            (_, Self::Grid) if matches!(part, Part::OnDay(_)) => Style::Rows,
             // What's found comes in the order of how well it fits.
             (_, Self::Timeline) if !matches!(part, Part::Found(_)) => Style::Timeline,
             // What was opened there is shown as photos.
@@ -107,28 +109,45 @@ pub fn caption(event: &Event) -> Caption {
     }
 }
 
+/// The same for where that is: what's called by its name there, what was found, or how
+/// long ago it was.
+pub fn caption_in(view: &View, event: &Event) -> Caption {
+    let caption = caption(event);
+    match (view.show, &view.part) {
+        (_, Part::OnDay(day)) => {
+            let year = |day: i32| i32::from(dates::civil(day).0);
+            let ago = year(*day) - year(event.days().1);
+            let of = event.near.iter().map(String::as_str);
+            let (days, photos) = (text::days(event.days()), text::photos(event.photos));
+            let parts: Vec<&str> = [&*days].into_iter().chain(of).chain([&*photos]).collect();
+            Caption {
+                title: format!("{} ago", text::years(ago.unsigned_abs())),
+                detail: parts.join(" · "),
+            }
+        }
+        // People and places are there all the time.
+        (Show::Albums(Kind::Album), Part::All | Part::Ideas(_)) => caption,
+        (_, Part::Faulty(faulty)) => Caption {
+            detail: match faulty.fault {
+                Fault::Double | Fault::Similar => text::days(event.days()),
+                _ => text::photos(event.photos),
+            },
+            ..caption
+        },
+        (Show::Albums(_), _) | (_, Part::Found(_)) => Caption {
+            detail: text::photos(event.photos),
+            ..caption
+        },
+        _ => caption,
+    }
+}
+
 /// What the grid needs to know about a view.
 pub fn list(view: &Arc<View>) -> List {
     let of = view.clone();
     let captions: Captions = Arc::new(move |number| {
         let event = of.events.get(number as usize);
-        let caption = event.map_or(Caption::default(), caption);
-        match (of.show, &of.part, event) {
-            // People and places are there all the time.
-            (Show::Albums(Kind::Album), Part::All | Part::Ideas(_), _) => caption,
-            (_, Part::Faulty(faulty), Some(event)) => Caption {
-                detail: match faulty.fault {
-                    Fault::Double | Fault::Similar => text::days(event.days()),
-                    _ => text::photos(event.photos),
-                },
-                ..caption
-            },
-            (Show::Albums(_), _, Some(event)) | (_, Part::Found(_), Some(event)) => Caption {
-                detail: text::photos(event.photos),
-                ..caption
-            },
-            _ => caption,
-        }
+        event.map_or(Caption::default(), |event| caption_in(&of, event))
     });
     let mut list = List {
         captions: Some(captions),
@@ -446,7 +465,7 @@ impl Pica {
     /// What's shown, and how much of it there is.
     pub fn heading(&self) -> (SharedString, SharedString) {
         if let Some(event) = self.event() {
-            let Caption { title, detail } = caption(event);
+            let Caption { title, detail } = caption_in(&self.view, event);
             return (title.into(), detail.into());
         }
         let title = self.source().map(|source| match source.service {
@@ -471,6 +490,16 @@ impl Pica {
         };
         let count = if let Some(kind) = self.albums_shown() {
             crate::browse::count(kind, view.events.len() as u32)
+        } else if let Part::OnDay(day) = view.part
+            && view.filter.is_off()
+        {
+            let years = text::years(view.events.len() as u32);
+            // Other days are in the title.
+            match self.yearly.is_today(day) {
+                true if view.all == 0 => text::date(day),
+                true => format!("{} · {all} from {years}", text::date(day)),
+                false => format!("{all} from {years}"),
+            }
         } else if self.is_overview() {
             text::events(view.events.len() as u32)
         } else if view.filter.is_off() {
@@ -575,6 +604,29 @@ mod tests {
             "1 January 1970 | Oslo · 214 photos"
         );
         assert_eq!(caption((0, 0), None, None), "1 January 1970 | 214 photos");
+    }
+
+    #[test]
+    fn what_was_taken_on_this_day_says_how_long_ago() {
+        let on = |year, month, date| dates::from_civil(year, month, date).unwrap();
+        let view = View {
+            part: Part::OnDay(on(2026, 2, 28)),
+            ..View::default()
+        };
+        let caption = |days, near| {
+            let Caption { title, detail } = caption_in(&view, &event(days, None, near));
+            format!("{title} | {detail}")
+        };
+        let day = on(2025, 2, 28);
+        assert_eq!(
+            caption((day, day), Some("Oslo")),
+            "1 year ago | 28 February 2025 · Oslo · 214 photos"
+        );
+        let leap = (on(2024, 2, 28), on(2024, 2, 29));
+        assert_eq!(
+            caption(leap, None),
+            "2 years ago | 28–29 February 2024 · 214 photos"
+        );
     }
 
     #[test]

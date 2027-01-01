@@ -22,9 +22,9 @@ const ALBUMS: [(u32, u32); 3] = [(320, 150), (515, 150), (710, 150)];
 pub const CONNECT: &str = "click:100,199";
 /// Rows of the sidebar, once a cloud is part of the library. The library has rows
 /// for the same things above it, and then there are suggestions.
-const FIRST_CLOUD: &str = "click:100,375";
-const FAVORITES: &str = "click:60,399";
-const ALL_ALBUMS: &str = "click:60,421";
+const FIRST_CLOUD: &str = "click:100,401";
+const FAVORITES: &str = "click:60,425";
+const ALL_ALBUMS: &str = "click:60,447";
 
 impl Desk {
     pub fn with_clouds(name: &str, clouds: &[(&str, &pretend::Library, &[Picture])]) -> Self {
@@ -259,7 +259,7 @@ fn versions_in_two_clouds_are_one_photo_until_told_otherwise() {
     );
     desk.after("click:100,199 cmd-k");
     // Amazon Photos has a row above it now.
-    desk.after("click:100,419 cmd-k");
+    desk.after("click:100,445 cmd-k");
     assert_eq!(desk.colors("cmd-1", PHOTOS), "red green blue");
 
     // Only those in both, then only those that aren't in Google Photos.
@@ -322,7 +322,7 @@ fn favorites_and_the_trash_of_a_cloud_are_a_key_away() {
     // It has to be on screen for that.
     desk.after("click:277,135 backspace");
     assert_eq!(desk.online(trashed), "red");
-    let trash = format!("{FIRST_CLOUD} click:60,465");
+    let trash = format!("{FIRST_CLOUD} click:60,491");
     assert_eq!(desk.colors(&trash, PHOTOS), "red");
     desk.after(&format!("{trash} click:277,135 shift-backspace"));
     assert_eq!(desk.online(trashed), "");
@@ -473,7 +473,7 @@ fn the_console_tells_what_comes_from_the_cloud() {
 fn hidden_photos_are_only_there_for_their_owner() {
     let desk = colorful("hidden");
     // Nothing says that there are any. It's the row below the albums and people.
-    let row = |picture: &RgbaImage| (28..70).any(|x| at(picture, (x, 487))[0] > 150);
+    let row = |picture: &RgbaImage| (28..70).any(|x| at(picture, (x, 513))[0] > 150);
     let sidebar = desk.after(FIRST_CLOUD);
     assert!(!row(&sidebar));
     let hidden = "shift-h";
@@ -482,10 +482,10 @@ fn hidden_photos_are_only_there_for_their_owner() {
 
     // Once the settings say so, there's a row. It asks who is there.
     // The library has one, too, so the cloud is further down.
-    let cloud = "click:100,397";
+    let cloud = "click:100,423";
     let offered = desk.after(&format!("cmd-, {} enter {cloud}", switch("hidden")));
     assert!(row(&offered));
-    let open = "click:60,487";
+    let open = "click:60,513";
     let no = format!("{cloud} {open}");
     assert_eq!(desk.colors(&no, PHOTOS), "red green blue");
     for way in [open, hidden] {
@@ -493,7 +493,7 @@ fn hidden_photos_are_only_there_for_their_owner() {
         assert_eq!(desk.colors(&yes, PHOTOS), "grey", "{way}");
     }
     // It isn't asked again right away, but the next time.
-    let again = format!("{cloud} unlock:yes {open} unlock:no click:60,421 {open}");
+    let again = format!("{cloud} unlock:yes {open} unlock:no click:60,447 {open}");
     assert_eq!(desk.colors(&again, PHOTOS), "grey");
     assert_eq!(desk.colors(&no, PHOTOS), "red green blue");
     // Turning it off closes them at once.
@@ -561,7 +561,7 @@ fn hidden_photos_leave_the_tray() {
     assert_eq!(desk.colors(&again, tray), "blue");
     // One that's hidden can't be put there, also not while it's seen.
     desk.after(&format!("cmd-, {} enter", switch("hidden")));
-    let open = "click:100,397 unlock:yes shift-h";
+    let open = "click:100,423 unlock:yes shift-h";
     assert_eq!(desk.colors(open, PHOTOS), "red grey");
     assert_eq!(desk.colors(&format!("{open} cmd-a q"), tray), "blue");
 }

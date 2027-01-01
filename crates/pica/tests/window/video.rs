@@ -131,9 +131,9 @@ fn videos_are_marked_but_not_edited() {
 fn the_sidebar_shows_only_videos() {
     let desk = Desk::with_video("only");
     let (first, second) = ((277, 100), (394, 135));
-    let all = desk.after("click:100,442 click:100,396");
+    let all = desk.after("click:100,468 click:100,422");
     assert!(at(&all, second)[0] > 30);
-    let videos = desk.after("click:100,442");
+    let videos = desk.after("click:100,468");
     let [r, g, b] = at(&videos, first);
     assert!(r > 50 && g < 45 && b < 45, "{r} {g} {b}");
     assert_eq!(at(&videos, second), [0x1a; 3]);
