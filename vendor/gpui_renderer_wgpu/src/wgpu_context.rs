@@ -310,7 +310,7 @@ impl WgpuContext {
         );
         let backend = WgpuBackend::Native(adapter.get_info().backend);
 
-        Self {
+        let context = Self {
             instance,
             adapter,
             device: Arc::new(device),
@@ -319,7 +319,9 @@ impl WgpuContext {
             dual_source_blending,
             color_texture_format,
             errors,
-        }
+        };
+        crate::backdrop::share(&context);
+        context
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -463,9 +465,11 @@ impl WgpuContext {
         } else {
             wgpu::Limits::downlevel_defaults()
         };
-        let required_limits = base_limits
+        let mut required_limits = base_limits
             .using_resolution(adapter.limits())
             .using_alignment(adapter.limits());
+        #[cfg(not(target_family = "wasm"))]
+        crate::backdrop::add_required(&mut required_features, &mut required_limits);
 
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {

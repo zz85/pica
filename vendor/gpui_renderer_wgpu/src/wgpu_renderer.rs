@@ -225,12 +225,9 @@ struct WgpuRendererCore {
     transient_attachments: bool,
     adapter_info: wgpu::AdapterInfo,
     depth_texture: Option<DepthTexture>,
-    /// Read by the headless renderer to create its render target.
-    #[cfg(all(
-        not(target_family = "wasm"),
-        any(test, feature = "bench-support", feature = "test-support")
-    ))]
     target_format: wgpu::TextureFormat,
+    #[cfg(not(target_family = "wasm"))]
+    backdrop: crate::backdrop::Backdrop,
     max_texture_size: u32,
 }
 
@@ -1301,11 +1298,9 @@ impl WgpuRendererCore {
             transient_attachments: context.supports_transient_attachments(),
             adapter_info: context.adapter.get_info(),
             depth_texture: None,
-            #[cfg(all(
-                not(target_family = "wasm"),
-                any(test, feature = "bench-support", feature = "test-support")
-            ))]
             target_format,
+            #[cfg(not(target_family = "wasm"))]
+            backdrop: Default::default(),
             max_texture_size,
         }
     }
@@ -1414,6 +1409,13 @@ impl WgpuRendererCore {
         );
         self.prepare_texture_bind_groups(scene);
         self.ensure_depth_texture(size);
+        #[cfg(not(target_family = "wasm"))]
+        self.backdrop.prepare(
+            &self.resources.device,
+            &self.resources.bind_group_layouts.globals,
+            self.target_format,
+            DEPTH_FORMAT,
+        );
         let depth_view = &self
             .depth_texture
             .as_ref()
@@ -1467,6 +1469,8 @@ impl WgpuRendererCore {
                 instance_range(0..scene.quads.len()),
                 &mut pass,
             );
+            #[cfg(not(target_family = "wasm"))]
+            self.backdrop.draw(&mut pass, size);
 
             let viewport_width = size.width.0 as f32;
             let viewport_height = size.height.0 as f32;
