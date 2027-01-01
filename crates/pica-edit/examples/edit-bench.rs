@@ -2,11 +2,13 @@
 //!
 //!   edit-bench speed <photo>
 //!   edit-bench sheet <photo> <png>    every look, and every slider at both ends
+//!   edit-bench around <photo> <png>   what it is if it has everything around the camera,
+//!                                     and how that looks to all sides and as a planet
 
 use anyhow::{Context, Result, bail};
 use image::{RgbaImage, imageops};
-use pica_edit::{Developer, Edit, Gpu, Group, Pixels, Place, Slider, auto, looks};
-use std::time::Instant;
+use pica_edit::{Developer, Edit, Gaze, Globe, Gpu, Group, Pixels, Place, Slider, auto, looks};
+use std::{f32::consts::FRAC_PI_2, time::Instant};
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -22,8 +24,43 @@ fn main() -> Result<()> {
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["speed", photo] => speed(&open(photo)?),
         ["sheet", photo, to] => sheet(&open(photo)?, to),
-        _ => bail!("usage: edit-bench speed <photo> | sheet <photo> <png>"),
+        ["around", photo, to] => around(&open(photo)?, to),
+        _ => bail!("usage: edit-bench speed <photo> | sheet <photo> <png> | around <photo> <png>"),
     }
+}
+
+/// Four sides, then a planet and its opposite.
+fn around(photo: &Pixels, to: &str) -> Result<()> {
+    let developer = Developer::new(&Gpu::new()?, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let started = Instant::now();
+    let globe = Globe::of(photo);
+    println!("{globe:.2?} in {:.1?}", started.elapsed());
+    let globe = globe.context("this isn't everything around the camera")?;
+    let original = developer.load(photo)?;
+    let size = (720, 480);
+    let mut sheet = RgbaImage::new(3 * size.0, 2 * size.1);
+    for i in 0..6 {
+        let mut gaze = if i < 4 {
+            Gaze::default()
+        } else {
+            Gaze::planet()
+        };
+        match i {
+            0..4 => gaze.move_by(-FRAC_PI_2 / gaze.reach() * i as f32, 0.0),
+            4 => {}
+            _ => gaze.move_by(0.0, 100.0),
+        }
+        let mut print = developer.print(&original);
+        let view = developer.picture(size, |pass| {
+            let place = Place::all(size.0, size.1);
+            developer.draw_around(pass, &mut print, &Edit::default(), (&globe, &gaze), place);
+        })?;
+        let view = RgbaImage::from_raw(size.0, size.1, view.rgba).context("bad size")?;
+        let (x, y) = (i % 3 * size.0, i / 3 * size.1);
+        imageops::replace(&mut sheet, &view, x.into(), y.into());
+    }
+    image::DynamicImage::from(sheet).to_rgb8().save(to)?;
+    Ok(())
 }
 
 fn report(name: &str, mut times: Vec<f64>) {
@@ -94,7 +131,7 @@ fn speed(photo: &Pixels) -> Result<()> {
     });
     let target = target.create_view(&Default::default());
     let mut print = developer.print(&original);
-    let mut draw = |edit: &Edit, width: f32| {
+    let mut draw = |edit: &Edit, width: f32, gaze: Option<&Gaze>| {
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let height = width * photo.height as f32 / photo.width as f32;
         let left = (screen.0 as f32 - width) / 2.0;
@@ -114,7 +151,13 @@ fn speed(photo: &Pixels) -> Result<()> {
                 })],
                 ..Default::default()
             });
-            developer.draw(&mut pass, &mut print, edit, place);
+            match original.globe.as_ref().zip(gaze) {
+                Some(around) => {
+                    let place = Place::all(screen.0, screen.1);
+                    developer.draw_around(&mut pass, &mut print, edit, around, place);
+                }
+                None => developer.draw(&mut pass, &mut print, edit, place),
+            }
         }
         gpu.queue.submit([encoder.finish()]);
     };
@@ -123,7 +166,7 @@ fn speed(photo: &Pixels) -> Result<()> {
         ("at twice its size", photo.width as f32 * 2.0),
     ] {
         let mut run = |edit: &Edit| {
-            draw(edit, width);
+            draw(edit, width, None);
             wait()?;
             anyhow::Ok(())
         };
@@ -135,10 +178,25 @@ fn speed(photo: &Pixels) -> Result<()> {
         report(&format!("everything changes, {name}"), all);
     }
     let edits: Vec<Edit> = (0..300).map(heavy).collect();
+    if original.globe.is_some() {
+        for (name, start) in [("around", Gaze::default()), ("a planet", Gaze::planet())] {
+            for (what, edit) in [("no edit", None), ("everything changes", Some(&edits))] {
+                let mut gaze = start;
+                let run = |i: usize| {
+                    gaze.move_by(0.02, 0.0);
+                    let edit = edit.map_or_else(Edit::default, |edits| edits[i].clone());
+                    draw(&edit, 0.0, Some(&gaze));
+                    wait()?;
+                    Ok(())
+                };
+                report(&format!("{what}, {name}"), time(300, Box::new(run))?);
+            }
+        }
+    }
     let sent = time(
         300,
         Box::new(|i| {
-            draw(&edits[i], 3024.0);
+            draw(&edits[i], 3024.0, None);
             // Only the part the UI thread does.
             Ok(())
         }),

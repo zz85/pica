@@ -4,6 +4,7 @@
 //!   cargo test --release -p pica --features shot --test window
 
 mod albums;
+mod around;
 mod clouds;
 mod collage;
 mod export;

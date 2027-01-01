@@ -281,6 +281,8 @@ pub fn keys() -> Vec<KeyBinding> {
             "space" CloseSource;
             "enter" CloseSource;
             "l" PlayClip;
+            "o" LookAround;
+            "shift-o" TinyPlanet;
             "left" PreviousPhoto;
             "right" NextPhoto;
         }
@@ -446,6 +448,8 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Zoom Out", ZoomOut),
             MenuItem::action("Actual Size", ActualSize),
             MenuItem::action("Whole Photo", WholePhoto),
+            MenuItem::action("Look Around in a 360° Photo", LookAround),
+            MenuItem::action("360° Photo as a Tiny Planet", TinyPlanet),
             MenuItem::action("Strip of Photos", ToggleStrip),
             MenuItem::separator(),
             MenuItem::action("Show Original", ShowOriginal),

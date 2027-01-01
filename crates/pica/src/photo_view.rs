@@ -175,6 +175,7 @@ impl Pica {
                     .flex()
                     .items_start()
                     .gap(px(8.0))
+                    .children(self.around_marks(cx))
                     .children(self.live_mark(cx))
                     .children(self.stack_mark(cx))
                     .children(self.why_mark(cx)),
@@ -258,6 +259,7 @@ impl Pica {
                 // The cursor depends on what's under it.
                 area.on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
             })
+            .when(self.is_around(), |area| area.cursor(CursorStyle::OpenHand))
             .when(self.video().is_some(), |area| {
                 area.on_mouse_move(cx.listener(|this, event, _, cx| this.point_at_video(event, cx)))
             })
@@ -289,6 +291,14 @@ impl Pica {
             self.start_drag(drag, event.position, cx);
             return;
         }
+        if self.is_around() && event.click_count < 2 {
+            let drag = match event.modifiers.alt {
+                true => Drag::Level(event.position),
+                false => Drag::Around(event.position),
+            };
+            self.start_drag(drag, event.position, cx);
+            return;
+        }
         if event.click_count < 2 {
             self.click_table(event.position, cx);
         }
@@ -309,10 +319,16 @@ impl Pica {
 
     /// Goes from the whole photo to actual pixels, or back.
     pub fn zoom_photo(&mut self, at: Option<gpui::Point<Pixels>>, cx: &mut Context<Self>) {
+        if self.with_gaze(cx, |gaze| gaze.toggle()) {
+            return;
+        }
         self.with_lens(cx, at, |lens, at| lens.toggle(at));
     }
 
     pub fn zoom_photo_by(&mut self, factor: f64, cx: &mut Context<Self>) {
+        if self.with_gaze(cx, |gaze| gaze.zoom_to(factor)) {
+            return;
+        }
         self.with_lens(cx, None, |lens, at| {
             let to = lens.goal() * factor;
             lens.zoom_to(to, at);
@@ -320,6 +336,9 @@ impl Pica {
     }
 
     pub fn show_whole(&mut self, cx: &mut Context<Self>) {
+        if self.with_gaze(cx, |gaze| gaze.land()) {
+            return;
+        }
         self.with_lens(cx, None, |lens, _| lens.show_whole());
     }
 
@@ -424,6 +443,18 @@ impl Pica {
         };
         let held = event.modifiers;
         let zooms = held.platform || held.control;
+        if self.is_around() {
+            if held.shift || (way == Some(Way::Across) && !zooms) {
+                self.move_around(x, if held.shift { y } else { 0.0 }, cx);
+            } else if zooms || way == Some(Way::UpDown) {
+                let factor = (y as f64 * ZOOM).exp();
+                self.with_gaze(cx, |gaze| match notch {
+                    true => gaze.zoom_to(factor),
+                    false => gaze.zoom_by(factor),
+                });
+            }
+            return;
+        }
         let through = !zooms && self.scrolls_through();
         let beside = at.is_some_and(|at| self.is_beside(at));
         if beside && !zooms && !held.shift {
@@ -454,11 +485,14 @@ impl Pica {
     }
 
     fn pinch_photo(&mut self, event: &PinchEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let factor = (1.0 + event.delta as f64).max(0.1);
+        if self.with_gaze(cx, |gaze| gaze.zoom_by(factor)) {
+            return;
+        }
         if self.is_whole() && event.delta < 0.0 {
             self.gesture.squeezed -= event.delta;
         } else {
             self.gesture.squeezed = 0.0;
-            let factor = (1.0 + event.delta as f64).max(0.1);
             self.with_lens(cx, Some(event.position), |lens, at| {
                 lens.zoom_by(factor, at);
             });
@@ -482,7 +516,10 @@ impl Pica {
             (
                 stage.panel.is_on(),
                 viewer.map_or(Compare::No, |v| v.compare),
-                viewer.map_or(1.0, |v| v.lens().scale()),
+                viewer.map_or(String::new(), |v| match v.looking() {
+                    Some(around) => format!("{:.0}°", around.gaze.angle()),
+                    None => format!("{:.0}%", v.lens().scale() * 100.0),
+                }),
                 viewer.is_some_and(|v| v.table.is_some()),
             )
         };
@@ -537,7 +574,7 @@ impl Pica {
                     .w(px(44.0))
                     .text_color(rgb(SECONDARY))
                     .hover(|s| s.text_color(rgb(0xffffff)))
-                    .child(format!("{:.0}%", zoom * 100.0))
+                    .child(zoom)
                     .on_click(cx.listener(|this, _, _, cx| this.zoom_photo(None, cx))),
             )
             .when(!cropping, |bar| {

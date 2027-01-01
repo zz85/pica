@@ -39,7 +39,13 @@ struct Settings {
     lit: f32,               // how much light falls on it
     mirror: f32,            // how much of its height is seen again below it
     steep: f32,             // from 0 to 1, how different its pixels are in size
-    unused: vec2f,
+    globe: u32,             // what it has of everything around the camera: see below
+    behind: f32,            // how far the eye is behind the middle of the globe, up to 1
+    // From the middle of what's seen to its right edge, to the bottom, and ahead.
+    gaze_right: vec3f,
+    gaze_down: vec3f,
+    gaze_ahead: vec3f,
+    glasses: array<vec4f, 2>,   // the middle of each lens, its scale, and how that bends
 }
 
 
@@ -56,12 +62,18 @@ const NEARLY = 0.5;         // `detail` of a photo not much larger than it's sho
 const GRAINS = 1800.0;      // along the longest side
 const FLOOR = 0.22;         // light that a shiny floor throws back
 
+// Kinds of globes.
+const MAP = 1u;             // like a map of the world
+const LENSES = 2u;          // two circles, as two lenses saw it
+const SEAM = 0.05;          // how far to both sides one lens gives way to the other
+
 @group(0) @binding(0) var<uniform> settings: Settings;
 @group(0) @binding(1) var smooth_clamp: sampler;
 @group(0) @binding(2) var original: texture_2d<f32>;
 @group(0) @binding(3) var surroundings: texture_2d<f32>;
 @group(0) @binding(4) var tables: texture_2d<f32>;
 @group(0) @binding(6) var steep_clamp: sampler;
+@group(0) @binding(7) var steep_round: sampler;
 
 fn luma(light: vec3f) -> f32 {
     return dot(light, vec3f(0.2289746, 0.6917385, 0.0792869));
@@ -283,15 +295,90 @@ fn read_steep(at: vec2f, steps: mat2x2f) -> vec3f {
     return mix(read_original(at), steep, settings.steep);
 }
 
+// ---- Looking around ----
+
+// The direction that's seen at a place in the view, in the photo's own terms. The eye is in
+// the middle of a globe or behind it, and looks through a flat window at it.
+fn direction(at: vec2f) -> vec3f {
+    let b = settings.behind;
+    let aside = (2.0 * at.x - 1.0) * settings.gaze_right + (2.0 * at.y - 1.0) * settings.gaze_down;
+    let square = dot(aside, aside) + (1.0 + b) * (1.0 + b);
+    let back = b * (1.0 + b);
+    let far = (back + sqrt(back * back - square * (b * b - 1.0))) / square;
+    return far * aside + (far * (1.0 + b) - b) * settings.gaze_ahead;
+}
+
+// Where that is in the picture. For lenses, `lens` is the one that's asked.
+fn on_picture(way: vec3f, lens: u32) -> vec2f {
+    if settings.globe == MAP {
+        let around = atan2(way.x, way.z) / 6.2831853;
+        return vec2f(0.5 + around, acos(clamp(way.y, -1.0, 1.0)) / 3.1415927);
+    }
+    let glass = settings.glasses[lens];
+    let side = select(1.0, -1.0, lens == 1u);
+    let aside = max(length(way.xy), 1e-6);
+    let angle = atan2(aside, way.z * side);
+    let away = glass.z * (angle + glass.w * angle * angle * angle) / aside;
+    return glass.xy + away * vec2f(0.5 * side * way.y, way.x);
+}
+
+struct Seen {
+    light: vec3f,
+    place: vec2f,           // in the picture
+}
+
+fn look(at: vec2f, lens: u32) -> Seen {
+    let pixel = 1.0 / settings.place.zw;
+    var out: Seen;
+    out.place = on_picture(direction(at), lens);
+    var x = on_picture(direction(at + vec2f(pixel.x, 0.0)), lens) - out.place;
+    var y = on_picture(direction(at + vec2f(0.0, pixel.y)), lens) - out.place;
+    if settings.globe == MAP {
+        // It goes on at the other side.
+        x.x -= round(x.x);
+        y.x -= round(y.x);
+    }
+    out.light = textureSampleGrad(original, steep_round, out.place, x, y).rgb;
+    let size = settings.original;
+    let step = max(length(x * size), length(y * size));
+    let inside = abs(out.place.x - 0.5) * size.x < 0.5 * size.x - 2.0;
+    if step < 1.0 && inside {
+        out.light = mix(read_sharp(out.place), out.light, smoothstep(0.7, 1.0, step));
+    }
+    return out;
+}
+
+fn look_around(at: vec2f) -> Seen {
+    if settings.globe == MAP {
+        return look(at, 0u);
+    }
+    let first = smoothstep(-SEAM, SEAM, direction(at).z);
+    if first >= 1.0 {
+        return look(at, 0u);
+    }
+    var out = look(at, 1u);
+    if first > 0.0 {
+        let other = look(at, 0u);
+        out.light = mix(out.light, other.light, first);
+        if first > 0.5 {
+            out.place = other.place;
+        }
+    }
+    return out;
+}
+
 struct Developed {
     before_curves: vec3f,   // both in tone
     result: vec3f,
 }
 
+fn to_original(at: vec2f) -> vec2f {
+    return settings.origin + at.x * settings.right + at.y * settings.down;
+}
+
 // Develops the pixel at a place in the result, from 0 to 1, which looks like this in
-// the original.
-fn develop(at: vec2f, source: vec3f) -> Developed {
-    let at_original = settings.origin + at.x * settings.right + at.y * settings.down;
+// the original, and is there.
+fn develop(at: vec2f, source: vec3f, at_original: vec2f) -> Developed {
     var light = source;
     if (settings.flags & LIGHT) != 0u {
         light = bend(max(settings.light * light, vec3f(0.0)));
@@ -397,7 +484,12 @@ fn fragment(in: Vertex) -> @location(0) vec4f {
         }
     }
     var source: vec3f;
-    if settings.steep > 0.0 {
+    var place = to_original(at);
+    if settings.globe != 0u {
+        let seen = look_around(at);
+        source = seen.light;
+        place = seen.place;
+    } else if settings.steep > 0.0 {
         source = read_steep(at, mat2x2f(dpdx(in.at), dpdy(in.at)));
     } else {
         source = read_original(at);
@@ -407,10 +499,10 @@ fn fragment(in: Vertex) -> @location(0) vec4f {
         // A little noise hides the steps that stretched tones would have.
         let noise = random(vec3u(vec2u(in.position.xy), 0u));
         let dither = (noise.x + noise.y - 1.0) / 255.0;
-        let tone = develop(at, source).result + dither;
+        let tone = develop(at, source, place).result + dither;
         light = to_light(clamp(tone, vec3f(0.0), vec3f(1.0)));
     }
-    let cover = select(0.0, 1.0, settings.part >= 1.0);
+    let cover = select(select(0.0, 1.0, settings.part >= 1.0), settings.part, settings.globe != 0u);
     return vec4f(light * settings.part * lit, cover) * inside;
 }
 
@@ -435,7 +527,7 @@ fn histogram(@builtin(global_invocation_id) id: vec3u) {
         return;
     }
     let at = (vec2f(id.xy) + 0.5) / settings.place.zw;
-    let developed = develop(at, read_original(at));
+    let developed = develop(at, read_original(at), to_original(at));
     count(developed.result, 0u);
     count(developed.before_curves, 1024u);
 }

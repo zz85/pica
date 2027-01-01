@@ -14,6 +14,7 @@ A fast photo browser and editor for large libraries on a Mac, built with Rust, w
 - **Collect**: albums for trips, special days and the best of each year are suggested, already narrowed down to the good shots
 - **Edit** without touching the original: light, color, curves, film looks, crop, on one photo or hundreds
 - **Watch** videos right where they are, between the photos of that day, and have Live Photos move
+- **Look around** in 360° photos, even those straight from an Insta360, or turn them into a tiny planet
 - **Play** an event, an album, the highlights or what's selected, videos included, with effects that suit each photo
 - **Combine** several photos in one: a mosaic, one large photo with others around it, a grid, or prints on a table
 - **Export** finished photos as new JPEG, HEIC or PNG files, with or without what they say about where they were taken, or copy them for any other app
@@ -99,6 +100,7 @@ Cloud libraries appear in the sidebar with their albums, people, places and favo
 | `Z` | In a photo: actual pixels |
 | On a video | `Space` plays or pauses it, `⌥←` `⌥→` go 5 seconds back or on, `M` turns sound off or on. `Enter` or `Esc` goes back. **Videos** in the sidebar shows only those |
 | `L` | On a Live Photo: have it move. So does **Live** in its corner |
+| `O`, `⇧O` | In a 360° photo: look around, or see it as a tiny planet. Drag to look elsewhere or to turn the planet, and scroll or pinch to zoom. `⌥` with a drag makes it level. `Esc` goes back to the flat photo |
 | Cmd-`C` | Copy photos, with their edits, for any other app |
 | Cmd-`V`, Cmd-Shift-`V` | In Pica: paste the edits of the copied photo on others, or some of them |
 | Cmd-`Z`, Cmd-Shift-`Z` | Undo, redo |

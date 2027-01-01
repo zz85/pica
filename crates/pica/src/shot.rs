@@ -50,8 +50,8 @@ enum Step {
     Click(Point<Pixels>, usize),
     /// `right:x,y`, with the other button.
     RightClick(Point<Pixels>),
-    /// `drag:x,y>x,y`, or `hold:` to not let go.
-    Drag(Point<Pixels>, Point<Pixels>, bool),
+    /// `drag:x,y>x,y`, or `hold:` to not let go. `alt-drag:` holds the option key.
+    Drag(Point<Pixels>, Point<Pixels>, &'static str),
     /// `move:x,y`.
     Move(Point<Pixels>),
     /// `scroll:x,y>right,down`, with two fingers. `shift-scroll:` holds shift, and
@@ -104,9 +104,9 @@ impl Step {
             Some(("page", button)) => Self::Page(button),
             Some(("wait", seconds)) => Self::Wait(seconds.parse()?),
             Some(("now", _)) => Self::Now,
-            Some((how @ ("drag" | "hold"), both)) => {
+            Some((how @ ("drag" | "hold" | "alt-drag"), both)) => {
                 let (from, to) = both.split_once('>').context("a drag is x,y>x,y")?;
-                Self::Drag(at(from)?, at(to)?, how == "drag")
+                Self::Drag(at(from)?, at(to)?, how)
             }
             Some((how @ ("scroll" | "shift-scroll" | "cmd-scroll"), both)) => {
                 let (from, by) = both.split_once('>').context("a scroll is x,y>x,y")?;
@@ -173,9 +173,12 @@ impl Step {
                 });
                 cx.update(|window, cx| window.dispatch_event(down, cx))?;
             }
-            Self::Drag(from, to_here, let_go) => {
+            Self::Drag(from, to_here, how) => {
                 cx.update(|window, cx| window.dispatch_event(to(from, false), cx))?;
-                let mouse = cx.update(|window, _| Mouse::new(window))??;
+                let mut mouse = cx.update(|window, _| Mouse::new(window))??;
+                if how == "alt-drag" {
+                    mouse.held = NSEventModifierFlags::Option;
+                }
                 mouse.send(NSEventType::LeftMouseDown, from, 1)?;
                 // What follows the mouse is there after the next frame.
                 cx.update(frame)?;
@@ -183,7 +186,7 @@ impl Step {
                     let at = from + (to_here - from) * (step as f32 / 10.0);
                     mouse.send(NSEventType::LeftMouseDragged, at, 1)?;
                 }
-                if let_go {
+                if how != "hold" {
                     mouse.send(NSEventType::LeftMouseUp, to_here, 1)?;
                 }
             }
@@ -200,6 +203,8 @@ impl Step {
 struct Mouse {
     window: Retained<NSWindow>,
     height: Pixels,
+    /// Keys.
+    held: NSEventModifierFlags,
     pressed: RefCell<Option<Retained<NSView>>>,
 }
 
@@ -212,6 +217,7 @@ impl Mouse {
         Ok(Self {
             window: native(window)?,
             height: window.viewport_size().height,
+            held: NSEventModifierFlags::empty(),
             pressed: RefCell::default(),
         })
     }
@@ -222,7 +228,7 @@ impl Mouse {
         let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
             kind,
             place,
-            NSEventModifierFlags::empty(),
+            self.held,
             NSProcessInfo::processInfo().systemUptime(),
             self.window.windowNumber(),
             None,

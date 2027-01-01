@@ -269,6 +269,7 @@ impl Stage {
             viewer.opened.go(false);
             viewer.cropping.go(false);
             viewer.lens.show_whole();
+            viewer.leave_around();
         }
     }
 

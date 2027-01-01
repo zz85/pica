@@ -116,6 +116,8 @@ actions!(
         PreviousPhoto,
         ActualSize,
         WholePhoto,
+        LookAround,
+        TinyPlanet,
         ShowOriginal,
         SplitView,
         SideBySide,
@@ -1391,6 +1393,8 @@ impl Pica {
             PreviousPhoto => |this, cx| this.turn_page(-1, cx);
             ActualSize => |this, cx| this.zoom_photo(None, cx);
             WholePhoto => |this, cx| this.show_whole(cx);
+            LookAround => |this, cx| this.look_around(false, cx);
+            TinyPlanet => |this, cx| this.look_around(true, cx);
             ShowOriginal => |this, cx| this.hold_original(true, cx);
             SplitView => |this, cx| this.compare(Compare::Split(0.5), cx);
             SideBySide => |this, cx| this.compare(Compare::SideBySide, cx);

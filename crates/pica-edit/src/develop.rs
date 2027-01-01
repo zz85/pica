@@ -5,6 +5,7 @@ use crate::{
     Affine, Gpu, Pixels,
     base::Base,
     edit::{Edit, Slider},
+    globe::{GLASSES, Gaze, Globe, Kind},
     gpu::{LARGEST, SURFACE, Surface},
     recipe::{Recipe, TABLE},
 };
@@ -57,7 +58,12 @@ pub(crate) struct Settings {
     lit: f32,
     mirror: f32,
     steep: f32,
-    unused: [f32; 2],
+    globe: u32,
+    behind: f32,
+    gaze_right: [f32; 4],
+    gaze_down: [f32; 4],
+    gaze_ahead: [f32; 4],
+    glasses: [[f32; 4]; 2],
 }
 
 impl Settings {
@@ -125,8 +131,39 @@ impl Settings {
             lit: tilt.light,
             mirror: tilt.mirror,
             steep: (STEEP * (back.abs() + slope)).min(1.0),
-            unused: [0.0; 2],
+            globe: 0,
+            behind: 0.0,
+            gaze_right: [0.0; 4],
+            gaze_down: [0.0; 4],
+            gaze_ahead: [0.0; 4],
+            glasses: [[0.0; 4]; 2],
         }
+    }
+
+    /// Looks around in a globe instead. The place is all of what's in view.
+    fn look_around(&mut self, globe: &Globe, gaze: &Gaze) {
+        let [_, _, width, height] = self.place;
+        let nearest = width.min(height) / 2.0;
+        let long = |axis: [f32; 3], pixels: f32| {
+            let [x, y, z] = axis.map(|v| v * pixels / 2.0 / nearest * gaze.reach());
+            [x, y, z, 0.0]
+        };
+        let [right, down, [x, y, z]] = globe.axes(gaze);
+        self.globe = match globe.kind {
+            Kind::Map => 1,
+            Kind::Lenses => 2,
+        };
+        self.behind = gaze.behind();
+        self.gaze_right = long(right, width);
+        self.gaze_down = long(down, height);
+        self.gaze_ahead = [x, y, z, 0.0];
+        self.glasses = GLASSES.map(|glass| {
+            let [x, y] = glass.middle;
+            [x, y, glass.scale, glass.bend]
+        });
+        // In the middle. Both kinds have about as many pixels for each angle.
+        let angle = gaze.reach() / nearest;
+        self.detail = (self.original[0] / std::f32::consts::TAU * angle).log2();
     }
 }
 
@@ -219,6 +256,8 @@ pub struct Original {
     pub height: u32,
     pub(crate) picture: wgpu::TextureView,
     pub(crate) surroundings: wgpu::TextureView,
+    /// If it has everything around the camera.
+    pub globe: Option<Globe>,
 }
 
 /// The picture of an [`Original`] that becomes another one again and again, for videos.
@@ -242,6 +281,8 @@ pub struct Developer {
     pub(crate) sampler: wgpu::Sampler,
     /// For photos that are turned in space.
     steep_sampler: wgpu::Sampler,
+    /// For those that go on at the other side.
+    round_sampler: wgpu::Sampler,
     pub(crate) format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
     shrinker: TextureBlitter,
@@ -297,8 +338,9 @@ impl Developer {
         let device = &gpu.device;
         let shader = device.create_shader_module(wgpu::include_wgsl!("develop.wgsl"));
         let pipeline = covering(device, "develop", &shader, format);
-        let sampler = |anisotropy_clamp: u16| {
+        let sampler = |anisotropy_clamp: u16, address_mode_u: wgpu::AddressMode| {
             device.create_sampler(&wgpu::SamplerDescriptor {
+                address_mode_u,
                 mag_filter: wgpu::FilterMode::Linear,
                 min_filter: wgpu::FilterMode::Linear,
                 mipmap_filter: wgpu::MipmapFilterMode::Linear,
@@ -309,8 +351,9 @@ impl Developer {
         Self {
             gpu: gpu.clone(),
             shader,
-            sampler: sampler(1),
-            steep_sampler: sampler(16),
+            sampler: sampler(1, wgpu::AddressMode::ClampToEdge),
+            steep_sampler: sampler(16, wgpu::AddressMode::ClampToEdge),
+            round_sampler: sampler(16, wgpu::AddressMode::Repeat),
             format,
             pipeline,
             shrinker: shrinker(device, FORMAT),
@@ -349,6 +392,7 @@ impl Developer {
             height,
             picture: picture.create_view(&Default::default()),
             surroundings: surroundings.create_view(&Default::default()),
+            globe: Globe::of(pixels),
         })
     }
 
@@ -372,6 +416,7 @@ impl Developer {
             height: size.1,
             picture: picture.create_view(&Default::default()),
             surroundings: photo.map_or_else(none, |photo| photo.surroundings.clone()),
+            globe: None,
         };
         let moving = Moving {
             picture,
@@ -531,6 +576,7 @@ impl Developer {
             counts.map(|counts| counts.as_entire_binding()),
             // Nothing is counted while it's turned.
             (counts.is_none()).then_some(wgpu::BindingResource::Sampler(&self.steep_sampler)),
+            (counts.is_none()).then_some(wgpu::BindingResource::Sampler(&self.round_sampler)),
         ];
         let entries: Vec<_> = (0..)
             .zip(resources)
@@ -570,9 +616,35 @@ impl Developer {
         let original = print.original;
         let recipe = print.update(&self.gpu.queue, edit);
         let settings = Settings::new(original, area, recipe, place);
+        self.draw_with(pass, print, &settings);
+    }
+
+    /// Draws what somebody sees who looks around in a photo, whatever its frame is. It
+    /// covers as much as `place.part` says.
+    pub fn draw_around(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        print: &mut Print,
+        edit: &Edit,
+        (globe, gaze): (&Globe, &Gaze),
+        place: Place,
+    ) {
+        let original = print.original;
+        let all = Affine {
+            right: [1.0, 0.0],
+            down: [0.0, 1.0],
+            origin: [0.0; 2],
+        };
+        let recipe = print.update(&self.gpu.queue, edit);
+        let mut settings = Settings::new(original, all, recipe, place);
+        settings.look_around(globe, gaze);
+        self.draw_with(pass, print, &settings);
+    }
+
+    fn draw_with(&self, pass: &mut wgpu::RenderPass, print: &Print, settings: &Settings) {
         self.gpu
             .queue
-            .write_buffer(&print.settings, 0, bytemuck::bytes_of(&settings));
+            .write_buffer(&print.settings, 0, bytemuck::bytes_of(settings));
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &print.bind, &[]);
         pass.draw(0..4, 0..1);

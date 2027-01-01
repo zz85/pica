@@ -38,8 +38,9 @@ const PREVIEWED: [&str; 3] = ["heic", "heif", "hif"];
 const RAW: [&str; 10] = [
     "dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2", "pef", "srw",
 ];
-const OTHER: [&str; 10] = [
-    "jpg", "jpeg", "jpe", "png", "tif", "tiff", "webp", "gif", "avif", "bmp",
+/// The last is what an Insta360 calls its JPEGs.
+const OTHER: [&str; 11] = [
+    "jpg", "jpeg", "jpe", "png", "tif", "tiff", "webp", "gif", "avif", "bmp", "insp",
 ];
 const VIDEO: [&str; 8] = ["mov", "mp4", "m4v", "qt", "3gp", "avi", "mts", "m2ts"];
 

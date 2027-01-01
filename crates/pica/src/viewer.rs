@@ -1,6 +1,7 @@
 //! One photo, large: where it is on screen, and drawing it there.
 
 use crate::{
+    around::Around,
     crop::CropView,
     motion::Glide,
     pictures::{Detail, Picture, Pictures, Want},
@@ -46,6 +47,8 @@ pub struct Viewer {
     pub opened: Glide,
     /// From the normal view to all of the photo with a crop on it.
     pub cropping: Glide,
+    /// Somebody looks around in the photo.
+    pub around: Option<Around>,
     /// The overview, while a photo is only partly in view.
     map: Glide,
     /// What's on screen. The photo before, until this one is there.
@@ -66,6 +69,7 @@ impl Viewer {
             lens: Lens::new((1.0, 1.0), 0.0, (1, 1)),
             opened,
             cropping: Glide::new(0.18),
+            around: None,
             map: Glide::new(0.18),
             drawn: None,
             waited: 0.0,
@@ -106,7 +110,7 @@ impl Viewer {
         let start = ready || self.waited > PATIENCE || !self.opened.is_on();
         let opening = !start || self.opened.tick(seconds);
         let cropping = self.cropping.tick(seconds);
-        let moving = self.lens.tick(seconds);
+        let moving = self.lens.tick(seconds) | self.tick_around(seconds, pictures, room);
         self.map.go(self.needs_map());
         moving | self.map.tick(seconds) | opening | cropping | laid
     }
@@ -114,12 +118,13 @@ impl Viewer {
     fn needs_map(&self) -> bool {
         let [.., width, height] = self.lens.seen();
         let partly = !self.lens.is_whole() && width.min(height) < 0.98;
-        partly && self.table.is_none() && self.opened.is_on() && !self.cropping.is_on()
+        let flat = self.table.is_none() && self.around.is_none();
+        partly && flat && self.opened.is_on() && !self.cropping.is_on()
     }
 
     /// Where the overview is, and the part of it that's in view.
     pub fn map(&self, room: &Room) -> Option<(Area, Area)> {
-        if self.map.is_off() {
+        if self.map.is_off() || self.around.is_some() {
             return None;
         }
         let [.., width, height] = self.lens.place();
@@ -167,7 +172,7 @@ impl Viewer {
     /// Whether a place in the window is on the photo, and not beside it. Several
     /// that are compared have nothing beside them.
     pub fn is_on(&self, (x, y): (f64, f64), view: Area) -> bool {
-        if self.table.is_some() {
+        if self.table.is_some() || self.around.is_some() {
             return true;
         }
         let own = self.own(view);
@@ -205,8 +210,10 @@ impl Viewer {
         let mut wants = vec![(self.photo, Detail::Thumb), (self.photo, Detail::Screen)];
         if let Some(picture) = pictures.get(self.photo) {
             let longest = picture.full.0.max(picture.full.1) as f64;
+            let around = self.around.as_ref();
+            let scale = around.map_or(self.lens.scale(), |around| around.scale(longest));
             // Also when a small crop fills the screen.
-            if picture.longest as f64 * 1.05 < longest * self.lens.scale().min(1.0) {
+            if picture.longest as f64 * 1.05 < longest * scale.min(1.0) {
                 wants.push((self.photo, Detail::Full));
             }
         }
@@ -243,7 +250,11 @@ impl Viewer {
         cell: Area,
         room: &Room,
     ) {
-        self.draw_photo(pass, developer, pictures, cell, room);
+        let inside = self.around.as_ref().is_some_and(Around::is_all);
+        if !inside || self.opened.value() < 1.0 {
+            self.draw_photo(pass, developer, pictures, cell, room);
+        }
+        self.draw_around(pass, developer, pictures, room);
         if let Some((map, _)) = self.map(room)
             && let Some((photo, edit)) = &self.drawn
             && let Some(picture) = pictures.get(*photo)
@@ -252,6 +263,32 @@ impl Viewer {
             let original = (self.compare == Compare::Original).then(|| edit.unedited());
             let edit = original.as_ref().unwrap_or(edit);
             developer.draw(pass, &mut picture.map, edit, onto(map, room.size));
+        }
+    }
+
+    /// Draws what somebody sees who looks around in the photo, over the photo itself.
+    fn draw_around(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        developer: &Developer,
+        pictures: &mut Pictures,
+        room: &Room,
+    ) {
+        if let Some(around) = &self.around
+            && let Some((photo, edit)) = &self.drawn
+            && around.photo == *photo
+            && let Some(picture) = pictures.get(*photo)
+            && scissor(pass, room.photo, room.size)
+        {
+            let original = (self.compare == Compare::Original).then(|| edit.unedited());
+            let edit = original.as_ref().unwrap_or(edit);
+            let place = Place {
+                part: around.opened.value() * self.opened.value(),
+                ..onto(room.photo, room.size)
+            };
+            // There's no overview now that would need this one.
+            let print = &mut picture.map;
+            developer.draw_around(pass, print, edit, (&around.globe, &around.gaze), place);
         }
     }
 

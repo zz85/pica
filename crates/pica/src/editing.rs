@@ -1055,6 +1055,8 @@ impl Pica {
             self.finish_cropping(false, cx);
         } else if self.is_comparing() {
             self.compare_photos(cx);
+        } else if self.is_around() {
+            self.leave_around(cx);
         } else if self.current().is_some() {
             // If the panel came with the photo, it leaves with it.
             let panel = self.stage.borrow().panel.is_on();

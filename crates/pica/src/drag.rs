@@ -44,6 +44,9 @@ pub enum Drag {
         start: Point<Pixels>,
     },
     Pan(Point<Pixels>),
+    /// What's seen by somebody who looks around in a photo, or what's level there.
+    Around(Point<Pixels>),
+    Level(Point<Pixels>),
     /// What's seen of a photo, on its overview. Says how far the middle of that is
     /// from the mouse.
     Map(f64, f64),
@@ -184,6 +187,14 @@ impl Pica {
                 self.drag = Some(Drag::Pan(at));
                 let by = at - last;
                 self.move_photo(by.x.into(), by.y.into(), cx);
+            }
+            Some(Drag::Around(last)) => {
+                self.drag = Some(Drag::Around(at));
+                self.drag_around(last, at, cx);
+            }
+            Some(Drag::Level(last)) => {
+                self.drag = Some(Drag::Level(at));
+                self.level_around(last, at, cx);
             }
             Some(Drag::Map(x, y)) => {
                 let (to, map) = {

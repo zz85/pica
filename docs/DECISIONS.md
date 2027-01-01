@@ -1532,6 +1532,31 @@ The files are made in the folder `copied` in the library, in the background, and
 - (-) To macOS, each version is another app, so it asks again about the Keychain and some folders. A signature from Apple would end that
 - (-) Copies of 0.2.0 and before don't have it, and need the script once more
 
+## [Feature] Looking around in 360° photos
+
+**Date**: 2027-01-01
+**Status**: Decided, working. Photos of one kind of Insta360 were tried, and stitched ones of several cameras
+**Context**: Cameras with two lenses take everything around them. Stitched, that's a map of the world: twice as wide as high. What comes straight from an Insta360 (`.insp`) are two circles on their side, which nobody can make sense of. Both were only shown flat.
+**Decision**: **Look Around** (`O`) shows such a photo from the inside, and **Tiny Planet** (`⇧O`) from far above. Both are in the corner of every photo that can do it. Dragging looks elsewhere or turns the planet, scrolling and pinching zoom, and `Esc` goes back to the flat photo.
+- **It's one projection**, and a flight from one to the other. The eye is in the middle of a globe for a close look, where straight lines stay straight. The more is in view, the further it moves back, until shapes stay true in every direction. A planet is that, looking down.
+- **The same shader** draws it, so all edits are on it, and the GPU goes from the raw circles to the screen in one step. Nothing is stitched beforehand or kept on the disk.
+- **Photos are recognized by what they look like**, because pictures from a cloud library say nothing about the camera. Two circles with black around them, or a left edge that goes on at the right one and isn't plain. Only what's exactly twice as wide as high is looked at.
+- **The lenses were measured** on photos of things far away that both of them saw: the middle of each, and how an angle becomes a distance from there. One lens gives way to the other within 3° to both sides.
+- **What's up is found in the picture**, for raw ones. Trees and houses point at the sky, the horizon lies across that, and the sky is brighter, bluer and plainer than the ground. Stitched ones are taken as they are. `⌥` with a drag turns the world by hand if that went wrong.
+- Going on to the next photo stays inside if that's one, too.
+**Measured**: 1.4 ms for each frame on the screen of a 14" MacBook Pro, and 2.9 ms at most with every edit at once. Looking for what's up takes 35 ms while a raw photo is loaded, and nothing for others. Of the pictures with about that shape that a real library had thumbnails of, all 360° ones were recognized, and none of the others, which were mostly screenshots. What was up was right in all raw ones, after one of them had led to a slight preference for cameras that aren't held sideways.
+**Alternatives Considered**:
+- To stitch them once and keep that: another picture of 16 million pixels for each, resampled twice, and the same math
+- The numbers that the camera leaves at the end of an `.insp` file, about its lenses and about what was down: better than measuring and guessing, but pictures from the cloud don't have them, and there was no file to try it with. The next step
+- To look around at once when such a photo is opened: scrolling through photos would end there
+- To find what's up in stitched ones as well: right for only about half of them, and most are level already
+**Consequences**:
+- (+) Photos from these cameras can be seen without the maker's app
+- (-) Things within an arm's length show twice where the lenses meet
+- (-) Every camera is a bit different, so the seam of another one may be off by a few pixels
+- (-) What was turned by hand is forgotten when the photo is closed
+- (-) Thumbnails and exported files still are the flat photo, and 360° videos are flat as well
+
 ## [Technical] Everything is a command
 
 **Date**: 2026-12-28

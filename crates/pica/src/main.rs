@@ -18,6 +18,7 @@
 
 mod advice;
 mod albums;
+mod around;
 mod browse;
 mod clean;
 mod clipboard;
