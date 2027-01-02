@@ -128,14 +128,19 @@ impl Rows {
         self.rows.len() - 1
     }
 
+    /// Space between photos.
+    pub fn gap(&self) -> f64 {
+        self.gap
+    }
+
     /// The row a photo is in.
-    fn row_of(&self, index: u32) -> usize {
+    pub fn row_of(&self, index: u32) -> usize {
         let after = self.rows[..self.count()].partition_point(|row| row.first <= index);
         after.saturating_sub(1)
     }
 
     /// The last row that starts above a point.
-    fn row_at(&self, y: f64) -> usize {
+    pub fn row_at(&self, y: f64) -> usize {
         let after = self.rows[..self.count()].partition_point(|row| row.y <= y);
         after.saturating_sub(1)
     }

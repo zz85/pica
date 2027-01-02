@@ -310,6 +310,8 @@ pub struct Told {
     pub taken: Option<i64>,
     /// How long it is, if it's a video. Zero if that's not known.
     pub seconds: Option<f64>,
+    /// How wide it is for its height, as it's seen with its edit. Zero if that's not known.
+    pub shape: f32,
 }
 
 /// Nobody knows where it was.
@@ -1599,9 +1601,12 @@ impl Library {
         let shared = self.shared.clone();
         move |photo| {
             let edit = shared.edit(photo).as_deref().cloned();
+            let edit = edit.unwrap_or_default();
             let columns = shared.columns.read().unwrap();
+            let own = columns.shapes.get(photo as usize).copied();
             Told {
-                edit: edit.unwrap_or_default(),
+                shape: framed(&edit, own.unwrap_or(0.0)),
+                edit,
                 taken: columns.taken.get(photo as usize).copied(),
                 seconds: columns.videos.get(&photo).map(|seconds| *seconds as f64),
             }

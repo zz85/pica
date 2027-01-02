@@ -220,6 +220,7 @@ actions!(
         Faster,
         Shuffle,
         ToggleDepth,
+        ShowWall,
         ToggleMusic,
         ChooseMusic,
         FullScreen,
@@ -1392,6 +1393,7 @@ impl Pica {
         );
         let root = on!(root,
             Open => |this, cx| match this.is_showing() {
+                true if this.is_far() => this.with_show(cx, |show| show.enter()),
                 true => this.stop_show(true, cx),
                 false => this.enter_photo(cx),
             };
@@ -1401,10 +1403,17 @@ impl Pica {
             PauseShow => |this, cx| this.pause_show(cx);
             NextEffect => |this, cx| this.turn_effect(1, cx);
             PreviousEffect => |this, cx| this.turn_effect(-1, cx);
-            Slower => |this, cx| this.change_pace(true, cx);
-            Faster => |this, cx| this.change_pace(false, cx);
+            Slower => |this, cx| match this.is_far() {
+                true => this.step_on_wall((0, -1), cx),
+                false => this.change_pace(true, cx),
+            };
+            Faster => |this, cx| match this.is_far() {
+                true => this.step_on_wall((0, 1), cx),
+                false => this.change_pace(false, cx),
+            };
             Shuffle => |this, cx| this.shuffle(cx);
             ToggleDepth => |this, cx| this.toggle_depth(cx);
+            ShowWall => |this, cx| this.show_wall(cx);
             ToggleMusic => |this, cx| this.toggle_music(cx);
             ChooseMusic => |this, cx| this.choose_music(cx);
             FullScreen => |this, cx| this.toggle_full(cx);

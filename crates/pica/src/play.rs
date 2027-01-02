@@ -12,8 +12,8 @@ use crate::{
 };
 use gpui::{
     AppContext as _, Bounds, Canvas, Context, Div, FontWeight, IntoElement, MouseButton,
-    PathBuilder, Pixels, Point, SharedString, Stateful, Task, Window, canvas, div, fill, point,
-    prelude::*, px, rgb, rgba, size,
+    PathBuilder, Pixels, Point, ScrollEvent, SharedString, Stateful, Task, Window, canvas, div,
+    fill, point, prelude::*, px, rgb, rgba, size,
 };
 use pica_edit::Depth;
 use pica_library::{Flag, HAS_VIDEOS, Model, Part, Readiness, Show};
@@ -211,6 +211,33 @@ impl Pica {
         self.choose_slides(cx, |choice| choice.shuffled = !choice.shuffled);
     }
 
+    /// Whether all photos of a slideshow are seen on their wall, from afar.
+    pub fn is_far(&self) -> bool {
+        let stage = self.stage.borrow();
+        let show = stage.show.as_ref();
+        show.is_some_and(|show| show.has_screen() && show.is_far())
+    }
+
+    /// Steps back from the wall with all photos, or goes on. Other effects make way for it.
+    pub fn show_wall(&mut self, cx: &mut Context<Self>) {
+        if !self.is_showing() {
+            // It begins like that.
+            self.choose_effect(Effect::Wall, cx);
+            return self.prepare_to_play(false, cx);
+        }
+        if self.is_far() {
+            return self.with_show(cx, |show| show.come_back(false));
+        }
+        if self.choice().effect != Effect::Wall {
+            self.choose_effect(Effect::Wall, cx);
+        }
+        self.with_show(cx, Slides::stand_back);
+    }
+
+    pub fn step_on_wall(&mut self, way: (i32, i32), cx: &mut Context<Self>) {
+        self.with_show(cx, |show| show.step(way));
+    }
+
     pub fn pause_show(&mut self, cx: &mut Context<Self>) {
         self.with_show(cx, |show| show.play(!show.is_playing()));
     }
@@ -403,7 +430,8 @@ impl Pica {
             let stage = self.stage.borrow();
             let show = stage.show.as_ref();
             show.map(|show| {
-                let bare = show.phase == Phase::Playing && !show.controls.is_on();
+                let shown = show.controls.is_on() || show.is_far();
+                let bare = show.phase == Phase::Playing && !shown;
                 (show.phase, show.is_playing(), show.is_hopeless(), bare)
             })
         }) else {
@@ -607,9 +635,14 @@ impl Pica {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
                     this.focus.focus(window, cx);
-                    this.pause_show(cx);
+                    this.with_show(cx, Slides::click);
                 }),
             )
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                let down = f32::from(event.delta.pixel_delta(px(24.0)).y);
+                let by = -down / f32::from(window.viewport_size().height);
+                this.with_show(cx, |show| show.scroll(by.into()));
+            }))
             .children(self.saying().map(|words| {
                 let above_controls = div().absolute().left_0().right_0().bottom(px(110.0));
                 above_controls.child(words)

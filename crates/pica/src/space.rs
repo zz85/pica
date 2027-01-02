@@ -9,7 +9,7 @@ use pica_grid::Area;
 use std::f64::consts::{PI, TAU};
 
 /// How far the eye is from the screen, in widths of the screen.
-const EYE: f64 = 1.6;
+pub const EYE: f64 = 1.6;
 /// The part of the screen that a photo standing in a row can take.
 const STANDS: (f64, f64) = (0.52, 0.64);
 /// Where the floor below them is.

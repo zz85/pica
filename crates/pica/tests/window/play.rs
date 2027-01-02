@@ -170,6 +170,49 @@ fn photos_stand_in_a_row_until_another_effect_is_chosen() {
 }
 
 #[test]
+fn a_wall_of_photos_is_seen_from_afar() {
+    let desk = Desk::new("play-wall");
+    let stars = |desk: &Desk| -> Vec<u8> { desk.marks().iter().map(|mark| mark.0).collect() };
+    // Two rows of two: 1 and 2 March, and below them 4 and 3 March.
+    let places = [(400, 230), (1040, 230), (1040, 670), (400, 670)];
+    let blue = |color: [u8; 3]| color[2] > 100 && color[0].max(color[1]) < 60;
+    let afar = desk.after("cmd-enter space w");
+    let of = |picture: &RgbaImage| {
+        let there = |x: u32, y: u32| blue(at(picture, (x, y)));
+        // Each of them is blue at its top left.
+        let row = |y| {
+            (1..1440)
+                .filter(|x| there(*x, y) && !there(x - 1, y))
+                .count()
+        };
+        [row(130), row(550)]
+    };
+    assert_eq!(of(&afar), [2, 2]);
+    // The controls are only there for who looks for them.
+    let bar = |picture: &RgbaImage| near(at(picture, (480, 799)), [26; 3]);
+    assert!(!bar(&afar) && !bar(&desk.after("cmd-enter space w move:700,300")));
+    assert!(bar(&desk.after("cmd-enter space w move:700,860")));
+
+    // With the keys, one to the right and one down. What's up then gets the stars.
+    desk.after("cmd-enter space w right down enter 4");
+    assert_eq!(stars(&desk), [0, 4, 0, 0]);
+    // With the mouse, and the wall leans when it comes.
+    for (place, (x, y)) in places.into_iter().enumerate() {
+        let star = place + 1;
+        desk.after(&format!(
+            "cmd-enter space click:720,450 click:{x},{y} {star}"
+        ));
+    }
+    assert_eq!(stars(&desk), [4, 3, 2, 1]);
+    // Escape goes back to the photo first, and only then out of the show.
+    let up = desk.after("cmd-enter space w right escape 5");
+    assert!(of(&up) != [2, 2] && blue(at(&up, (300, 200))));
+    assert_eq!(stars(&desk), [4, 3, 2, 5]);
+    let out = desk.after("cmd-enter space w escape escape");
+    assert!(near(at(&out, (800, 600)), [26; 3]));
+}
+
+#[test]
 fn a_change_of_all_the_screen_is_chosen_by_what_it_is_like() {
     let desk = Desk::new("play-mix");
     // The middle of a photo, and what's to both sides of it.

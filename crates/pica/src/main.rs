@@ -82,6 +82,7 @@ mod update;
 mod upscale;
 mod viewer;
 mod views;
+mod wall;
 mod watch;
 mod webpage;
 mod why;

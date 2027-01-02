@@ -1821,6 +1821,28 @@ And 60 photos in four versions each, two of them blurred or dark: the 60 groups 
 - (-) Hair, fences and glass aren't cut out well. They move with what's behind them, or the other way round
 - (-) Each photo needs 40 MB more on the graphics card while it's up
 
+## [Feature] All photos of a slideshow on a wall
+
+**Date**: 2027-01-02
+**Status**: Decided
+**Context**: The user wants to see photos in a grid that opens them, and walls that lean with the mouse, as in Airtight's TiltViewer.
+**Decision**:
+- **Photo Wall** is an effect like others. All photos hang on one wall, in rows that are as wide as each other, from the same layout as the gallery. A camera goes from one to the next: it steps back until both are seen, leans to where it goes, and comes in again. The others get little light while one is up.
+- **Every other row goes to the left**, so that the next photo is always beside the last. Otherwise, the camera would have to go back along the whole row each time.
+- **From afar** (`W`, or a click on the photo), some 30 of them are seen. The wall leans with the mouse, the photo below it stands out, and a click goes there. Arrows and `Enter` do the same, scrolling goes up and down, and `Esc` goes back. The show pauses for it. The controls only come if the mouse is at the bottom, or they'd hide photos.
+- **The wall is as wide as what's seen of it from afar**, and gets higher with more photos. So there's only one way to scroll.
+- **A new way begins before the last one ends**, without a jerk: each is a mix of where the camera would be otherwise, and where it goes.
+- **A show begins with all of it**, also in saved videos.
+**Alternatives Considered**:
+- Squares, as in TiltViewer: crops most photos, and then shows something else when they open
+- Going all the way from the last photo back to the first: with hundreds of photos, nobody can follow that. What's further than two and a half screens comes out of the dark
+- A page of photos at a time: the camera couldn't go to the next page
+**Consequences**:
+- (+) 1.0 ms for a frame, 2.1 ms the 99th percentile and 3.3 ms the worst, at 2880 × 1800 on an M4 Pro. From afar: 0.7, 2.4 and 4.7 ms
+- (-) From afar, photos are thumbnails of 512 pixels, which a large screen could show a little sharper
+- (-) Photos on a wall have no depth, as it turns
+- (-) A wall has 10,000 photos at most. After that comes another one
+
 ## [Technical] Everything is a command
 
 **Date**: 2026-12-28

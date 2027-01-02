@@ -325,6 +325,10 @@ impl Pica {
 
     /// Goes to the next photo, or back.
     pub fn turn_page(&mut self, by: i64, cx: &mut Context<Self>) {
+        if self.is_far() {
+            self.step_on_wall((by.signum() as i32, 0), cx);
+            return;
+        }
         if self.slide().is_some() {
             self.with_show(cx, |show| show.go(by as isize));
             return;
@@ -1036,7 +1040,9 @@ impl Pica {
     /// Goes back one step: out of whatever was started last.
     pub fn back(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.drag = None::<Drag>;
-        if self.is_showing() && self.dialog.is_none() {
+        if self.is_far() && self.dialog.is_none() {
+            self.with_show(cx, |show| show.come_back(false));
+        } else if self.is_showing() && self.dialog.is_none() {
             self.stop_show(false, cx);
         } else if self.is_making() && self.dialog.is_none() {
             if self.editing.typing.is_some() {
