@@ -1664,8 +1664,12 @@ impl Slides {
     /// Otherwise [`wait`](Self::wait) says when.
     /// `screen` is where photos can be.
     pub fn tick(&mut self, seconds: f64, pictures: &mut Pictures, screen: Area) -> bool {
-        // Something in motion doesn't jump. But in between, all time counts.
-        let seconds = if self.moving {
+        // Something in motion doesn't jump. But in between, all time counts, and a video
+        // doesn't wait for a frame that takes long.
+        let plays = self.playing
+            && self.change.is_none()
+            && self.scene.last().is_some_and(|s| s.film.is_some());
+        let seconds = if self.moving && !plays {
             seconds.min(0.1)
         } else {
             seconds
@@ -2803,6 +2807,27 @@ mod tests {
         assert!((stayed - 2.0).abs() < 0.06, "{stayed}");
         let stayed = wait_for(&mut room, 2);
         assert!((stayed - 9.0).abs() < 0.06, "{stayed}");
+    }
+
+    #[test]
+    fn videos_keep_their_pace_where_frames_take_long() {
+        let mut room = Room::new(vec![34, 2], 0, choice(Effect::KenBurns));
+        room.pictures.light(34);
+        wait_for(&mut room, 34);
+        room.pass(1.5);
+        let before = room.show.films()[0].at;
+        for _ in 0..4 {
+            room.show.tick(0.3, &mut room.pictures, screen());
+        }
+        let passed = room.show.films()[0].at - before;
+        assert!((passed - 1.2).abs() < 0.01, "{passed}");
+        // A change doesn't jump, and neither do photos.
+        wait_for(&mut room, 2);
+        let age = |room: &Room| room.show.scene.last().unwrap().age;
+        let before = age(&room);
+        room.show.tick(0.3, &mut room.pictures, screen());
+        let passed = age(&room) - before;
+        assert!((passed - 0.1).abs() < 0.01, "{passed}");
     }
 
     #[test]
