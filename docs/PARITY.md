@@ -15,7 +15,7 @@ In the order they're worked on:
 | Amazon Photos | missing | missing | the sign-in of Amazon's app | Somebody has to look at where Amazon's app for Windows keeps it. There's none for Linux |
 | Upscaling on the graphics card | processor | processor | Core ML | DirectML on Windows |
 | HEIC as a format to export | missing | missing | ImageIO | An encoder that isn't under the GPL |
-| The mouse goes away in slideshows | missing | missing | `NSCursor` | GPUI or the system's own call |
+| The mouse goes away in slideshows | there, but nobody has seen it yet | missing | `NSCursor` | GPUI only hides it while somebody types. X11 and Wayland each have their own way |
 | Colors beyond sRGB | missing | missing | Display P3 | The screen's profile, and a surface with more bits |
 
 **Tests**: those of the core pass on Windows, and nearly all on Linux. Some of those with a window still fail there, mostly because they click where a Mac has its buttons. One may be more than that: a slideshow that's paused before its first photo is there stays black.

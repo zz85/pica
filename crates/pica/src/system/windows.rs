@@ -1,11 +1,12 @@
 //! Windows, through its own functions.
 
 pub use super::other::{
-    COMPUTER, DRAWS_UNSEEN, HAS_MENU_BAR, OWN_TITLE, TOOLS, fill_screen, hide_mouse, key, library,
-    notch, pictures, with_keys,
+    COMPUTER, DRAWS_UNSEEN, HAS_MENU_BAR, OWN_TITLE, TOOLS, fill_screen, key, library, notch,
+    pictures, with_keys,
 };
 use gpui::WindowBackgroundAppearance;
 use std::cell::Cell;
+use windows::Win32::UI::WindowsAndMessaging::SetCursor;
 use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
 use windows_sys::Win32::System::Power::{
     ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState,
@@ -23,6 +24,12 @@ pub const SAFE: &str = "Windows' Credential Manager";
 pub fn join_console() {
     // SAFETY: it only takes that number.
     unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
+/// Hides the mouse until it moves, because then GPUI gives it a shape again.
+pub fn hide_mouse() {
+    // SAFETY: it's the thread with the window, and there's none to give back.
+    unsafe { SetCursor(None) };
 }
 
 thread_local! {

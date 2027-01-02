@@ -58,9 +58,6 @@ thread_local! {
     static FILLED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// GPUI only does that by itself, while somebody types. So it stays.
-pub fn hide_mouse() {}
-
 /// Covers the whole screen, or no longer.
 pub fn fill_screen(window: &Window, full: bool) {
     if window.is_fullscreen() != full && (full || FILLED.get()) {

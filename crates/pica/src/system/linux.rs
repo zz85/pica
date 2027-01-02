@@ -1,8 +1,8 @@
 //! Linux, through what all desktops have in common.
 
 pub use super::other::{
-    COMPUTER, DRAWS_UNSEEN, HAS_MENU_BAR, OWN_TITLE, TOOLS, fill_screen, hide_mouse, key, library,
-    notch, pictures, with_keys,
+    COMPUTER, DRAWS_UNSEEN, HAS_MENU_BAR, OWN_TITLE, TOOLS, fill_screen, key, library, notch,
+    pictures, with_keys,
 };
 use gpui::WindowBackgroundAppearance;
 use std::{
@@ -10,6 +10,9 @@ use std::{
     thread,
 };
 use zbus::Connection;
+
+/// GPUI only does that by itself, while somebody types. So it stays.
+pub fn hide_mouse() {}
 
 /// Photos are in the same picture as what GPUI draws.
 pub const BACKGROUND: WindowBackgroundAppearance = WindowBackgroundAppearance::Opaque;
