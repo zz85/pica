@@ -15,6 +15,7 @@ mod histogram;
 pub mod history;
 mod lens;
 pub mod looks;
+mod mix;
 pub mod paper;
 mod recipe;
 
@@ -26,6 +27,7 @@ pub use globe::{Gaze, Globe, Kind};
 pub use gpu::{Gpu, LARGEST, Surface};
 pub use histogram::{Histogram, Histogrammer};
 pub use lens::Lens;
+pub use mix::{Backdrop, Mix, Mixed, Plates};
 pub use recipe::BAND_HUES;
 
 /// A decoded picture: upright, in Display P3, four bytes per pixel.

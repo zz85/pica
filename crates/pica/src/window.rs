@@ -215,6 +215,7 @@ actions!(
         SkipOn,
         ToggleSound,
         NextEffect,
+        PreviousEffect,
         Slower,
         Faster,
         Shuffle,
@@ -1397,7 +1398,8 @@ impl Pica {
             SaveShow => |this, cx| this.plan_movie(cx);
             Quit => |this, cx| this.quit(cx);
             PauseShow => |this, cx| this.pause_show(cx);
-            NextEffect => |this, cx| this.next_effect(cx);
+            NextEffect => |this, cx| this.turn_effect(1, cx);
+            PreviousEffect => |this, cx| this.turn_effect(-1, cx);
             Slower => |this, cx| this.change_pace(true, cx);
             Faster => |this, cx| this.change_pace(false, cx);
             Shuffle => |this, cx| this.shuffle(cx);

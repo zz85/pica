@@ -123,6 +123,9 @@ pub fn make(order: Order, supply: Supply, talk: &Talk, tell: &dyn Fn()) -> Resul
     let format = wgpu::TextureFormat::Bgra8UnormSrgb;
     let developer = Arc::new(Developer::new(&Gpu::new()?, format));
     let canvas = developer.canvas(size)?;
+    for mix in order.choice.effect.mixes() {
+        developer.warm(mix);
+    }
     // That can take seconds while the Mac is busy, and if the app is quit meanwhile,
     // there's no file yet that would be left behind.
     if talk.is_stopped() {
@@ -172,6 +175,7 @@ pub fn make(order: Order, supply: Supply, talk: &Talk, tell: &dyn Fn()) -> Resul
             video.hear(&samples);
         }
         if fresh || moves || moved {
+            show.prepare(&developer, &mut pictures);
             let draw = |pass: &mut wgpu::RenderPass| {
                 show.draw(pass, &developer, &mut pictures, size);
             };
@@ -355,7 +359,7 @@ fn wait(
 mod tests {
     use super::*;
     use crate::slides::{Effect, length};
-    use pica_edit::Pixels;
+    use pica_edit::{Mix, Pixels};
     use pica_library::watch::{Watch, describe, film, listen, tone};
     use std::{path::Path, sync::atomic::AtomicU32};
 
@@ -438,7 +442,8 @@ mod tests {
 
     #[test]
     fn every_photo_has_its_time() {
-        for effect in [Effect::Cut, Effect::Fade, Effect::Cube, Effect::KenBurns] {
+        let plain = [Effect::Cut, Effect::Fade, Effect::Cube, Effect::KenBurns];
+        for effect in plain.into_iter().chain([Effect::Mix(Mix::Bloom)]) {
             let folder = tempfile::tempdir().unwrap();
             let made = made(order(&[1, 5, 2, 6, 3], effect, folder.path()));
             assert_eq!((made.missing, made.blurred), (1, 1), "{effect:?}");

@@ -16,7 +16,7 @@ A fast photo browser and editor for large libraries on a Mac, and on Linux and W
 - **Watch** videos right where they are, between the photos of that day, and have Live Photos move
 - **Look around** in 360° photos, even those straight from an Insta360 or a 360fly, or turn them into a tiny planet
 - **Upscale** photos that are too small, two or four times as wide and high, with detail that plain scaling can't draw. It happens on your computer, and the original stays as it is
-- **Play** an event, an album, the highlights or what's selected, videos included, with effects that suit each photo
+- **Play** an event, an album, the highlights or what's selected, videos included, with effects that suit each photo or any of 28 others: a book, prints on a clothesline, dominoes, liquid, glass
 - **Combine** several photos in one: a mosaic, one large photo with others around it, a grid, or prints on a table
 - **Export** finished photos as new JPEG, HEIC or PNG files, with or without what they say about where they were taken, or copy them for any other app
 - **Measure** it: how much was looked at, what came from the cloud at which size, and how long everything took
@@ -126,7 +126,7 @@ On Linux and Windows, it's `Ctrl` instead of Cmd or `⌘`, and `Alt` instead of 
 | In a collage | `S` shuffles, `V` is the next layout, `P` and `X` choose the page and turn it, `N` its size, `B` its color, `I` picks that from a photo, `T` writes a title, arrows change space and corners, `O` and `D` what's around photos, `W` what's below them, `A` adds others. `Enter` saves it as a new JPEG, `⇧` Cmd-`S` in another folder, `J` shows those that were saved, `Esc` ends it |
 | With a photo on a collage | Drag it to swap or move it. Click it, or point at it: `⌫` takes it out, `G` makes it the background, `L` the large one. On a pile, its corner turns and resizes it, as do `[` `]` and `-` `=`, and `F` and `⇧F` put it above or below the others |
 | Cmd-`Enter` | Slideshow: of the selected photos, or else all on screen |
-| In a slideshow | `Space` pauses, arrows go on and back or change the time for each photo, `E` changes the effect, from fades to a cube and Cover Flow, `S` shuffles, `F` full screen, `V` saves it as a video, `M` turns music on or off, `⇧M` chooses songs or a folder of them, `Enter` opens the photo, `Esc` ends it. Picks and stars work, too |
+| In a slideshow | `Space` pauses, arrows go on and back or change the time for each photo, `E` goes to the next effect and `⇧E` to the one before, `S` shuffles, `F` full screen, `V` saves it as a video, `M` turns music on or off, `⇧M` chooses songs or a folder of them, `Enter` opens the photo, `Esc` ends it. Picks and stars work, too |
 | Cmd-Shift-`Enter` | Save a slideshow as a video without playing it: of the selected photos, or else all on screen. While one is being saved, stops it, after asking |
 | Cmd-`,` | Settings, such as how long a stack of similar shots may last |
 | Cmd-Shift-`U` | Look for a newer version of Pica |
@@ -169,6 +169,8 @@ Pica is under the [MIT license](LICENSE). What it's built from has its own, whic
 ## Credits
 
 Names of places come from [GeoNames](https://www.geonames.org), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). `crates/pica-library/data/pack-places.py` shortens their list for Pica.
+
+Twelve of the changes between photos in slideshows are from [GL Transitions](https://gl-transitions.com), by gre, hong and TimDonselaar, under the [MIT license](crates/pica-edit/LICENSE-gl-transitions). Seven others were written for Pica, after ideas in [WebGL Image Transitions](https://tympanus.net/Development/webGLImageTransitions/) by Yuriy Artyukh.
 
 How to talk to Google Photos comes from [gotohp](https://github.com/xob0t/gotohp) and [google_photos_mobile_client](https://github.com/xob0t/google_photos_mobile_client) by xob0t, under the [MIT license](crates/pica-cloud/src/google/LICENSE-xob0t).
 

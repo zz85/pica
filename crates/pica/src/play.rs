@@ -60,6 +60,8 @@ pub struct Playback {
     awake: Option<Awake>,
     /// It covers the whole screen, if nothing else does.
     full: bool,
+    /// Which effects there are to choose from, if it's not those around the one it has.
+    pub group: Option<usize>,
     /// The user is looking for music.
     pub choosing: bool,
     pub heard: Option<Heard>,
@@ -103,7 +105,7 @@ impl Pica {
         let (effect, seconds) = (setting(EFFECT), setting(STAY).parse().ok());
         let known = |effect_of: &Effect| effect_of.name() == effect;
         Choice {
-            effect: Effect::ALL.into_iter().find(known).unwrap_or_default(),
+            effect: Effect::all().find(known).unwrap_or_default(),
             seconds: seconds.filter(|s| SECONDS.contains(s)).unwrap_or(5.0),
             shuffled: setting(SHUFFLED) == "on",
         }
@@ -119,11 +121,14 @@ impl Pica {
         self.with_show(cx, |show| show.choose(choice));
     }
 
-    pub fn next_effect(&mut self, cx: &mut Context<Self>) {
-        self.choose_slides(cx, |choice| {
-            let at = Effect::ALL.iter().position(|e| *e == choice.effect);
-            choice.effect = Effect::ALL[(at.unwrap_or(0) + 1) % Effect::ALL.len()];
-        });
+    /// The next effect, or the one before.
+    pub fn turn_effect(&mut self, by: isize, cx: &mut Context<Self>) {
+        self.choose_effect(self.choice().effect.beside(by), cx);
+    }
+
+    pub fn choose_effect(&mut self, effect: Effect, cx: &mut Context<Self>) {
+        self.play.group = None;
+        self.choose_slides(cx, |choice| choice.effect = effect);
     }
 
     /// Photos stay longer, or not as long.
@@ -580,11 +585,23 @@ impl Pica {
             .child(button("stop", "✕").on_click(cx.listener(|this, _, _, cx| {
                 this.stop_show(false, cx);
             })));
-        let effects = Effect::ALL.into_iter().map(|effect| {
-            part(effect.name(), effect.name(), effect == choice.effect).on_click(cx.listener(
-                move |this, _, _, cx| this.choose_slides(cx, |choice| choice.effect = effect),
-            ))
+        let shown = self.play.group.unwrap_or(choice.effect.group());
+        let groups = Effect::GROUPS.iter().enumerate().map(|(at, (name, _))| {
+            // Blue is for what it does, and not for where to look for more.
+            part(name, name, false)
+                .when(at == shown, |tab| {
+                    tab.bg(rgb(BORDER)).text_color(rgb(0xffffff))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.play.group = Some(at);
+                    this.with_show(cx, Slides::wake);
+                }))
         });
+        let effects = Effect::GROUPS[shown].1.iter().map(|&effect| {
+            part(effect.name(), effect.name(), effect == choice.effect)
+                .on_click(cx.listener(move |this, _, _, cx| this.choose_effect(effect, cx)))
+        });
+        let effects = div().flex().child(group().children(effects));
         let pace =
             |longer| cx.listener(move |this: &mut Self, _, _, cx| this.change_pace(longer, cx));
         let mut lists = vec![(What::All, "all", "All")];
@@ -605,7 +622,7 @@ impl Pica {
             .items_center()
             .gap_x_3()
             .gap_y(px(8.0))
-            .child(group().children(effects))
+            .child(group().children(groups))
             .child(
                 group()
                     .items_center()
@@ -643,6 +660,7 @@ impl Pica {
             }))
             .child(upper)
             .child(lower)
+            .child(effects)
     }
 }
 

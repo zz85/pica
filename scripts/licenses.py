@@ -41,6 +41,7 @@ for package in packages:
 
 for file, names in [("pica-cloud/src/google/LICENSE-xob0t", "gotohp, google_photos_mobile_client"),
                     ("pica-cloud/src/icloud/LICENSE-others", "icloudpd, pyicloud, kei, rclone"),
+                    ("pica-edit/LICENSE-gl-transitions", "GL Transitions"),
                     ("pica-models/LICENSE-onnxruntime", "ONNX Runtime, whose own parts are in "
                      "https://github.com/microsoft/onnxruntime/blob/main/ThirdPartyNotices.txt"),
                     *([("pica/LICENSE-webview2", "Microsoft Edge WebView2 Loader")]

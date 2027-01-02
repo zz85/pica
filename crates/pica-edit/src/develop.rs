@@ -7,6 +7,7 @@ use crate::{
     edit::{Edit, Slider},
     globe::{DOME, FADE, GLASSES, Gaze, Glass, Globe, Kind, RIM},
     gpu::{LARGEST, SURFACE, Surface},
+    mix::Mixes,
     recipe::{Recipe, TABLE},
 };
 use anyhow::{Result, ensure};
@@ -291,6 +292,7 @@ pub struct Developer {
     pub(crate) format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
     shrinker: TextureBlitter,
+    pub(crate) mixes: Mixes,
 }
 
 /// A pipeline whose shader makes strips that cover what's there.
@@ -362,6 +364,7 @@ impl Developer {
             format,
             pipeline,
             shrinker: shrinker(device, FORMAT),
+            mixes: Mixes::default(),
         }
     }
 
@@ -800,6 +803,11 @@ fn pixels((width, height): (u32, u32), bytes: &[u8], row: usize) -> Pixels {
 }
 
 impl Print {
+    /// The size of the photo before any edit.
+    pub(crate) fn original(&self) -> (u32, u32) {
+        self.original
+    }
+
     /// Sends the tables of an edit, unless they're there already.
     fn update(&mut self, queue: &wgpu::Queue, edit: &Edit) -> &Recipe {
         let same =

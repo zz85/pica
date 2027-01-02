@@ -168,6 +168,10 @@ impl Pictures {
         }
     }
 
+    pub fn developer(&self) -> &Arc<Developer> {
+        &self.developer
+    }
+
     /// Says what to have, most wanted first. Forgets every other photo.
     pub fn want(&mut self, list: &[Want], screen: u32) {
         self.shared.screen.store(screen, Ordering::Relaxed);

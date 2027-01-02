@@ -5,11 +5,13 @@
 //!   edit-bench auto <png> <photo>...  each photo, its three improvements, and all of them
 //!   edit-bench around <photo> <png>   what it is if it has everything around the camera,
 //!                                     and how that looks to all sides and as a planet
+//!   edit-bench mix <photo> <photo> <png>   each way from the first to the second, how long
+//!                                     its shader takes to get ready, and a frame of it
 
 use anyhow::{Context, Result, bail};
 use image::{RgbaImage, imageops};
 use pica_edit::{
-    Developer, Edit, Gaze, Globe, Gpu, Group, Pixels, Place, Slider,
+    Developer, Edit, Gaze, Globe, Gpu, Group, Mix, Mixed, Pixels, Place, Slider,
     auto::{Fix, Remedy},
     looks,
 };
@@ -30,12 +32,13 @@ fn main() -> Result<()> {
         ["speed", photo] => speed(&open(photo)?),
         ["sheet", photo, to] => sheet(&open(photo)?, to),
         ["around", photo, to] => around(&open(photo)?, to),
+        ["mix", before, after, to] => mix(&open(before)?, &open(after)?, to),
         ["auto", to, ref photos @ ..] => {
             let photos: Result<Vec<Pixels>> = photos.iter().map(|photo| open(photo)).collect();
             improved(&photos?, to)
         }
         _ => bail!(
-            "usage: edit-bench speed <photo> | sheet <photo> <png> | auto <png> <photo>... | around <photo> <png>"
+            "usage: edit-bench speed <photo> | sheet <photo> <png> | auto <png> <photo>... | around <photo> <png> | mix <photo> <photo> <png>"
         ),
     }
 }
@@ -70,6 +73,102 @@ fn improved(photos: &[Pixels], to: &str) -> Result<()> {
         }
     }
     all.save(to)?;
+    Ok(())
+}
+
+/// A row for each, with six moments of it.
+fn mix(before: &Pixels, after: &Pixels, to: &str) -> Result<()> {
+    const SIZE: (u32, u32) = (384, 240);
+    const SCREEN: (u32, u32) = (3024, 1890);
+    let gpu = Gpu::new()?;
+    let developer = Developer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let photos = [developer.load(before)?, developer.load(after)?];
+    let mut prints = photos.each_ref().map(|photo| developer.print(photo));
+    let mut sheet = RgbaImage::new(6 * SIZE.0, Mix::ALL.len() as u32 * SIZE.1);
+    for (row, mix) in (0..).zip(Mix::ALL) {
+        let started = Instant::now();
+        developer.warm(mix);
+        let ready = started.elapsed().as_secs_f64() * 1e3;
+        let mut show = |size: (u32, u32), progress: f32, back: bool| -> Result<_> {
+            let mut plates = developer.plates(size)?;
+            for (side, photo) in [before, after].into_iter().enumerate() {
+                let scale =
+                    (size.0 as f32 / photo.width as f32).max(size.1 as f32 / photo.height as f32);
+                let (width, height) = (photo.width as f32 * scale, photo.height as f32 * scale);
+                let (x, y) = (size.0 as f32 - width, size.1 as f32 - height);
+                let place = Place::new([x / 2.0, y / 2.0, width, height], size);
+                developer.fill(&plates, side == 1, |pass| {
+                    developer.draw(pass, &mut prints[side], &Edit::default(), place);
+                });
+            }
+            let mixed = Mixed {
+                mix,
+                progress,
+                back,
+                seed: 3.0,
+                light: 1.0,
+            };
+            let all = [0.0, 0.0, size.0 as f32, size.1 as f32];
+            developer.mix(&mut plates, mixed, all);
+            Ok(plates)
+        };
+        for column in 0..6 {
+            let progress = [0.15, 0.3, 0.45, 0.6, 0.75, 0.9][column as usize];
+            let plates = show(SIZE, progress, false)?;
+            let picture = developer.picture(SIZE, |pass| developer.draw_mixed(pass, &plates))?;
+            let picture = RgbaImage::from_raw(SIZE.0, SIZE.1, picture.rgba).context("size")?;
+            let (x, y) = (column * SIZE.0, row * SIZE.1);
+            imageops::replace(&mut sheet, &picture, x.into(), y.into());
+        }
+        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: SCREEN.0,
+                height: SCREEN.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let target = target.create_view(&Default::default());
+        let mut plates = show(SCREEN, 0.5, false)?;
+        let mut times = Vec::new();
+        for frame in 0..60 {
+            let started = Instant::now();
+            let mixed = Mixed {
+                mix,
+                progress: frame as f32 / 59.0,
+                back: false,
+                seed: 3.0,
+                light: 1.0,
+            };
+            let all = [0.0, 0.0, SCREEN.0 as f32, SCREEN.1 as f32];
+            developer.mix(&mut plates, mixed, all);
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &target,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: Default::default(),
+                    })],
+                    ..Default::default()
+                });
+                developer.draw_mixed(&mut pass, &plates);
+            }
+            gpu.queue.submit([encoder.finish()]);
+            gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
+            times.push(started.elapsed().as_secs_f64() * 1e3);
+        }
+        report(&format!("{} (ready in {ready:.0} ms)", mix.name()), times);
+    }
+    image::DynamicImage::from(sheet).to_rgb8().save(to)?;
     Ok(())
 }
 

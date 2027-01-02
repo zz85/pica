@@ -4,14 +4,14 @@ use super::*;
 use pica_library::watch::{Watch, listen, tone};
 
 /// Choices in the question: no effect, two seconds for each, and the shape and size.
-const CUT: &str = "click:870,385";
-const QUICK: &str = "click:611,417";
-const SQUARE: &str = "click:675,449";
-const LARGE: &str = "click:669,481";
+const CUT: &str = "click:880,373";
+const QUICK: &str = "click:610,433";
+const SQUARE: &str = "click:675,465";
+const LARGE: &str = "click:669,497";
 /// Asks for music, while there is none.
-const MUSIC: &str = "click:682,513";
+const MUSIC: &str = "click:682,529";
 /// Twenty seconds for each.
-const SLOW: &str = "click:828,417";
+const SLOW: &str = "click:827,433";
 
 impl Desk {
     /// A folder for videos, and the step that chooses it.
@@ -141,7 +141,7 @@ fn a_video_can_be_stopped_and_leaves_nothing() {
     let (_, picture) = desk.run(&format!("cmd-shift-enter {folder} enter cmd-q enter"));
     assert_eq!((names(&out), picture.exists()), (Vec::new(), false));
     // It goes on if that isn't what they want.
-    let short = "click:611,417 click:616,481";
+    let short = "click:610,433 click:616,481";
     desk.after(&format!(
         "cmd-shift-enter {short} {folder} enter cmd-q escape cmd-shift-enter escape"
     ));

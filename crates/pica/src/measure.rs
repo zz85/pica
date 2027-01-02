@@ -9,7 +9,7 @@ use pica_edit::Slider;
 use pica_grid::Style;
 use std::time::Instant;
 
-const PHASES: [(&str, f64); 11] = [
+const PHASES: [(&str, f64); 12] = [
     ("scrolling", 3.0),
     ("flicking", 3.0),
     ("zooming", 4.0),
@@ -21,6 +21,7 @@ const PHASES: [(&str, f64); 11] = [
     ("zooming a photo", 3.0),
     ("slideshow", 4.0),
     ("cover flow", 4.0),
+    ("every change", 20.0),
 ];
 const WARM_UP: f64 = 1.0;
 
@@ -90,10 +91,11 @@ pub fn step(started: Instant, pica: &mut Pica, cx: &mut Context<Pica>) -> bool {
                 viewer.lens.zoom_by(factor, (width * 0.4, height * 0.6));
             }
         }
-        "slideshow" | "cover flow" => {
+        "slideshow" | "cover flow" | "every change" => {
             let effect = match name {
                 "slideshow" => Effect::KenBurns,
-                _ => Effect::CoverFlow,
+                "cover flow" => Effect::CoverFlow,
+                _ => Effect::Surprise,
             };
             if !pica.is_showing() {
                 pica.close_photo(cx);

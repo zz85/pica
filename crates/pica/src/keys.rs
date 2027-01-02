@@ -68,6 +68,7 @@ pub fn keys() -> Vec<KeyBinding> {
             "up" Slower;
             "down" Faster;
             "e" NextEffect;
+            "shift-e" PreviousEffect;
             "s" Shuffle;
             "f" FullScreen;
             "v" SaveShow;

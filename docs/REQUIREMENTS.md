@@ -29,7 +29,7 @@ Priorities, in order: browsing and culling, then filters and curves, then AI and
 - Look around in 360° photos, also those straight from the camera, or see them as a tiny planet
 - Make photos larger with a model that draws detail, on this computer and only when asked. It can be seen next to the original, which stays as it is
 - On this day: what was taken on the same date in the years before, from everywhere at once
-- Slideshows of an event, an album, the highlights or selected photos: fade, Ken Burns, or whatever suits each photo, and 3D effects such as cover flow. Videos play in them. Any of them can be saved as a video, for a wide screen, a square or a phone. Both can have music, from files of your own, or the sound of the videos in them
+- Slideshows of an event, an album, the highlights or selected photos: fade, Ken Burns, or whatever suits each photo, 3D effects such as cover flow, and playful ones such as the pages of a book or dominoes, by themselves or another one each time. Videos play in them. Any of them can be saved as a video, for a wide screen, a square or a phone. Both can have music, from files of your own, or the sound of the videos in them
 
 **Cull and organise**
 - Stars, pick/reject, favourites, tags, all from the keyboard

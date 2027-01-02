@@ -4,7 +4,7 @@
 use super::*;
 
 /// Plays, without any effect, and stops the clock.
-const PLAY: &str = "cmd-enter e e e e e e e e space";
+const PLAY: &str = "cmd-enter e e e e space";
 /// On the first card of the events.
 const CARD: (u32, u32) = (380, 180);
 
@@ -30,11 +30,11 @@ fn an_event_plays_in_the_order_it_happened() {
     assert_eq!(desk.plays("cmd-enter space right"), 120);
     assert_eq!(desk.plays("cmd-enter space left"), 60);
     assert_eq!(desk.plays("cmd-enter space left right"), 150);
-    // The effect was remembered, so this goes from cut to automatic, which moves.
-    let moved = desk.after("cmd-enter space e e left");
+    // The effect was remembered, so this goes back from cut to Ken Burns, which moves.
+    let moved = desk.after("cmd-enter space shift-e shift-e shift-e left");
     assert!(near(at(&moved, (20, 300)), [20, 40, 160]));
     // From the card of the event, and back to it.
-    desk.after("cmd-enter e e e e e e e");
+    desk.after("cmd-enter e e e");
     assert_eq!(desk.plays("v v cmd-enter space right"), 120);
     let (before, after) = (
         desk.after("right"),
@@ -66,7 +66,7 @@ fn selected_photos_and_highlights_play_by_themselves() {
     desk.after("right left left left right x p");
     let marks = desk.marks();
     assert_eq!(marks[1..3], [(3, Flag::Reject), (0, Flag::Pick)]);
-    let highlights = "right left left left cmd-enter space move:700,300 click:1107,848";
+    let highlights = "right left left left cmd-enter space move:700,300 click:959,816";
     assert_eq!(desk.plays(highlights), 60);
     assert_eq!(desk.plays(&format!("{highlights} right")), 120);
     assert_eq!(desk.plays(&format!("{highlights} right right")), 60);
@@ -152,7 +152,7 @@ fn photos_stand_in_a_row_until_another_effect_is_chosen() {
         let picture = desk.after(steps);
         [(850, 600), (1180, 600), (290, 600), (20, 20), (1420, 20)].map(|place| at(&picture, place))
     };
-    let [middle, right, left, corners @ ..] = look("cmd-enter e e e e e e e space");
+    let [middle, right, left, corners @ ..] = look("cmd-enter space e e e e e e e e e");
     assert!(near(middle, [150; 3]), "{middle:?}");
     assert_eq!(corners, [[0; 3]; 2]);
     // They're the second photo and the last one, in less light.
@@ -166,5 +166,31 @@ fn photos_stand_in_a_row_until_another_effect_is_chosen() {
         near(middle, [120; 3]) && right[0] < 90,
         "{middle:?} {right:?}"
     );
-    assert_eq!(desk.plays("cmd-enter space e right"), 120);
+    assert_eq!(desk.plays("cmd-enter space shift-e right"), 120);
+}
+
+#[test]
+fn a_change_of_all_the_screen_is_chosen_by_what_it_is_like() {
+    let desk = Desk::new("play-mix");
+    // The middle of a photo, and what's to both sides of it.
+    let look = |steps: &str| {
+        let picture = desk.after(steps);
+        [(1100, 200), (1420, 700), (300, 200)].map(|place| at(&picture, place))
+    };
+    // "Fluid", and "Melt" there. It only shows what it does if it's playing.
+    let choose = "move:700,300 click:566,816 click:505,848";
+    let [grey, beside, blue] = look(&format!("cmd-enter space {choose}"));
+    assert!(
+        near(grey, [150; 3]) && near(blue, [20, 40, 160]),
+        "{grey:?} {blue:?}"
+    );
+    // Photos are three units wide and two high, which almost fills the screen.
+    assert!(near(beside, [150; 3]), "{beside:?}");
+    let [grey, ..] = look("cmd-enter space right");
+    assert!(near(grey, [120; 3]), "{grey:?}");
+    // Going to the next one of them goes there by itself, and back again.
+    let [grey, ..] = look("cmd-enter e space wait:1");
+    assert!(near(grey, [120; 3]), "{grey:?}");
+    let [grey, ..] = look("cmd-enter space shift-e shift-e left");
+    assert!(near(grey, [60; 3]), "{grey:?}");
 }

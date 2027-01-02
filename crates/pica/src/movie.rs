@@ -341,7 +341,11 @@ impl Pica {
     /// What the dialog asks.
     pub fn movie_choices(&self, plan: &Plan, cx: &mut Context<Self>) -> Div {
         let (choice, screen) = (self.choice(), plan.screen);
-        let effects = Effect::ALL.map(|effect| (effect, effect.name().into()));
+        let group = self.play.group.unwrap_or(choice.effect.group());
+        let groups = Effect::GROUPS.iter().enumerate();
+        let groups = groups.map(|(at, (name, _))| (at, (*name).into()));
+        let effects = Effect::GROUPS[group].1.iter();
+        let effects = effects.map(|effect| (*effect, effect.name().into()));
         let stays = SECONDS.map(|seconds| (seconds, format!("{seconds} s").into()));
         let shapes = [
             (Shape::Wide, "Wide".into()),
@@ -375,9 +379,16 @@ impl Pica {
             .gap(px(10.0))
             .child(row(
                 "Effect",
+                groups,
+                group,
+                |this, group, _| this.play.group = Some(group),
+                cx,
+            ))
+            .child(row(
+                "",
                 effects,
                 choice.effect,
-                |this, effect, cx| this.choose_slides(cx, |choice| choice.effect = effect),
+                |this, effect, cx| this.choose_effect(effect, cx),
                 cx,
             ))
             .child(row(

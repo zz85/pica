@@ -1346,6 +1346,30 @@ The files are made in the folder `copied` in the library, in the background, and
 **Consequences**:
 - (-) Photos on a cube or in a row don't move by themselves, as they do with Ken Burns
 
+## [Feature] All of the screen becomes the next photo
+
+**Date**: 2027-01-01
+**Status**: Decided
+**Context**: The user wants more ways from one photo to the next in a slideshow, and named some: seven of Codrops' WebGL Image Transitions, a grid whose tiles turn over, and ten of GL Transitions, such as a book, a clothesline and dominoes.
+**Decision**: Nineteen more effects, and **Surprise Me**, which takes another one of them each time.
+- **Both pictures are drawn first**, each on a plate as large as the screen, by what draws slideshows anyway. Edits, videos and slow movement all go on meanwhile. Then one shader makes one picture of two, in `crates/pica-edit/src/mix.wgsl`. At the beginning and at the end, that's exactly the picture that's there without it, and so nothing jumps.
+- **A change can be cut short.** What's seen of it then is kept as a picture, and the next change starts from that. If that isn't one of these, it's a quick dissolve.
+- **Twelve are from GL Transitions**, whose license is MIT. They were translated, go both ways, and have names that fit on a button. **Seven are our own**, after what Codrops shows. Its license doesn't let others publish its code, so none of that was used.
+- **Photos keep moving slowly** as with Automatic, and one that doesn't fill the screen has itself behind it, blurred and dark. Black bars would turn over and fall with the photo, and look like a mistake.
+- **Choosing one shows it right away**, with the next photo. If the slideshow is paused, the photo that's up becomes itself.
+- **The controls have four groups**: Simple, In Space, Fluid and Playful, and so does the question before a video is saved. `E` still goes through all of them, and `⇧E` back.
+- **Automatic has none of them.** It's for looking at photos, and these are for fun.
+- **Shaders are made ready on another thread** when a slideshow starts, the chosen one first. Each takes about 0.1 s. One that isn't ready yet is a dissolve instead, and no frame waits. A video waits for it.
+**Measured** on an M4 Pro at 3024 x 1890: 0.4 to 1.9 ms for the change itself. In the app at 2880 x 1800, a slideshow in which they come one after the other takes 0.9 ms per frame, and 99 of 100 frames less than 3 ms.
+**Alternatives Considered**:
+- All 501 of GL Transitions, translated while the app runs: most of them are much alike, and somebody would have to look through them
+- Changes that take longer than 1.8 s, as on the websites: photos are there to be seen, and in a quick show they'd always be on their way
+- A plate for each photo that's only drawn once: twice as fast, but photos would stop moving, and videos would stand still
+**Consequences**:
+- (+) Another one is a function in the shader, a name and a length
+- (+) They're in saved videos, too, as it's the same code
+- (-) Three pictures as large as the screen in the graphics card's memory while they're used, which is about 100 MB
+
 ## [Feature] Slideshows as videos
 
 **Date**: 2026-12-31

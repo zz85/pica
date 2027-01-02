@@ -12,7 +12,7 @@ use crate::{
     motion::{Glide, since},
     pictures::{Detail, Pictures, Want},
     player::Player,
-    slides::{Phase, Slides},
+    slides::{Effect, Phase, Slides},
     viewer::Viewer,
     watch::Watch,
     years,
@@ -24,7 +24,7 @@ use pica_edit::{
     collage::{Design, Photo},
 };
 use pica_grid::{Area, BACKGROUND, FrameInfo, Grid, Strip, Style};
-use pica_library::Library;
+use pica_library::{Library, priority};
 use std::{
     collections::HashMap,
     sync::Arc,
@@ -271,6 +271,14 @@ impl Stage {
 
     /// Starts a slideshow, once it's dark.
     pub fn play(&mut self, show: Slides) {
+        let (developer, first) = (self.developer.clone(), show.choice().effect);
+        // So that none of its changes waits for a shader, nor one that's chosen later.
+        std::thread::spawn(move || {
+            priority::loading();
+            let all = Effect::Surprise.mixes();
+            let mixes = first.mixes().into_iter().chain(all);
+            mixes.for_each(|mix| developer.warm(mix));
+        });
         self.watch.leave();
         if let Some(player) = self.player.take() {
             self.pictures.rewind(player.photo);
@@ -570,6 +578,9 @@ impl Stage {
     }
 
     fn paint_show(&mut self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
+        if let Some(show) = &mut self.show {
+            show.prepare(&self.developer, &mut self.pictures);
+        }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("slideshow"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

@@ -10,10 +10,13 @@ use crate::{
     space::{BESIDE, Way, standing},
     viewer::{onto, scissor},
 };
-use pica_edit::{Developer, Edit, Place};
+use pica_edit::{Backdrop, Developer, Edit, Mix, Mixed, Place, Plates};
 use pica_grid::Area;
 use pica_library::{Told, subject::Subject};
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
 /// How long each photo can stay, in seconds.
 pub const SECONDS: [f64; 6] = [2.0, 3.0, 5.0, 8.0, 12.0, 20.0];
@@ -50,39 +53,104 @@ pub enum Effect {
     KenBurns,
     Fade,
     Slide,
+    Cut,
+    /// Another [`Mix`] each time.
+    Surprise,
     /// The next four are in space.
     Swing,
     Cube,
     Flip,
     /// All photos stand in a row, and the one that's up is in front of them.
     CoverFlow,
-    Cut,
+    /// All of the screen becomes the next one.
+    Mix(Mix),
 }
 
 impl Effect {
-    pub const ALL: [Self; 9] = [
-        Self::Automatic,
-        Self::KenBurns,
-        Self::Fade,
-        Self::Slide,
-        Self::Swing,
-        Self::Cube,
-        Self::Flip,
-        Self::CoverFlow,
-        Self::Cut,
+    /// All of them, by what they're like.
+    pub const GROUPS: [(&str, &[Self]); 4] = [
+        (
+            "Simple",
+            &[
+                Self::Automatic,
+                Self::KenBurns,
+                Self::Fade,
+                Self::Slide,
+                Self::Cut,
+                Self::Surprise,
+            ],
+        ),
+        (
+            "In Space",
+            &[
+                Self::Swing,
+                Self::Cube,
+                Self::Flip,
+                Self::CoverFlow,
+                Self::Mix(Mix::BookFlip),
+                Self::Mix(Mix::CardSwipe),
+                Self::Mix(Mix::GridFlip),
+                Self::Mix(Mix::RibbonTwist),
+                Self::Mix(Mix::DominoFall),
+                Self::Mix(Mix::Clothesline),
+            ],
+        ),
+        (
+            "Fluid",
+            &[
+                Self::Mix(Mix::Liquid),
+                Self::Mix(Mix::Melt),
+                Self::Mix(Mix::Bloom),
+                Self::Mix(Mix::Rise),
+                Self::Mix(Mix::Sweep),
+                Self::Mix(Mix::Stretch),
+                Self::Mix(Mix::FlutedGlass),
+            ],
+        ),
+        (
+            "Playful",
+            &[
+                Self::Mix(Mix::EchoSlide),
+                Self::Mix(Mix::RainbowLanes),
+                Self::Mix(Mix::SnakeBlocks),
+                Self::Mix(Mix::Gliders),
+                Self::Mix(Mix::Multitude),
+                Self::Mix(Mix::Photocopy),
+            ],
+        ),
     ];
+
+    pub fn all() -> impl Iterator<Item = Self> {
+        let groups = Self::GROUPS.into_iter();
+        groups.flat_map(|(_, effects)| effects.iter().copied())
+    }
+
+    /// The one so many after it, or before it.
+    pub fn beside(self, by: isize) -> Self {
+        let all: Vec<_> = Self::all().collect();
+        let at = all.iter().position(|effect| *effect == self).unwrap_or(0);
+        all[(at as isize + by).rem_euclid(all.len() as isize) as usize]
+    }
+
+    /// Which of the groups it's in.
+    pub fn group(self) -> usize {
+        let has = |(_, effects): &(&str, &[Self])| effects.contains(&self);
+        Self::GROUPS.iter().position(has).unwrap_or(0)
+    }
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Automatic => "Automatic",
+            Self::Surprise => "Surprise Me",
             Self::KenBurns => "Ken Burns",
             Self::Fade => "Fade",
             Self::Slide => "Slide",
+            Self::Cut => "Cut",
             Self::Swing => "3D Slide",
             Self::Cube => "Cube",
             Self::Flip => "Flip",
             Self::CoverFlow => "Cover Flow",
-            Self::Cut => "Cut",
+            Self::Mix(mix) => mix.name(),
         }
     }
 
@@ -97,7 +165,22 @@ impl Effect {
     }
 
     fn moves(self) -> bool {
-        matches!(self, Self::Automatic | Self::KenBurns)
+        matches!(self, Self::Automatic | Self::KenBurns) || self.is_mix()
+    }
+
+    /// Whether all of the screen becomes the next photo, and not only the photo does.
+    fn is_mix(self) -> bool {
+        matches!(self, Self::Surprise | Self::Mix(_))
+    }
+
+    /// What a [`Developer`] should have ready for it.
+    pub fn mixes(self) -> Vec<Mix> {
+        let first = [Mix::Plain];
+        match self {
+            Self::Surprise => first.into_iter().chain(Mix::ALL).collect(),
+            Self::Mix(mix) => vec![Mix::Plain, mix],
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -119,13 +202,18 @@ enum Change {
     /// The next one takes the place of this one: from the right, or from the left. How
     /// that looks is up to the effect.
     Push(f64, f64),
+    /// All of the screen becomes the next one in this way, or the one before if that's true.
+    Mix(f64, Mix, bool),
 }
 
 impl Change {
     fn seconds(self) -> f64 {
         match self {
             Self::Cut => 0.0,
-            Self::Dissolve(seconds) | Self::Black(seconds) | Self::Push(seconds, _) => seconds,
+            Self::Dissolve(seconds)
+            | Self::Black(seconds)
+            | Self::Push(seconds, _)
+            | Self::Mix(seconds, ..) => seconds,
         }
     }
 
@@ -133,7 +221,7 @@ impl Change {
     fn parts(self, at: f64) -> (f64, f64) {
         match self {
             Self::Cut => (0.0, 1.0),
-            Self::Push(..) => (1.0, 1.0),
+            Self::Push(..) | Self::Mix(..) => (1.0, 1.0),
             Self::Dissolve(_) => (1.0 - ease(at), ease(at)),
             // Light has to go down faster than it seems to.
             Self::Black(_) => (
@@ -324,6 +412,8 @@ struct Slide {
     /// It's a video of so many seconds, and how long it has been waited for.
     film: Option<f64>,
     waited: f64,
+    /// Where it doesn't fill the screen, there's itself behind it, and not black.
+    backed: bool,
 }
 
 impl Slide {
@@ -364,6 +454,41 @@ pub enum Phase {
     /// The app is there again, below less and less black.
     Leaving,
     Over,
+}
+
+/// Where the picture from before a change is, if all of the screen becomes the next one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Before {
+    /// It's drawn again and again, as photos move.
+    Drawn,
+    /// There was a change already. What's seen of that now is the picture, once it's kept.
+    Seen,
+    Kept,
+}
+
+/// Something to draw on, and where the slideshow is on it, in pixels.
+#[derive(Clone, Copy)]
+struct Canvas {
+    screen: Area,
+    target: (u32, u32),
+}
+
+impl Canvas {
+    /// Where an area of the screen is, and that far to the right.
+    fn place(&self, area: Area, by: f64) -> Area {
+        Area {
+            x: area.x + self.screen.x + by,
+            y: area.y + self.screen.y,
+            ..area
+        }
+    }
+}
+
+/// An area from its left and top to its right and bottom, in whole pixels.
+fn whole(area: Area) -> [f32; 4] {
+    let (right, bottom) = (area.x + area.width, area.y + area.height);
+    let [x, y, right, bottom] = [area.x, area.y, right, bottom].map(|v| v.round() as f32);
+    [x, y, right - x, bottom - y]
 }
 
 /// How many milliseconds are between two photos.
@@ -472,6 +597,13 @@ pub struct Slides {
     /// The last frame wasn't the same as the next.
     moving: bool,
     seed: u64,
+    /// Which surprise is first.
+    lucky: usize,
+    /// For changes of the whole screen.
+    plates: Option<Plates>,
+    before: Before,
+    /// What's behind a photo, for each time that it's there.
+    backdrops: HashMap<(u32, usize), Backdrop>,
 }
 
 impl Slides {
@@ -518,6 +650,10 @@ impl Slides {
             screen: Area::default(),
             moving: true,
             seed,
+            lucky: (seed % Mix::ALL.len() as u64) as usize,
+            plates: None,
+            before: Before::Drawn,
+            backdrops: HashMap::new(),
         };
         slides.order(at);
         slides.ask(slides.at, 1, false);
@@ -710,6 +846,10 @@ impl Slides {
         }
     }
 
+    pub fn choice(&self) -> Choice {
+        self.choice
+    }
+
     pub fn choose(&mut self, choice: Choice) {
         let before = std::mem::replace(&mut self.choice, choice);
         if before.shuffled != choice.shuffled {
@@ -722,7 +862,13 @@ impl Slides {
             }
         }
         if before.effect != choice.effect {
-            self.again();
+            // That can only be seen with the next one.
+            let next = self.beside(self.at, 1);
+            let next = next.filter(|_| choice.effect.is_mix() && self.playing);
+            match next.filter(|_| !self.scene.is_empty()) {
+                Some(next) => self.ask(next, 1, false),
+                None => self.again(),
+            }
         } else if self.scene.last().is_some_and(|slide| slide.film.is_some()) {
             // It can't go faster.
             self.stays = self.stay(&self.scene[self.scene.len() - 1], None);
@@ -959,6 +1105,7 @@ impl Slides {
             offset: 0.0,
             film,
             waited: 0.0,
+            backed: effect.is_mix(),
         }
     }
 
@@ -982,7 +1129,10 @@ impl Slides {
         } else {
             seconds
         };
-        self.screen = screen;
+        if self.screen != screen {
+            self.screen = screen;
+            self.backdrops.clear();
+        }
         let mut moving = self.dark.tick(seconds);
         match self.phase {
             Phase::Opening if self.dark.value() == 1.0 => {
@@ -1120,12 +1270,22 @@ impl Slides {
             return;
         }
         let slide = self.slide(photo, picture, film);
-        self.bring(slide, asked);
+        self.bring(slide, asked, pictures.developer());
     }
 
-    fn bring(&mut self, mut slide: Slide, asked: Asked) {
+    fn bring(&mut self, mut slide: Slide, asked: Asked, developer: &Developer) {
         self.asked = None;
-        let (change, stays) = self.direct(&slide, asked);
+        let (mut change, stays) = self.direct(&slide, asked);
+        // Nobody should wait for a shader.
+        if let Change::Mix(seconds, mix, _) = change
+            && !developer.is_warm(mix)
+        {
+            change = Change::Dissolve(seconds.min(1.0));
+        }
+        let mixes = matches!(self.change, Some((Change::Mix(..), ..)));
+        if mixes && !matches!(change, Change::Mix(..) | Change::Cut) {
+            change = Change::Mix(change.seconds(), Mix::Plain, false);
+        }
         // Those that are here leave from where they are now.
         let now: Vec<_> = (0..self.scene.len())
             .map(|i| (self.part(i), self.offset(i)))
@@ -1147,6 +1307,11 @@ impl Slides {
         let goes_on = same.filter(|_| slide.film.is_some());
         (slide.age, self.stayed) = goes_on.map_or((0.0, 0.0), |last| (last.age, self.stayed));
         self.stays = stays;
+        if mixes {
+            // From here on, they're a picture.
+            self.scene.clear();
+        }
+        self.before = if mixes { Before::Seen } else { Before::Drawn };
         self.change = Some((change, 0.0, slide.offset));
         self.scene.push(slide);
         self.at = asked.at;
@@ -1185,6 +1350,16 @@ impl Slides {
             Effect::CoverFlow => push(0.9, 0.45),
             Effect::Swing | Effect::Flip => push(1.1, 0.6),
             Effect::Cube => push(1.3, 0.7),
+            Effect::Surprise | Effect::Mix(_) => {
+                let mix = match effect {
+                    Effect::Mix(mix) => mix,
+                    // All of them come once before one comes again.
+                    _ => Mix::ALL[(self.lucky + 7 * self.turn as usize) % Mix::ALL.len()],
+                };
+                let all = mix.seconds();
+                let seconds = if asked.now { 0.6 * all } else { up_to(all) };
+                Change::Mix(seconds, mix, way < 0.0)
+            }
             _ if asked.now => Change::Dissolve(0.3),
             Effect::Fade => Change::Dissolve(up_to(1.0)),
             Effect::KenBurns => Change::Dissolve(up_to(1.3)),
@@ -1255,6 +1430,92 @@ impl Slides {
         first.reduce(f64::min).map(|seconds| seconds.max(0.0))
     }
 
+    /// Draws what [`draw`](Self::draw) needs, which comes right after this.
+    pub fn prepare(&mut self, developer: &Developer, pictures: &mut Pictures) {
+        self.back_up(developer, pictures);
+        let Some((Change::Mix(seconds, mix, back), since, _)) = self.change else {
+            match &mut self.plates {
+                Some(plates) if self.choice.effect.is_mix() => plates.rest(),
+                // They're large.
+                plates => *plates = None,
+            }
+            return;
+        };
+        let [.., width, height] = whole(self.screen);
+        let size = (width as u32, height as u32);
+        // A picture that's kept isn't drawn again in another size.
+        let fits = |plates: &Plates| plates.size() == size || self.before != Before::Drawn;
+        let plates = self.plates.take().filter(fits);
+        let Some(mut plates) = plates.or_else(|| developer.plates(size).ok()) else {
+            return;
+        };
+        let canvas = Canvas {
+            screen: Area {
+                x: 0.0,
+                y: 0.0,
+                width: plates.size().0 as f64,
+                height: plates.size().1 as f64,
+            },
+            target: plates.size(),
+        };
+        if self.before == Before::Seen {
+            // Before anything of it is drawn over.
+            developer.keep(&mut plates);
+            self.before = Before::Kept;
+        }
+        let last = self.scene.len() - 1;
+        let mut fill = |after: bool, slides: Range<usize>| {
+            developer.fill(&plates, after, |pass| {
+                self.draw_some(pass, developer, pictures, canvas, slides, 1.0);
+            });
+        };
+        fill(true, last..last + 1);
+        if self.before == Before::Drawn {
+            fill(false, 0..last);
+        }
+        let mixed = Mixed {
+            mix,
+            progress: (since / seconds.max(1e-6)) as f32,
+            back,
+            seed: self.turn as f32 * 7.31 % 89.0,
+            light: self.light.value().powi(2),
+        };
+        developer.mix(&mut plates, mixed, whole(self.screen));
+        self.plates = Some(plates);
+    }
+
+    /// Makes what's behind photos that don't fill the screen.
+    fn back_up(&mut self, developer: &Developer, pictures: &mut Pictures) {
+        // It's black until the shader is ready.
+        if !developer.is_warm(Mix::Plain) {
+            return;
+        }
+        let mut before = std::mem::take(&mut self.backdrops);
+        for (i, slide) in self.scene.iter().enumerate().filter(|(_, s)| s.backed) {
+            let frame = slide.shot(self.screen).frame;
+            if frame.width > self.screen.width - 1.0 && frame.height > self.screen.height - 1.0 {
+                continue;
+            }
+            let time = self.time(i);
+            let shape = (self.screen.width / self.screen.height) as f32;
+            let make = || {
+                let print = pictures.get(slide.photo)?.print(time)?;
+                Some(developer.backdrop(print, &slide.edit, shape))
+            };
+            let key = (slide.photo, time);
+            if let Some(backdrop) = before.remove(&key).or_else(make) {
+                self.backdrops.insert(key, backdrop);
+            }
+        }
+    }
+
+    /// When one photo is there twice, each needs its own settings.
+    fn time(&self, slide: usize) -> usize {
+        let photo = self.scene[slide].photo;
+        let before = self.scene[..slide].iter();
+        before.filter(|other| other.photo == photo).count()
+    }
+
     pub fn draw(
         &self,
         pass: &mut wgpu::RenderPass,
@@ -1262,74 +1523,94 @@ impl Slides {
         pictures: &mut Pictures,
         target: (u32, u32),
     ) {
+        let screen = self.screen;
+        if let Some((Change::Mix(..), ..)) = self.change
+            && let Some(plates) = &self.plates
+        {
+            if scissor(pass, screen, target) {
+                developer.draw_mixed(pass, plates);
+            }
+            return;
+        }
         let light = (self.light.value() as f64).powi(2);
+        let (canvas, all) = (Canvas { screen, target }, 0..self.scene.len());
+        self.draw_some(pass, developer, pictures, canvas, all, light);
+    }
+
+    /// Draws some of what's there.
+    fn draw_some(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        developer: &Developer,
+        pictures: &mut Pictures,
+        canvas: Canvas,
+        slides: Range<usize>,
+        light: f64,
+    ) {
+        let Canvas { screen, target } = canvas;
         // What's nearer to its turn is also nearer to the eye.
-        let mut order: Vec<usize> = (0..self.scene.len()).collect();
+        let mut order: Vec<usize> = slides.clone().collect();
         order.sort_by(|a, b| self.offset(*b).abs().total_cmp(&self.offset(*a).abs()));
         let is_row = |slide: &Slide| slide.effect == Effect::CoverFlow;
-        let row = self.scene.iter().rposition(is_row);
+        let row = slides.clone().rfind(|slide| is_row(&self.scene[*slide]));
         for i in order {
             let slide = &self.scene[i];
             let part = self.part(i) * light;
             if is_row(slide) {
                 if row == Some(i) && part > 0.0 {
-                    self.draw_row(pass, developer, pictures, target, (self.offset(i), part));
+                    self.draw_row(pass, developer, pictures, canvas, (self.offset(i), part));
                 }
                 continue;
             }
             let Some(picture) = pictures.get(slide.photo).filter(|_| part > 0.0) else {
                 continue;
             };
-            let shot = slide.shot(self.screen);
-            // When one photo is there twice, each needs its own settings.
-            let before = self.scene[..i].iter();
-            let print = before.filter(|s| s.photo == slide.photo).count();
-            let Some(print) = picture.print(print) else {
+            let shot = slide.shot(screen);
+            let time = self.time(i);
+            let Some(print) = picture.print(time) else {
                 continue;
             };
             let offset = self.offset(i);
             if let Some(way) = slide.effect.way().filter(|_| offset != 0.0) {
                 // The other one that can be seen now.
-                let others = (0..self.scene.len()).filter(|other| *other != i);
+                let others = slides.clone().filter(|other| *other != i);
                 let other = others.min_by(|a, b| {
                     let far = |slide: usize| self.offset(slide).abs();
                     far(*a).total_cmp(&far(*b))
                 });
-                let wide = |slide: &Slide| slide.shot(self.screen).frame.width;
+                let wide = |slide: &Slide| slide.shot(screen).frame.width;
                 let place = way.place(
-                    self.on_screen(shot.frame, 0.0),
+                    canvas.place(shot.frame, 0.0),
                     other.map_or(shot.frame.width, |other| wide(&self.scene[other])),
                     offset,
-                    self.screen,
+                    screen,
                     target,
                     1.0,
                 );
-                let Some(place) = place.filter(|_| scissor(pass, self.screen, target)) else {
+                let Some(place) = place.filter(|_| scissor(pass, screen, target)) else {
                     continue;
                 };
                 let part = part as f32;
                 developer.draw(pass, print, &slide.edit, Place { part, ..place });
                 continue;
             }
-            let by = offset * self.screen.width;
-            if !scissor(pass, self.on_screen(shot.frame, by), target) {
+            let by = offset * screen.width;
+            let frame = canvas.place(shot.frame, by);
+            if let Some(backdrop) = self.backdrops.get(&(slide.photo, time))
+                && scissor(pass, screen, target)
+            {
+                let (area, hole) = (whole(screen), whole(frame));
+                developer.draw_backdrop(pass, backdrop, area, hole, part as f32);
+            }
+            if !scissor(pass, frame, target) {
                 continue;
             }
-            let at = self.on_screen(shot.at(slide.age / slide.length), by);
+            let at = canvas.place(shot.at(slide.age / slide.length), by);
             let place = Place {
                 part: part as f32,
                 ..onto(at, target)
             };
             developer.draw(pass, print, &slide.edit, place);
-        }
-    }
-
-    /// Where an area of the screen is on the target, and that far to the right.
-    fn on_screen(&self, area: Area, by: f64) -> Area {
-        Area {
-            x: area.x + self.screen.x + by,
-            y: area.y + self.screen.y,
-            ..area
         }
     }
 
@@ -1340,10 +1621,11 @@ impl Slides {
         pass: &mut wgpu::RenderPass,
         developer: &Developer,
         pictures: &mut Pictures,
-        target: (u32, u32),
+        canvas: Canvas,
         (offset, light): (f64, f64),
     ) {
-        if !scissor(pass, self.screen, target) {
+        let Canvas { screen, target } = canvas;
+        if !scissor(pass, screen, target) {
             return;
         }
         let from = |one: &Beside| one.place as f64 + offset;
@@ -1352,9 +1634,9 @@ impl Slides {
         let mut drawn: HashMap<u32, usize> = HashMap::new();
         for one in row {
             let slide = &one.slide;
-            let area = self.on_screen(slide.shot(self.screen).frame, 0.0);
+            let area = canvas.place(slide.shot(screen).frame, 0.0);
             let light = light * one.there.powi(2);
-            let place = Way::Row.place(area, area.width, from(one), self.screen, target, light);
+            let place = Way::Row.place(area, area.width, from(one), screen, target, light);
             let (Some(place), Some(picture)) = (place, pictures.get(slide.photo)) else {
                 continue;
             };
@@ -1414,7 +1696,7 @@ mod tests {
         let subjects = [None, face(0.05, 0.1, 0.2), face(0.85, 0.7, 0.2)];
         for size in sizes {
             for subject in subjects {
-                for (effect, turn) in Effect::ALL.into_iter().flat_map(|e| [(e, 0), (e, 1)]) {
+                for (effect, turn) in Effect::all().flat_map(|e| [(e, 0), (e, 1)]) {
                     let shot = Shot::new(size, SCREEN, effect, subject, (turn, 6.8));
                     let what = format!("{size:?} {effect:?} {turn} {subject:?} {shot:?}");
                     let inside = shot.frame.within(screen());
@@ -1463,7 +1745,8 @@ mod tests {
     }
 
     /// Photos of ten a second apart, in runs of four with a day between them.
-    /// Photo 13 is broken, and photos from 30 on are videos: photo 34 is one of 4 seconds.
+    /// Photo 13 is broken, those from 20 on are tall, and photos from 30 on are videos: photo
+    /// 34 is one of 4 seconds.
     struct Room {
         developer: Arc<Developer>,
         pictures: Pictures,
@@ -1474,13 +1757,22 @@ mod tests {
         fn new(list: Vec<u32>, at: usize, choice: Choice) -> Self {
             let format = wgpu::TextureFormat::Rgba8UnormSrgb;
             let developer = Arc::new(Developer::new(&Gpu::new().unwrap(), format));
+            for mix in choice.effect.mixes() {
+                developer.warm(mix);
+            }
             let open = |photo: u32, longest: Option<u32>| {
                 if photo == 13 {
                     bail!("broken");
                 }
+                let full = if (20..30).contains(&photo) {
+                    (30, 60)
+                } else {
+                    (60, 40)
+                };
+                let color = [90, 20u8.wrapping_mul(photo as u8), 0];
                 Ok(Opened {
-                    pixels: Pixels::from_fn(60, 40, |_, _| [90, 20u8.wrapping_mul(photo as u8), 0]),
-                    full: (60, 40),
+                    pixels: Pixels::from_fn(full.0, full.1, |_, _| color),
+                    full,
                     original: longest.is_some(),
                     own: None,
                 })
@@ -1526,15 +1818,19 @@ mod tests {
 
         /// The colors at some places on the screen.
         fn look<const N: usize>(&mut self, places: [(usize, usize); N]) -> [[u8; 3]; N] {
-            let (size, show) = ((SCREEN.0 as u32, SCREEN.1 as u32), &self.show);
+            let picture = self.picture();
+            places.map(|(x, y)| picture.at(x as u32, y as u32))
+        }
+
+        /// What's on the screen.
+        fn picture(&mut self) -> Pixels {
+            let size = (SCREEN.0 as u32, SCREEN.1 as u32);
+            self.show.prepare(&self.developer, &mut self.pictures);
+            let show = &self.show;
             let draw = |pass: &mut wgpu::RenderPass| {
                 show.draw(pass, &self.developer, &mut self.pictures, size);
             };
-            let picture = self.developer.picture(size, draw).unwrap();
-            places.map(|(x, y)| {
-                let at = 4 * (y * SCREEN.0 as usize + x);
-                [0, 1, 2].map(|c| picture.rgba[at + c])
-            })
+            self.developer.picture(size, draw).unwrap()
         }
 
         /// What's up after each second.
@@ -1613,7 +1909,7 @@ mod tests {
 
     #[test]
     fn a_change_can_be_cut_short_without_a_jump() {
-        for effect in Effect::ALL {
+        for effect in Effect::all().filter(|effect| !effect.is_mix()) {
             let mut room = Room::new((1..9).collect(), 0, choice(effect));
             room.pass(2.0);
             let look = |room: &Room| -> Vec<(u32, f64, f64)> {
@@ -1915,5 +2211,157 @@ mod tests {
         let share = |[red, green, _]: [u8; 3]| green as f32 / red as f32;
         assert!((share(left) - 100.0 / 90.0).abs() < 0.05, "{left:?}");
         assert!((share(right) - 120.0 / 90.0).abs() < 0.05, "{right:?}");
+    }
+    #[test]
+    fn every_effect_can_be_found() {
+        let names: HashSet<_> = Effect::all().map(Effect::name).collect();
+        assert_eq!(names.len(), Effect::all().count());
+        assert_eq!(names.len(), 10 + Mix::ALL.len());
+        let mut effect = Effect::default();
+        for other in Effect::all() {
+            assert_eq!(effect, other);
+            assert!(Effect::GROUPS[other.group()].1.contains(&other));
+            effect = effect.beside(1);
+        }
+        assert_eq!(effect, Effect::default());
+        assert_eq!(effect.beside(-1).beside(1), effect);
+    }
+
+    /// How far two pictures are from each other on average.
+    fn apart(a: &Pixels, b: &Pixels) -> f64 {
+        let each = a.rgba.iter().zip(&b.rgba);
+        let sum: u64 = each.map(|(a, b)| a.abs_diff(*b) as u64).sum();
+        sum as f64 / a.rgba.len() as f64
+    }
+
+    #[test]
+    fn all_of_the_screen_becomes_the_next_photo() {
+        let places = [(5, 5), (720, 450), (1435, 895)];
+        for mix in Mix::ALL {
+            let mut room = Room::new((1..=9).collect(), 1, choice(Effect::Mix(mix)));
+            room.pass(1.5);
+            assert_eq!(room.look(places), [[90, 40, 0]; 3], "{mix:?}");
+            // By itself, it takes its time.
+            wait_for(&mut room, 3);
+            let (change, ..) = room.show.change.unwrap();
+            let Change::Mix(seconds, _, false) = change else {
+                panic!("{change:?}");
+            };
+            assert!((seconds - 1.2).abs() < 1e-9, "{mix:?} {seconds}");
+            room.pass(1.3);
+            assert_eq!(room.look(places), [[90, 60, 0]; 3], "{mix:?}");
+
+            // Somebody goes on, and changes their mind in the middle of it, twice.
+            let last = room.picture();
+            room.show.go(1);
+            room.pass(0.4);
+            let mut before = room.picture();
+            assert!(apart(&before, &last) > 0.1, "{mix:?}");
+            for by in [-1, 1] {
+                room.show.go(by);
+                room.pass(0.02);
+                let after = room.picture();
+                assert!(apart(&before, &after) < 1.0, "{mix:?} jumped");
+                assert_eq!(room.show.before, Before::Kept);
+                assert_eq!(room.show.scene.len(), 1);
+                room.pass(0.3);
+                before = room.picture();
+            }
+            room.pass(1.2);
+            assert_eq!(room.look(places), [[90, 80, 0]; 3], "{mix:?}");
+            assert_eq!(room.show.scene.len(), 1);
+        }
+    }
+
+    #[test]
+    fn another_effect_goes_on_from_a_change() {
+        let mut room = Room::new((1..=9).collect(), 1, choice(Effect::Mix(Mix::Liquid)));
+        room.pass(1.5);
+        room.show.go(1);
+        room.pass(0.3);
+        let before = room.picture();
+        // The photo is the same, and so it only loses its way of coming.
+        room.show.choose(choice(Effect::Cube));
+        room.pass(0.02);
+        let (change, ..) = room.show.change.unwrap();
+        assert!(
+            matches!(change, Change::Mix(_, Mix::Plain, _)),
+            "{change:?}"
+        );
+        assert!(apart(&before, &room.picture()) < 2.0);
+        room.pass(0.5);
+        assert_eq!(room.look([(100, 450), (720, 450)]), [[90, 60, 0]; 2]);
+        // And the other way round: the next photo shows what was chosen.
+        room.show.go(1);
+        room.pass(0.3);
+        let before = room.picture();
+        room.show.choose(choice(Effect::Mix(Mix::Liquid)));
+        room.pass(0.02);
+        assert_eq!(room.show.photo(), Some(5));
+        assert!(apart(&before, &room.picture()) < 2.0);
+        // Nothing else comes while it's paused.
+        room.pass(1.5);
+        room.show.play(false);
+        room.show.choose(choice(Effect::Mix(Mix::Plain)));
+        room.pass(0.1);
+        assert_eq!((room.show.photo(), room.show.scene.len()), (Some(5), 2));
+        // A shader that isn't ready is no reason to wait.
+        room.show.choose(choice(Effect::Mix(Mix::Melt)));
+        room.show.go(1);
+        room.pass(1.0);
+        assert_eq!(room.show.photo(), Some(6));
+        assert!(!room.developer.is_warm(Mix::Melt));
+    }
+
+    #[test]
+    fn surprises_all_come_once() {
+        let mut room = Room::new((1..=9).collect(), 0, choice(Effect::Surprise));
+        room.pass(1.0);
+        let mut seen = HashSet::new();
+        for _ in Mix::ALL {
+            room.show.go(1);
+            room.pass(0.02);
+            let Some((Change::Mix(_, mix, _), ..)) = room.show.change else {
+                panic!("{:?}", room.show.change);
+            };
+            seen.insert(mix);
+        }
+        assert_eq!(seen.len(), Mix::ALL.len());
+    }
+
+    #[test]
+    fn a_tall_photo_has_itself_behind_it() {
+        let places = [(20, 450), (1420, 450), (720, 450)];
+        let mut room = Room::new(vec![23, 24], 0, choice(Effect::Fade));
+        room.pass(2.0);
+        let photo = [90, 204, 0];
+        assert_eq!(room.look(places), [[0; 3], [0; 3], photo]);
+        let mut room = Room::new(vec![23, 24], 0, choice(Effect::Mix(Mix::Melt)));
+        // It comes out of the dark with the photo, and nowhere are there both of them.
+        room.pass(0.6);
+        let [left, right, middle] = room.look(places);
+        assert!(
+            left[1] > 10 && left[1] < 90 && middle[1] < 190,
+            "{left:?} {middle:?}"
+        );
+        assert!(left[1].abs_diff(right[1]) < 3);
+        room.pass(1.4);
+        let [left, right, middle] = room.look(places);
+        assert_eq!(middle, photo);
+        assert!(
+            left[1].abs_diff(102) < 4 && right[1].abs_diff(102) < 4,
+            "{left:?}"
+        );
+        // Its edge is where it was before, and it's the same while the next one comes.
+        let still = room.picture();
+        room.show.go(0);
+        room.show.ask(1, 1, true);
+        room.pass(0.02);
+        assert!(apart(&still, &room.picture()) < 2.0);
+        let count = room.show.backdrops.len();
+        assert_eq!(count, 2);
+        room.pass(1.5);
+        room.picture();
+        assert_eq!(room.show.backdrops.len(), 1);
     }
 }
