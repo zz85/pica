@@ -148,6 +148,8 @@ fn main() {
     let started = Instant::now();
     #[cfg(windows)]
     system::join_console();
+    #[cfg(target_os = "linux")]
+    webpage::serve();
     let options = options(std::env::args().skip(1)).unwrap_or_else(|error| {
         eprintln!("{error:#}");
         std::process::exit(2);

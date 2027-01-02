@@ -102,7 +102,7 @@ pub use pica_cloud::{About, Change, Kind, Link, Service};
 pub use pica_models::{Caption, Place, THINGS, Upscaler, files::Model};
 pub use review::{Fault, Faulty, Review, Scope, Search};
 pub use search::{Findings, Found};
-pub use system::{HAS_AMAZON, HAS_CLOUDS, HAS_VIDEOS, HAS_VISION, TO_TRASH, TRASH, on_disk};
+pub use system::{HAS_AMAZON, HAS_VIDEOS, HAS_VISION, TO_TRASH, TRASH, on_disk};
 pub use thumbs::Thumbs;
 pub use tiles::TileStore;
 pub use transfers::{Journey, Original};

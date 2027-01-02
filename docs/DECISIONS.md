@@ -1667,7 +1667,7 @@ The files are made in the folder `copied` in the library, in the background, and
 - **The menu** is behind a button in the corner, because windows there have none of their own. Some desktops, such as GNOME, draw no title either. Then Pica does, with buttons to close, shrink and grow the window.
 
 **Left out for now**, and offered nowhere instead of failing. [PARITY.md](PARITY.md) has what each takes, and the order:
-- Cloud libraries on Linux, as their sign-ins need a page of the web in the window and a safe place, and Amazon Photos on Windows, as nobody has looked at where Amazon's app keeps its sign-in there
+- Amazon Photos on Windows, as nobody has looked at where Amazon's app keeps its sign-in there, and on Linux, where there's no such app. Google Photos and iCloud Photos are [there](#technical-signing-in-to-cloud-libraries-on-linux)
 - Videos, music, and slideshows as videos on Linux. On Windows, they're [there](#technical-videos-on-windows)
 - Hidden photos on Linux, as nobody asks who it is
 - RAW without a JPEG in it, other than DNG
@@ -1798,6 +1798,26 @@ And 60 photos in four versions each, two of them blurred or dark: the 60 groups 
 - (+) The same page on both systems, with the same rules
 - (-) Microsoft's loader for the view is linked in, under a BSD license
 - (-) Google may turn away this view as well, and then the browser is the way
+
+## [Technical] Signing in to cloud libraries on Linux
+
+**Date**: 2027-01-02
+**Status**: Decided. Tests sign in on pages of their own there, and keep a sign-in in a real keyring; with real accounts, it still has to be tried
+**Context**: As on Windows, it takes a page to sign in on and a safe place. Linux has both on most desktops, but on none for sure.
+**Decision**:
+- **The page** is WebKitGTK's view, in a window of a second process, which is Pica's own program started with `--sign-in-page`. GTK and GPUI both want to run all windows of a program, and this way neither knows of the other. The process only says one line at the end: what the sign-in is, that the user has cancelled, or that they'd rather use their browser. It closes as soon as Pica doesn't want it any more or is gone. What may open there is the same as elsewhere, in `webpage.rs`.
+- **Nothing new has to be installed for Pica to start**: GTK and WebKitGTK are found while the page opens, as libheif is. Without them, or with a version before 2.42, the user gets the steps for their own browser.
+- **The sign-in** is in the user's keyring, through the Secret Service that GNOME Keyring, KWallet and KeePassXC have in common. GPUI uses the same crate for it, oo7. Each sign-in is one item, which a newer one replaces as a whole. If there's no keyring, connecting says so, and nothing is kept anywhere else.
+**Alternatives Considered**:
+- The page in a thread of Pica: GTK allows it, but WebKit's memory stays, and if it crashes, so does Pica
+- Linking WebKitGTK, or its crates for Rust: Pica wouldn't start without it
+- GTK 4 and WebKitGTK 6: newer, but not there on as many systems. Worth a second look once the older one goes
+- A file of Pica's own that's encrypted, for those without a keyring: its key would have to be somewhere, too
+**Consequences**:
+- (+) The same page on all three systems, with the same rules
+- (-) WebKitGTK doesn't say whether an address is for the whole page or a part of it. So a page that only may be a part is stopped a moment later, as it comes
+- (-) On Wayland, the page is a window next to Pica's, and not fixed to it
+- (-) The view draws without the graphics card, as some drivers leave it white
 
 ## [Feature] Links to photos in cloud libraries
 

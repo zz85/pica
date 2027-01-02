@@ -165,9 +165,13 @@ fn signing_in_happens_over_the_window() {
         asked.iter().all(|asked| asked.browser == *browser),
         "{asked:?}"
     );
-    let (own, others): (_, &[&str]) = match cfg!(windows) {
-        true => (["Windows NT ", " Edg/"], &["Firefox"]),
-        false => (["Macintosh; ", " AppleWebKit/"], &["Chrome", "Safari"]),
+    let (own, others): (_, &[&str]) = if cfg!(windows) {
+        (["Windows NT ", " Edg/"], &["Firefox"])
+    } else if cfg!(target_os = "linux") {
+        // That's what WebKitGTK is called everywhere.
+        (["X11; Linux ", " AppleWebKit/"], &["Chrome", "Firefox"])
+    } else {
+        (["Macintosh; ", " AppleWebKit/"], &["Chrome", "Safari"])
     };
     assert!(own.iter().all(|own| browser.contains(own)), "{browser}");
     for other in ["Android", "Mobile", "Pica", "pica"].iter().chain(others) {

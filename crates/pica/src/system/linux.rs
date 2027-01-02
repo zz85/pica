@@ -19,7 +19,7 @@ pub const BACKGROUND: WindowBackgroundAppearance = WindowBackgroundAppearance::O
 /// What to call the app that shows files, and doing that.
 pub const FILES: &str = "Files";
 pub const SHOW_FILE: &str = "Show in Files";
-/// Where sign-ins would be kept.
+/// Where sign-ins are kept.
 pub const SAFE: &str = "your keyring";
 
 /// Keeps the screen on for as long as it's there.

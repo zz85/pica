@@ -33,6 +33,12 @@ zeroize = "1"
 core-foundation = "0.10"
 security-framework = "3"
 
+# The user's keyring. GPUI asks it in the same way.
+[target.'cfg(target_os = "linux")'.dependencies]
+oo7 = { version = "0.7", default-features = false, features = ["async-std", "native_crypto"] }
+pollster = "0.4"
+zbus = "6"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
 

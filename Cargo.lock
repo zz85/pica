@@ -4930,6 +4930,7 @@ dependencies = [
  "gpui_platform",
  "gpui_renderer_wgpu",
  "image",
+ "libloading",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-graphics",
@@ -4967,8 +4968,10 @@ dependencies = [
  "getrandom 0.4.4",
  "jiff 1.1.1",
  "md-5",
+ "oo7",
  "pica-cloud",
  "plist",
+ "pollster 0.4.0",
  "rcgen",
  "reqwest",
  "rusqlite",
@@ -4982,6 +4985,7 @@ dependencies = [
  "tokio",
  "url",
  "windows-sys 0.61.2",
+ "zbus 6.9.0",
  "zeroize",
 ]
 

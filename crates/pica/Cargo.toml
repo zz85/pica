@@ -43,6 +43,8 @@ objc2-web-kit = { version = "0.3", default-features = false, features = ["std", 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
 gpui_renderer_wgpu = "0.3"
+# For WebKitGTK, which not every computer has.
+libloading = "0.8"
 zbus = "6"
 
 [target.'cfg(windows)'.dependencies]

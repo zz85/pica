@@ -38,7 +38,8 @@ jobs:
           sudo apt-get install -qq --no-install-recommends \
             libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev \
             libheif1 libheif-plugin-libde265 libheif-plugin-aomdec libheif-plugin-x265 \
-            mesa-vulkan-drivers xvfb xdotool weston python3-pil fonts-dejavu-core
+            mesa-vulkan-drivers xvfb xdotool weston python3-pil fonts-dejavu-core \
+            libwebkit2gtk-4.1-0 dbus gnome-keyring
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -78,6 +79,17 @@ jobs:
           sleep 3
           tail -3 weston.txt
           WAYLAND_DISPLAY=pica .github/trial/shot.sh wayland "now:"
+      - name: Keyring
+        if: ${{ !cancelled() }}
+        run: |
+          failed=0
+          cargo test --release -p pica-cloud --lib --no-run > keyring.txt 2>&1 || failed=1
+          dbus-run-session -- bash -c '
+            openssl rand -hex 8 | tr -d "\n" | gnome-keyring-daemon --unlock --components=secrets
+            cargo test --release -p pica-cloud --lib -- --include-ignored keyring
+          ' >> keyring.txt 2>&1 || failed=1
+          python3 .github/trial/said.py keyring keyring.txt
+          exit $failed
       - name: Window tests
         if: ${{ !cancelled() }}
         run: |

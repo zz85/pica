@@ -5,12 +5,9 @@
 //! address, which is always on screen, and the cookies that a sign-in ends with.
 //! Everything else is forgotten when the page closes, and cookies are never on the disk.
 //!
-//! The view says what it is: WebKit on macOS, and Edge on Windows. Google doesn't want
+//! The view says what it is: WebKit on macOS and Linux, and Edge on Windows. Google doesn't want
 //! anything to sign in under the name of another browser, and may turn away this one. Then
 //! the user's own browser is the way.
-
-// Linux has no page of its own yet, so nothing there asks for most of this.
-#![cfg_attr(target_os = "linux", allow(dead_code))]
 
 use crate::system::SAFE;
 use url::Url;
@@ -22,6 +19,8 @@ mod own;
 
 #[cfg(feature = "shot")]
 pub use own::look;
+#[cfg(target_os = "linux")]
+pub use own::serve;
 pub use own::{Page, over};
 
 const WIDTH: f64 = 460.0;

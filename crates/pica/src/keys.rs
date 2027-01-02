@@ -2,7 +2,7 @@
 
 use crate::{lock, system, upscale, views::Arrangement, window::*};
 use gpui::{Action, KeyBinding, Menu, MenuItem};
-use pica_library::{Auto, Flag, HAS_AMAZON, HAS_CLOUDS, HAS_VIDEOS, TRASH, Upscaler};
+use pica_library::{Auto, Flag, HAS_AMAZON, HAS_VIDEOS, TRASH, Upscaler};
 
 /// Keys work in the places named last: the grid, an open photo, or anywhere
 /// that nothing is being typed or asked.
@@ -330,21 +330,7 @@ fn is_here(action: &dyn Action) -> bool {
         &SkipOn,
         &ToggleSound,
     ];
-    let needs_clouds: [&dyn Action; 9] = [
-        &ConnectGoogle,
-        &ConnectICloud,
-        &Favorite,
-        &Hide,
-        &Recover,
-        &Upload,
-        &CopyLink,
-        &Download,
-        &DownloadTo,
-    ];
     (HAS_VIDEOS || !is(&needs_videos))
-        && (HAS_CLOUDS || !is(&needs_clouds))
-        // Those in cloud libraries can at least be opened in another app.
-        && (HAS_VIDEOS || HAS_CLOUDS || !is(&[&PlayVideo]))
         && (HAS_AMAZON || !is(&[&ConnectAmazon, &ShareLink, &StopSharing]))
         // Nobody should hide what they couldn't find again.
         && (lock::ASKS || !is(&[&ShowHidden, &Hide]))
@@ -465,7 +451,7 @@ pub fn menus() -> Vec<Menu> {
         ]),
         // What it does, it does to the cloud library on screen, or to Pica's own
         // albums and people.
-        Menu::new(if HAS_CLOUDS { "Cloud" } else { "Albums" }).items([
+        Menu::new("Cloud").items([
             MenuItem::action("Favorite", Favorite),
             MenuItem::action("Hide", Hide),
             MenuItem::action("Add to Album…", AddToAlbum),

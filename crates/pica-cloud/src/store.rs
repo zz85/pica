@@ -1,5 +1,5 @@
-//! Where a sign-in is kept: in the Keychain, or Windows' Credential Manager, and nowhere
-//! else.
+//! Where a sign-in is kept: in the Keychain, Windows' Credential Manager or a desktop's
+//! keyring, and nowhere else.
 
 use crate::session::Secret;
 use std::{
@@ -11,6 +11,8 @@ use std::{
 use crate::credentials::{OURS, one_at_a_time};
 #[cfg(target_os = "macos")]
 use crate::keychain::{OURS, one_at_a_time};
+#[cfg(target_os = "linux")]
+use crate::keyring::{OURS, one_at_a_time};
 
 pub trait Store: Send + Sync {
     fn load(&self) -> io::Result<Option<Secret>>;
@@ -21,21 +23,12 @@ pub trait Store: Send + Sync {
 }
 
 /// The one of our sign-ins that's called this, in the place that the system has for them.
-/// Linux has none yet, so there it's forgotten with the program.
 pub fn kept(name: &'static str) -> Arc<dyn Store> {
-    #[cfg(any(target_os = "macos", windows))]
-    return Arc::new(Kept(name));
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        let _ = name;
-        Arc::<Memory>::default()
-    }
+    Arc::new(Kept(name))
 }
 
-#[cfg(any(target_os = "macos", windows))]
 struct Kept(&'static str);
 
-#[cfg(any(target_os = "macos", windows))]
 impl Store for Kept {
     fn load(&self) -> io::Result<Option<Secret>> {
         let _reading = one_at_a_time();

@@ -15,6 +15,8 @@ mod http;
 pub mod icloud;
 #[cfg(target_os = "macos")]
 mod keychain;
+#[cfg(target_os = "linux")]
+mod keyring;
 pub mod motion;
 mod notes;
 mod pacing;

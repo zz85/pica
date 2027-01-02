@@ -37,7 +37,7 @@ use crate::{
     stacks::Stacks,
     stats::{Measure, Report, Since, Stats},
     subject::{self, Subject},
-    system::{HAS_AMAZON, HAS_CLOUDS, HAS_VISION, resolve, room},
+    system::{HAS_AMAZON, HAS_VISION, resolve, room},
     texts::Texts,
     thumbs::Thumbs,
     tiles::TileStore,
@@ -524,9 +524,6 @@ fn color_at(pixels: &Pixels, (across, down): (f64, f64)) -> [u8; 3] {
 /// The services that Pica can connect to, with the user's own sign-ins. Only the app
 /// itself asks for them.
 pub fn services() -> Vec<Arc<dyn Service>> {
-    if !HAS_CLOUDS {
-        return Vec::new();
-    }
     let amazon = HAS_AMAZON.then(|| Arc::new(Amazon::default()) as Arc<dyn Service>);
     let google = Google::accounts().map(|google| Arc::new(google) as Arc<dyn Service>);
     let icloud = ICloud::accounts().map(|icloud| Arc::new(icloud) as Arc<dyn Service>);

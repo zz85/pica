@@ -10,7 +10,6 @@ In the order they're worked on:
 | Videos: in the library, playing, Live Photos | there | missing | AVFoundation | GStreamer or FFmpeg |
 | Music in slideshows | there | missing | AVFoundation | The same |
 | Slideshows saved as videos | there | missing | AVFoundation | The same, and its encoders |
-| Google Photos and iCloud Photos | there | missing | WebKit, Keychain | On Linux, WebKitGTK and the Secret Service, or only the user's own browser |
 | Amazon Photos | missing | missing | the sign-in of Amazon's app | Somebody has to look at where Amazon's app for Windows keeps it. There's none for Linux |
 | Upscaling on the graphics card | there, but nobody has tried it yet | processor | Core ML | CUDA and ROCm each only know one maker's cards, and are large |
 | The mouse goes away in slideshows | there, but nobody has seen it yet | missing | `NSCursor` | GPUI only hides it while somebody types. X11 and Wayland each have their own way |
