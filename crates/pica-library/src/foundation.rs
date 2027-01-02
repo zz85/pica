@@ -12,6 +12,7 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use pica_edit::elsewhere::{Colors, Surface};
 use std::{
     ffi::c_void,
+    fmt,
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
     ptr, slice,
@@ -110,6 +111,8 @@ fn made<T: Interface>(make: impl FnOnce(Made) -> HRESULT) -> Result<T> {
     Ok(unsafe { T::from_raw(made) })
 }
 
+const NO_WORDS: &str = "Windows doesn't know its format";
+
 /// Says it in words.
 pub fn reason(error: windows::core::Error) -> anyhow::Error {
     let unknown = [
@@ -119,7 +122,7 @@ pub fn reason(error: windows::core::Error) -> anyhow::Error {
         MF_E_UNSUPPORTED_FORMAT,
     ];
     if unknown.contains(&error.code()) {
-        return anyhow!("Windows doesn't know its format");
+        return Unknown(NO_WORDS.into()).into();
     }
     // It has no words for most of these.
     match error.message() {
@@ -266,12 +269,24 @@ fn select(reader: &IMFSourceReader, stream: u32) -> Result<IMFMediaType> {
         reader.SetStreamSelection(all, false).map_err(reason)?;
         let selected = reader.SetStreamSelection(stream, true);
         let kind = selected.and_then(|_| reader.GetNativeMediaType(stream, 0));
-        kind.map_err(|_| match stream {
-            PICTURES => anyhow!("there are no pictures in it"),
-            _ => anyhow!("there's no sound in it"),
+        kind.map_err(|_| Nothing(stream).into())
+    }
+}
+
+/// None of that is in a file, for all that Windows knows.
+#[derive(Debug)]
+struct Nothing(u32);
+
+impl fmt::Display for Nothing {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self.0 {
+            PICTURES => "there are no pictures in it",
+            _ => "there's no sound in it",
         })
     }
 }
+
+impl std::error::Error for Nothing {}
 
 /// What comes next, and when, in seconds. `changed` is called when it's in another form from
 /// now on.
@@ -521,7 +536,12 @@ impl Film {
     }
 
     fn with(path: &Path, movie: &Movie, help: Help) -> Result<Self> {
-        let (reader, format) = Self::read(path, movie.colors, movie.deep, help)?;
+        let read = Self::read(path, movie.colors, movie.deep, help);
+        // Windows leaves out pictures that it knows nothing about.
+        let (reader, format) = read.map_err(|error| match movie.size {
+            Some(_) if error.is::<Nothing>() => Unknown(NO_WORDS.into()).into(),
+            _ => error,
+        })?;
         let [_, _, width, height] = format.seen;
         let width = (width as f64 * format.wide).round() as u32;
         let source = MF_SOURCE_READER_MEDIASOURCE.0 as u32;
@@ -668,7 +688,7 @@ fn missing(compressed: GUID) -> String {
         b"hevc" | b"hevs" | b"hvc1" | b"hev1" => "HEVC Video Extensions",
         b"av01" => "AV1 Video Extension",
         b"vp90" | b"vp80" => "VP9 Video Extensions",
-        _ => return "Windows doesn't know its format".into(),
+        _ => return NO_WORDS.into(),
     };
     format!("Windows needs the “{name}” from the Microsoft Store for that")
 }
