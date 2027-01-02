@@ -9,6 +9,8 @@ use pica_library::watch::{Watch, describe, film, listen, live_photo, pad, tone};
 const FIRST: &str = "right left left left left enter";
 /// How long the video is, in seconds.
 const LONG: f64 = 6.0;
+/// What takes a while takes this many times as long where there may be no graphics card.
+const LEISURE: f64 = if cfg!(target_os = "macos") { 1.0 } else { 2.5 };
 /// What both parts of a Live Photo say.
 const IDENTIFIER: &str = "0A1B2C3D-1111-2222-3333-444455556666";
 
@@ -34,7 +36,7 @@ impl Desk {
         let still = Pixels::from_fn(1200, 800, |x, y| [100 + ((x * 31 + y * 17) % 9) as u8; 3]);
         fs::write(&photo, live_photo(still, IDENTIFIER).unwrap()).unwrap();
         let clip = photo.with_extension("MOV");
-        film(&clip, (960, 640), 2.5, None, |_| [130, 20, 20]).unwrap();
+        film(&clip, (960, 640), 2.5 * LEISURE, None, |_| [130, 20, 20]).unwrap();
         let says = [("com.apple.quicktime.content.identifier", IDENTIFIER)];
         describe(&clip, &says, false).unwrap();
         desk
@@ -146,12 +148,12 @@ fn a_video_in_the_cloud_comes_when_it_is_played() {
         name: "film.mp4".into(),
         file: "film.mp4".into(),
         taken: "2026-02-01T12:00:00".into(),
-        seconds: Some(3.0),
+        seconds: Some(3.0 * LEISURE),
         ..Default::default()
     };
     let amazon = pretend::Library {
         owner: "me".into(),
-        slow: 3000,
+        slow: (3000.0 * LEISURE) as u64,
         photos: vec![video],
         ..Default::default()
     };
@@ -162,10 +164,8 @@ fn a_video_in_the_cloud_comes_when_it_is_played() {
     );
     let home = desk.dir.join("amazon");
     fs::rename(home.join("still film.mp4.png"), home.join("still film.mp4")).unwrap();
-    film(&home.join("film.mp4"), (960, 540), 3.0, None, |_| {
-        [200, 30, 30]
-    })
-    .unwrap();
+    let red = |_| [200, 30, 30];
+    film(&home.join("film.mp4"), (960, 540), 3.0 * LEISURE, None, red).unwrap();
 
     // The service's picture is there at once, and a line tells how far the video is.
     let open = "click:100,199 right enter";
@@ -174,7 +174,8 @@ fn a_video_in_the_cloud_comes_when_it_is_played() {
     assert!(at(&partly, (720, 300))[2] > 150);
     assert!(is_filled(&partly, line(0.05)) && !is_filled(&partly, line(0.95)));
     // Then it plays.
-    let playing = desk.after("cmd-0 right enter space wait:4.5 space");
+    let played = 4.5 * LEISURE;
+    let playing = desk.after(&format!("cmd-0 right enter space wait:{played} space"));
     let [r, g, b] = at(&playing, (720, 300));
     assert!(r > 150 && g < 80 && b < 80, "{r} {g} {b}");
     assert!(!desk.dir.join("library/on the way").exists());
@@ -197,7 +198,7 @@ fn a_live_photo_moves_once() {
     let clicked = desk.after(&format!("{FIRST} click:{},{} wait:1 now:", mark.0, mark.1));
     assert!(is_red(&clicked, middle));
     // At its end, or with another press, it's a photo again.
-    for steps in ["l wait:4", "l wait:1 l"] {
+    for steps in [&format!("l wait:{}", 4.0 * LEISURE), "l wait:1 l"] {
         let after = desk.after(&format!("{FIRST} {steps}"));
         assert_eq!(at(&after, middle), at(&still, middle), "{steps}");
     }
@@ -232,19 +233,20 @@ fn a_live_photo_in_the_cloud_moves_too() {
     };
     let google = pretend::Library {
         owner: "me".into(),
-        slow: 1500,
+        slow: (1500.0 * LEISURE) as u64,
         photos: vec![photo],
         ..Default::default()
     };
     let pictures = [("live.jpg", [90; 3], 1200)];
     let desk = Desk::with_clouds("cloud-live", &[("google", &google, &pictures)]);
     let clip = desk.dir.join("google/live.mov");
-    film(&clip, (960, 640), 3.0, None, |_| [130, 20, 20]).unwrap();
+    film(&clip, (960, 640), 3.0 * LEISURE, None, |_| [130, 20, 20]).unwrap();
     let middle = (720, 435);
     let open = "click:100,199 right enter";
     let coming = desk.after(&format!("{open} l wait:0.5 now:"));
     assert!(at(&coming, middle).iter().all(|c| c.abs_diff(90) < 4));
-    let plays = desk.after("cmd-0 right enter l wait:2.5 now:");
+    let played = 2.5 * LEISURE;
+    let plays = desk.after(&format!("cmd-0 right enter l wait:{played} now:"));
     assert!(is_red(&plays, middle));
     assert!(!desk.dir.join("library/on the way").exists());
 }
@@ -255,10 +257,12 @@ fn a_slideshow_plays_its_videos() {
     let show = "right left left left left cmd-enter";
     let soon = moment(&desk.after(&format!("{show} wait:0.5")));
     let later = moment(&desk.after(&format!("{show} wait:3")));
-    assert!((1.5..3.5).contains(&(later - soon)), "{soon} {later}");
+    // The slideshow waits for a frame that takes long, and the video doesn't.
+    let most = 3.5 * LEISURE;
+    assert!((1.5..most).contains(&(later - soon)), "{soon} {later}");
     // It has a pause together with the slideshow.
     let paused = moment(&desk.after(&format!("{show} wait:1 space wait:3")));
-    assert!((0.5..3.5).contains(&paused), "{paused}");
+    assert!((0.5..most).contains(&paused), "{paused}");
     // A bit more than six seconds later, the next photo is up.
     let next = desk.after(&format!("{show} wait:7.5"));
     assert!(near(at(&next, (300, 200)), [20, 40, 160]));

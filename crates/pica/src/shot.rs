@@ -502,7 +502,10 @@ impl Shot {
                     let (calm, seconds) = still.get();
                     let long = calm >= FEWEST && seconds >= frames as f64 / 60.0;
                     let plays = pica.is_show_moving() && played >= moving;
-                    calm >= frames || long || plays || took > LONGEST
+                    // How far a video is, is told again and again.
+                    let fetches = pica.is_fetching_video() && busy.is_empty();
+                    let goes_on = fetches && passed.get() >= FEWEST && took >= frames as f64 / 60.0;
+                    calm >= frames || long || plays || goes_on || took > LONGEST
                 })
                 .await;
                 let took = started.elapsed().as_secs_f64();
