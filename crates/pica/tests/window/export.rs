@@ -3,13 +3,12 @@
 use super::*;
 
 /// Buttons of the export dialog.
-const SECOND_FORMAT: &str = "click:671,388";
-const LARGEST_1280: &str = "click:837,420";
-const NO_LOCATION: &str = "click:673,484";
-const COPY: &str = "click:768,549";
+const LARGEST_1280: &str = "click:1280_px";
+const NO_LOCATION: &str = "click:No_location";
+const COPY: &str = "click:Copy";
 
-/// What the second format is. Only a Mac writes HEIC.
-const SECOND: &str = if cfg!(target_os = "macos") {
+/// Another format than at first. Only a Mac is sure to write HEIC.
+const OTHER: &str = if cfg!(target_os = "macos") {
     "heic"
 } else {
     "png"
@@ -47,14 +46,17 @@ fn photos_are_copied_and_exported() {
     assert_eq!(names(&copied), ["2026-03-03_10-00-00_000.jpg"]);
 
     // Several, the way the user wants them.
-    let steps = format!("cmd-a cmd-shift-e {SECOND_FORMAT} {LARGEST_1280} {NO_LOCATION} {COPY}");
+    let steps = format!(
+        "cmd-a cmd-shift-e click:{} {LARGEST_1280} {NO_LOCATION} {COPY}",
+        OTHER.to_uppercase()
+    );
     desk.after(&steps);
-    let all = [1, 2, 3, 4].map(|day| format!("2026-03-0{day}_10-00-00_000.{SECOND}"));
+    let all = [1, 2, 3, 4].map(|day| format!("2026-03-0{day}_10-00-00_000.{OTHER}"));
     assert_eq!(names(&copied), all);
 
     // That's how it starts the next time.
     let out = desk.dir.join("out");
     let folder = format!("folder:{}", out.display());
     desk.after(&format!("right left left left cmd-shift-e {folder} enter"));
-    assert_eq!(names(&out), [format!("2026-03-04_10-00-00_000.{SECOND}")]);
+    assert_eq!(names(&out), [format!("2026-03-04_10-00-00_000.{OTHER}")]);
 }

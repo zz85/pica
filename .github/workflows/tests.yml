@@ -108,23 +108,29 @@ jobs:
           - part: pictures
           # With Windows' own Credential Manager, and pages in Edge's web view.
           - part: sign-in
+            of: "--bins --test window"
             tests: "webpage sign_in::"
           - part: clouds
             tests: "clouds::"
           - part: window 1
-            tests: "albums:: around:: collage:: export:: faces:: homes::"
+            tests: "albums:: around:: blur:: collage:: export:: faces:: homes::"
           - part: window 2
-            tests: "map:: play:: sight:: timeline:: tray:: yearly::"
+            tests: "map:: play:: sight::"
           - part: window 3
-            tests: "movie:: suggest:: update:: video::"
-          # All others.
+            tests: "movie:: suggest:: update::"
           - part: window 4
+            tests: "timeline:: tray:: upscale:: video:: yearly::"
+          # All others.
+          - part: window 5
             tests: >-
-              --skip webpage --skip sign_in:: --skip clouds::
-              --skip albums:: --skip around:: --skip collage:: --skip export:: --skip faces::
-              --skip homes:: --skip map:: --skip play:: --skip sight:: --skip timeline::
-              --skip tray:: --skip yearly:: --skip movie:: --skip suggest:: --skip update::
-              --skip video::
+              --skip sign_in:: --skip clouds::
+              --skip albums:: --skip around:: --skip blur:: --skip collage:: --skip export::
+              --skip faces:: --skip homes:: --skip map:: --skip play:: --skip sight::
+              --skip movie:: --skip suggest:: --skip update:: --skip timeline:: --skip tray::
+              --skip upscale:: --skip video:: --skip yearly::
+          - part: app
+            of: "--bins"
+            tests: "--skip webpage"
     env:
       AWS_LC_SYS_PREBUILT_NASM: 1
     steps:
@@ -171,7 +177,7 @@ jobs:
         run: |
           failed=0
           timeout 3000 cargo test --release --no-fail-fast -p pica --features shot \
-            --bins --test window -- --test-threads 1 ${{ matrix.tests }} > window.txt 2>&1 || failed=1
+            ${{ matrix.of || '--test window' }} -- --test-threads 1 ${{ matrix.tests }} > window.txt 2>&1 || failed=1
           python .github/trial/said.py window window.txt
           exit $failed
       - name: "Picture: failed test 1"

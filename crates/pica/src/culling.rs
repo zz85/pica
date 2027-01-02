@@ -9,7 +9,7 @@ use crate::{
     system,
     table::{MOST, Spot, Table},
     viewer::Compare,
-    window::{self, ACCENT, BORDER, Pica, SECONDARY, button, overlay},
+    window::{self, ACCENT, BORDER, Pica, SECONDARY, button, called, overlay},
 };
 use gpui::{
     Animation, AnimationExt as _, AppContext as _, Context, Div, ElementId, IntoElement, Pixels,
@@ -560,7 +560,8 @@ impl Pica {
 
 /// One choice of several.
 pub fn part(id: &'static str, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
-    div()
+    let label = label.into();
+    let part = div()
         .id(id)
         .px(px(8.0))
         .h(px(20.0))
@@ -572,7 +573,8 @@ pub fn part(id: &'static str, label: impl Into<SharedString>, on: bool) -> State
         .text_color(rgb(if on { 0xffffff } else { SECONDARY }))
         .when(on, |part| part.bg(rgb(ACCENT)))
         .hover(|s| s.text_color(rgb(0xffffff)))
-        .child(label.into())
+        .child(label.clone());
+    called(part, label)
 }
 
 /// The photo to go to when one has left the list: the next one that's still

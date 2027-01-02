@@ -5,17 +5,10 @@ use super::*;
 use kind::{ABOUT, NAME, make, pack};
 use pica_library::update::FILE;
 
-/// On the card at the bottom of the sidebar.
-const YES: &str = "click:189,783";
-const NO: &str = "click:152,783";
-const UPDATE: &str = "click:175,783";
-const LATER: &str = "click:194,761";
 /// Looking for newer ones, in the settings of a copy that can be replaced.
-fn switch() -> String {
-    format!("cmd-, click:896,{} escape", 651 - LOWER)
-}
+const SWITCH: &str = "cmd-, click:updates escape";
 
-/// What the card is about.
+/// What the card at the bottom of the sidebar is about.
 #[derive(Debug, PartialEq)]
 enum Card {
     None,
@@ -24,18 +17,16 @@ enum Card {
     Restart,
 }
 
-/// Goes by how wide the blue button is.
-fn card(picture: &RgbaImage) -> Card {
-    let is_blue = |x: &u32| {
-        let [r, _, b] = at(picture, (*x, 776));
-        b > 200 && r < 90
-    };
-    match (130..212).filter(is_blue).count() {
-        0 => Card::None,
-        20..40 => Card::Ask,
-        40..55 => Card::Restart,
-        55..70 => Card::Offer,
-        wide => panic!("what's {wide} points wide?"),
+/// What it's about after doing something.
+fn card(desk: &Desk, steps: &str) -> Card {
+    let names = desk.names(steps);
+    let has = |name: &str| names.iter().any(|own| own == name);
+    match [has("Yes"), has("Update…"), has("Restart")] {
+        [false, false, false] => Card::None,
+        [true, false, false] => Card::Ask,
+        [false, true, false] => Card::Offer,
+        [false, false, true] => Card::Restart,
+        _ => panic!("too much: {names:?}"),
     }
 }
 
@@ -139,8 +130,8 @@ fn pica_makes_way_for_a_newer_one() {
     let looked = |desk: &Desk| desk.remembers(4).setting("update.looked");
 
     // One that was built with cargo says nothing, also not when it's asked.
-    assert_eq!(card(&desk.after("")), Card::None);
-    assert_eq!(card(&desk.after("cmd-shift-u enter")), Card::None);
+    assert_eq!(card(&desk, ""), Card::None);
+    assert_eq!(card(&desk, "cmd-shift-u enter"), Card::None);
 
     desk.program = make(&apps.join(NAME), &desk.program, "0.2.0");
     let is_new = || {
@@ -153,29 +144,29 @@ fn pica_makes_way_for_a_newer_one() {
         is_new
     };
     // It doesn't look before somebody says so, or there would be an offer.
-    assert_eq!(card(&desk.after("")), Card::Ask);
-    assert_eq!(card(&desk.after(NO)), Card::None);
-    assert_eq!(card(&desk.after("")), Card::None);
+    assert_eq!(card(&desk, ""), Card::Ask);
+    assert_eq!(card(&desk, "click:No"), Card::None);
+    assert_eq!(card(&desk, ""), Card::None);
 
     // With nothing newer, there's nothing to say, and it's enough for today.
     say(&from, "0.1.0");
-    assert_eq!(card(&desk.after(&switch())), Card::None);
+    assert_eq!(card(&desk, SWITCH), Card::None);
     assert!(looked(&desk).is_some());
     say(&from, "9.0.0");
-    assert_eq!(card(&desk.after("")), Card::None);
+    assert_eq!(card(&desk, ""), Card::None);
     desk.remembers(4).set_setting("update.looked", "1000");
-    assert_eq!(card(&desk.after("")), Card::Offer);
-    assert_eq!(card(&desk.after(LATER)), Card::None);
+    assert_eq!(card(&desk, ""), Card::Offer);
+    assert_eq!(card(&desk, "click:✕"), Card::None);
 
     // Nothing changes without a yes, or if something is wrong with it.
-    assert_eq!(card(&desk.after(&format!("{UPDATE} escape"))), Card::Offer);
+    assert_eq!(card(&desk, "click:Update… escape"), Card::Offer);
     fs::write(&archive, "not an archive").unwrap();
-    assert_eq!(card(&desk.after(&format!("{UPDATE} enter"))), Card::Offer);
+    assert_eq!(card(&desk, "click:Update… enter"), Card::Offer);
     assert!(!is_new());
 
     fs::remove_file(&archive).unwrap();
     pack(&new, &archive);
-    assert_eq!(card(&desk.after(&format!("{UPDATE} enter"))), Card::Restart);
+    assert_eq!(card(&desk, "click:Update… enter"), Card::Restart);
     assert!(is_new());
 }
 
@@ -187,12 +178,11 @@ fn looking_once_needs_no_setting() {
     desk.program = make(&apps.join(NAME), &desk.program, "0.2.0");
     desk.updates = Some(from.clone());
     // Nobody answers, and that's said. The question is still there.
-    let silent = desk.after("cmd-shift-u");
-    assert_eq!(card(&silent), Card::Ask);
+    assert_eq!(card(&desk, "cmd-shift-u"), Card::Ask);
     say(&from, "9.0.0");
-    assert_eq!(card(&desk.after("cmd-shift-u escape")), Card::Offer);
-    assert_eq!(card(&desk.after("")), Card::Ask);
-    assert_eq!(card(&desk.after(YES)), Card::Offer);
+    assert_eq!(card(&desk, "cmd-shift-u escape"), Card::Offer);
+    assert_eq!(card(&desk, ""), Card::Ask);
+    assert_eq!(card(&desk, "click:Yes"), Card::Offer);
     // From then on, it does that by itself.
-    assert_eq!(card(&desk.after("")), Card::Offer);
+    assert_eq!(card(&desk, ""), Card::Offer);
 }

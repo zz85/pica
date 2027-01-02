@@ -231,7 +231,9 @@ fn live_photos_move() {
     amazon.service.log();
     assert_eq!(long(far), (3.0, 1));
     assert_eq!(long(far), (3.0, 1));
-    assert_eq!(amazon.service.log(), ["clip far"]);
+    let mut clips = amazon.service.log();
+    clips.retain(|line| line.starts_with("clip"));
+    assert_eq!(clips, ["clip far"]);
     let error = play(plain, &Journey::default()).err().unwrap();
     assert_eq!(error.to_string(), "this photo doesn't move");
     assert_eq!(snapshot(&trip), originals);

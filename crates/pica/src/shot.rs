@@ -6,16 +6,16 @@
 use crate::{WINDOW, watch::BUDGET, webpage::look, window::Pica};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{
-    App, AppContext as _, AsyncWindowContext, Context, Keystroke, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollEvent,
-    TouchPhase, Window, point, px, size,
+    App, AppContext as _, AsyncWindowContext, Bounds, Canvas, Context, Keystroke, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, PlatformInput, Point, ScrollDelta,
+    ScrollEvent, SharedString, Styled as _, TouchPhase, Window, canvas, point, px, size,
 };
 use image::{Pixel as _, RgbaImage, imageops};
 use pica_cloud::pretend::Pretend;
 use pica_library::{Service, dates, update::Releases};
 use std::{
     cell::{Cell, RefCell},
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     path::PathBuf,
     rc::Rc,
     sync::Arc,
@@ -52,14 +52,14 @@ pub struct Shot {
 /// Something the user could do.
 enum Step {
     Press(Keystroke),
-    /// `click:x,y`, in points.
-    Click(Point<Pixels>, usize),
+    /// `click:x,y`, in points, or `click:Show_In…` for what says that.
+    Click(Place, usize),
     /// `right:x,y`, with the other button.
-    RightClick(Point<Pixels>),
+    RightClick(Place),
     /// `drag:x,y>x,y`, or `hold:` to not let go. `alt-drag:` holds the option key.
     Drag(Point<Pixels>, Point<Pixels>, &'static str),
     /// `move:x,y`.
-    Move(Point<Pixels>),
+    Move(Place),
     /// `scroll:x,y>right,down`, with two fingers. `shift-scroll:` holds shift, and
     /// `cmd-scroll:` the command key.
     Scroll(Point<Pixels>, Point<Pixels>, Modifiers),
@@ -77,7 +77,51 @@ enum Step {
     Now,
 }
 
+/// Where to go with the mouse.
+#[derive(Clone, Copy)]
+enum Place {
+    At(Point<Pixels>),
+    /// To a button, wherever it is. Words are as wide as the font of a system.
+    Words(&'static str),
+}
+
+impl Place {
+    fn parse(text: &'static str) -> Self {
+        let place = text.split_once(',').map(|(x, y)| (x.parse(), y.parse()));
+        match place {
+            Some((Ok(x), Ok(y))) => Self::At(point(px(x), px(y))),
+            _ => Self::Words(text),
+        }
+    }
+
+    fn find(self) -> Result<Point<Pixels>> {
+        let words = match self {
+            Self::At(at) => return Ok(at),
+            Self::Words(words) => words.replace('_', " "),
+        };
+        let spot = SPOTS.with_borrow(|spots| spots.get(&*words).copied());
+        let spot = spot.with_context(|| format!("nothing says “{words}”"))?;
+        Ok(spot.center())
+    }
+}
+
+/// Put on something that can be clicked, this notes where that is. If there are
+/// several with the same words, it's the last one, which is in front of the others.
+pub fn spot(words: impl Into<SharedString>) -> Canvas<()> {
+    let words = words.into();
+    let note = move |bounds, _: &mut Window, _: &mut App| {
+        SPOTS.with_borrow_mut(|spots| _ = spots.insert(words.clone(), bounds));
+    };
+    canvas(note, |_, (), _, _| {}).absolute().inset_0()
+}
+
+/// What was on the screen before may not be there any more.
+pub fn forget_spots() {
+    SPOTS.with_borrow_mut(HashMap::clear);
+}
+
 thread_local! {
+    static SPOTS: RefCell<HashMap<SharedString, Bounds<Pixels>>> = RefCell::default();
     static LENDS: Cell<bool> = const { Cell::new(false) };
     static COPIED: Cell<Option<&'static str>> = const { Cell::new(None) };
     static FOLDER: Cell<Option<&'static str>> = const { Cell::new(None) };
@@ -106,10 +150,10 @@ impl Step {
             Ok(point(px(x.parse()?), px(y.parse()?)))
         };
         Ok(match step.split_once(':') {
-            Some(("click", to)) => Self::Click(at(to)?, 1),
-            Some(("double", to)) => Self::Click(at(to)?, 2),
-            Some(("right", to)) => Self::RightClick(at(to)?),
-            Some(("move", to)) => Self::Move(at(to)?),
+            Some(("click", to)) => Self::Click(Place::parse(to), 1),
+            Some(("double", to)) => Self::Click(Place::parse(to), 2),
+            Some(("right", to)) => Self::RightClick(Place::parse(to)),
+            Some(("move", to)) => Self::Move(Place::parse(to)),
             Some(("copied", text)) => Self::Copied(text),
             Some(("folder", folder)) => Self::Folder(folder),
             Some(("unlock", answer)) => Self::Unlock(answer == "yes"),
@@ -149,7 +193,8 @@ impl Step {
             Self::Folder(folder) => FOLDER.set(Some(folder)),
             Self::Unlock(yes) => crate::lock::pretend::answer(yes),
             Self::Press(key) => _ = cx.update(|window, cx| window.dispatch_keystroke(key, cx))?,
-            Self::Move(at) => {
+            Self::Move(place) => {
+                let at = place.find()?;
                 _ = cx.update(|window, cx| window.dispatch_event(to(at, false), cx))?
             }
             Self::Scroll(at, by, modifiers) => {
@@ -168,7 +213,8 @@ impl Step {
                     cx.update(|window, cx| window.dispatch_event(scroll, cx))?;
                 }
             }
-            Self::Click(at, times) => {
+            Self::Click(place, times) => {
+                let at = place.find()?;
                 cx.update(|window, cx| window.dispatch_event(to(at, false), cx))?;
                 let held = Modifiers::default();
                 let mouse = cx.update(|window, _| Mouse::new(window, held))??;
@@ -177,7 +223,8 @@ impl Step {
                     mouse.send(Deed::LetGo, at, count, cx)?;
                 }
             }
-            Self::RightClick(at) => {
+            Self::RightClick(place) => {
+                let at = place.find()?;
                 cx.update(|window, cx| window.dispatch_event(to(at, false), cx))?;
                 let down = PlatformInput::MouseDown(MouseDownEvent {
                     button: MouseButton::Right,
@@ -331,11 +378,12 @@ impl Shot {
                     // A message that fades isn't a change. What matters is known
                     // to be busy.
                     let before = still.get();
-                    // Without anything new, there wouldn't be this frame. Nor should the
-                    // console tell about it, as that would be something new.
+                    // The console shouldn't tell that this frame is slow while nothing
+                    // moves. There's only one as this asks for it, and telling about it
+                    // would lead to another.
                     let _ = pica.update(cx, |pica, _| {
                         let watch = &mut pica.stage.borrow_mut().watch;
-                        watch.quiet |= before.0 > 0 && !watch.is_moving();
+                        watch.quiet |= !watch.is_moving();
                     });
                     if cx.update(frame).is_err() {
                         return;
@@ -474,6 +522,9 @@ fn save(
     to: &PathBuf,
 ) -> Result<()> {
     println!("previews made: {}", pica.editing.previews.rounds);
+    let mut names = SPOTS.with_borrow(|spots| Vec::from_iter(spots.keys().cloned()));
+    names.sort();
+    println!("on screen: {}", names.join("|"));
     let photos = pica.stage.borrow_mut().picture()?;
     let mut all = RgbaImage::from_pixel(
         interface.width(),

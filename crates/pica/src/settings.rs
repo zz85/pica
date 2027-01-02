@@ -5,7 +5,7 @@ use crate::{
     dialog::{Dialog, chip, choices},
     editing::SECTIONS,
     lock,
-    window::{ACCENT, HOVER, Pica, SECONDARY},
+    window::{ACCENT, HOVER, Pica, SECONDARY, called},
 };
 use gpui::{Context, Div, Stateful, div, prelude::*, px, rgb};
 use pica_edit::Group;
@@ -246,7 +246,7 @@ impl Pica {
     }
 
     fn setting(&self, setting: Setting, cx: &mut Context<Self>) -> Stateful<Div> {
-        div()
+        let row = div()
             .id(setting.name())
             .flex_none()
             .p(px(8.0))
@@ -271,7 +271,8 @@ impl Pica {
                     ),
             )
             .child(switch(self.has(setting)))
-            .on_click(cx.listener(move |this, _, _, cx| this.switch(setting, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.switch(setting, cx)));
+        called(row, setting.name())
     }
 }
 

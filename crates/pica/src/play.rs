@@ -8,7 +8,7 @@ use crate::{
     slides::{Choice, Effect, Phase, SECONDS, Slides},
     system::{self, Awake},
     text,
-    window::{BORDER, Pica, SECONDARY, button},
+    window::{BORDER, Pica, SECONDARY, button, called},
 };
 use gpui::{
     AppContext as _, Bounds, Canvas, Context, Div, FontWeight, IntoElement, MouseButton,
@@ -896,9 +896,10 @@ pub enum Sign {
 
 /// A button with a drawing on it. Fonts have these only as emoji.
 pub fn sign(id: &'static str, sign: Sign) -> Stateful<Div> {
-    button(id, "")
+    let button = button(id, "")
         .px(px(8.0))
-        .child(drawing(sign).size(px(10.0)))
+        .child(drawing(sign).size(px(10.0)));
+    called(button, id)
 }
 
 /// Just the drawing.

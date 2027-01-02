@@ -35,7 +35,8 @@ export CARGO_TARGET_DIR=/tmp/pica-hidden CARGO_BUILD_BUILD_DIR=$PWD/target
 
 # See the interface without a screen: does something, then saves a picture.
 # Each step waits until the app is at rest; "wait:3" waits for 3 seconds.
-# Others are in crates/pica/src/shot.rs, such as clicks, drags, and what to answer
+# "click:Show_In…" clicks on the button that says that, as it's elsewhere on other systems.
+# Others are in crates/pica/src/shot.rs, such as drags, and what to answer
 # when the app asks for a folder.
 # Builds with this feature stay hidden and never take the focus. The user is
 # working on this Mac, so don't open windows to check something

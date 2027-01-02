@@ -36,7 +36,7 @@ fn a_photo_can_be_shown_in_its_folder() {
     };
     assert!(!is_wide("j 1") && is_wide("j v 1") && is_wide("j click:642,329 1"));
     // Then there's the folder, where it's also the second.
-    let folder = desk.after(&format!("click:410,20 {SECOND} j 2 3"));
+    let folder = desk.after(&format!("click:Grid {SECOND} j 2 3"));
     assert_eq!(shown(&folder), 2);
     let stars: Vec<u8> = desk.marks().iter().map(|mark| mark.0).collect();
     assert_eq!(stars, [0, 3, 0, 0]);
@@ -58,7 +58,7 @@ fn the_places_of_a_photo_are_one_click_away() {
         "right:394,135 2",
         &format!("{SECOND} j down down up enter"),
         &format!("{SECOND} enter j 2"),
-        &format!("{SECOND} i click:1128,700 2"),
+        &format!("{SECOND} i click:Show_In… 2"),
     ] {
         assert_eq!(shown(&desk.after(steps)), 2, "{steps}");
     }

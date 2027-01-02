@@ -837,24 +837,39 @@ mod tests {
                 });
                 let seen = seen.unwrap();
                 let [right, down, ahead] = gaze.axes();
+                // What's at a place of the picture.
+                let way = |x: f32, y: f32| {
+                    let across = (x + 0.5 - 150.0) / 100.0 * gaze.reach();
+                    let along = (y + 0.5 - 100.0) / 100.0 * gaze.reach();
+                    let away = across.hypot(along);
+                    let (aside, far) = onto_globe(away, gaze.behind());
+                    let sideways = add(right.map(|v| v * across), down, along);
+                    add(ahead.map(|v| v * far), sideways, aside / away)
+                };
                 for (x, y) in (0..height)
                     .step_by(5)
                     .flat_map(|y| (0..width).map(move |x| (x, y)))
                 {
-                    let across = (x as f32 + 0.5 - 150.0) / 100.0 * gaze.reach();
-                    let along = (y as f32 + 0.5 - 100.0) / 100.0 * gaze.reach();
-                    let away = across.hypot(along);
-                    let (aside, far) = onto_globe(away, gaze.behind());
-                    let sideways = add(right.map(|v| v * across), down, along);
-                    let way = add(ahead.map(|v| v * far), sideways, aside / away);
-                    let (found, wanted) = (seen.at(x, y), colors(way));
-                    if globe.kind == Kind::Dome && globe.in_photo(way)[2] < (RIM - FADE).cos() {
+                    let (x_at, y_at) = (x as f32, y as f32);
+                    let (found, here) = (seen.at(x, y), way(x_at, y_at));
+                    if globe.kind == Kind::Dome && globe.in_photo(here)[2] < (RIM - FADE).cos() {
                         // Nobody saw that, but it isn't a hole either.
                         assert!(found.iter().all(|&v| v > 10), "{x}, {y}: {found:?}");
                         continue;
                     }
-                    let alike = found.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 4);
-                    assert!(alike, "{:?} {x}, {y}: {found:?} {wanted:?}", globe.kind);
+                    // A graphics card, or what stands in for one, may be off by a bit of
+                    // a pixel, which is a lot next to a pole.
+                    let near = [(0.0, 0.0), (0.4, 0.0), (-0.4, 0.0), (0.0, 0.4), (0.0, -0.4)];
+                    let alike = near.iter().any(|(right, down)| {
+                        let wanted = colors(way(x_at + right, y_at + down));
+                        found.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 4)
+                    });
+                    assert!(
+                        alike,
+                        "{:?} {x}, {y}: {found:?} {:?}",
+                        globe.kind,
+                        colors(here)
+                    );
                 }
             }
         }

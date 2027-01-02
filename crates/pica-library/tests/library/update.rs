@@ -159,7 +159,17 @@ fn a_newer_one_takes_its_place() {
     let releases = release(&there, "9.0.0");
     let this = App::of(&old.join(PROGRAM)).unwrap();
     assert!(this.can_change());
-    assert_eq!((this.path(), this.folder()), (&*old, &*here));
+    // Only tests need the long form that Windows has for paths.
+    let plain = |path: &Path| {
+        path.to_str()
+            .unwrap()
+            .trim_start_matches(r"\\?\")
+            .to_owned()
+    };
+    assert_eq!(
+        [this.path(), this.folder()].map(plain),
+        [&*old, &*here].map(plain)
+    );
     assert!(this.program().exists());
     // Nobody has to close it for that.
     let mut running = start(&old);

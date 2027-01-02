@@ -271,7 +271,7 @@ fn a_saved_slideshow_has_its_videos_and_their_sound() {
     fs::create_dir_all(&out).unwrap();
     // A photo, two seconds of it, and then the video.
     desk.after(&format!(
-        "right left left left left shift-right cmd-shift-enter click:880,373 click:610,433 \
+        "right left left left left shift-right cmd-shift-enter click:Cut click:2_s \
          folder:{} enter",
         out.display()
     ));

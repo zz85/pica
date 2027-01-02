@@ -58,7 +58,7 @@ fn the_same_part_stays_in_view() {
     let desk = Desk::new("upscale-zoomed");
     // Once the model is there, without the photo.
     desk.after("right right right right right enter shift-e enter");
-    desk.after(&format!("cmd-, {} enter", switch("scroll through")));
+    desk.after("cmd-, click:scroll_through enter");
     // The blue quarter's corner is somewhere in the picture.
     let closer = format!("{OPEN} scroll:900,500>0,100");
     let (before, after) = (
@@ -87,11 +87,13 @@ fn the_same_part_stays_in_view() {
 #[test]
 fn the_way_is_chosen_in_the_settings() {
     let desk = Desk::new("upscale-ways");
-    desk.after(&format!("cmd-, {} enter {OPEN} shift-e enter", upscaler(2)));
+    desk.after(&format!(
+        "cmd-, click:Careful,_2× enter {OPEN} shift-e enter"
+    ));
     assert_eq!(larger(&desk), ["pulse2-2400x1600.jpg"]);
     // Another way makes it again, from the photo itself. All that are selected at once.
     desk.after(&format!("{OPEN} shift-e"));
-    desk.after(&format!("cmd-, {} enter cmd-a shift-e", upscaler(1)));
+    desk.after("cmd-, click:Restore,_4× enter cmd-a shift-e");
     assert_eq!(larger(&desk), ["nerve4-4800x3200.jpg"; 4]);
     let large = desk.after(OPEN);
     assert!(near(grey(&large), LIGHT));

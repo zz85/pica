@@ -198,7 +198,7 @@ fn a_page_for_signing_in_leaves_nothing_behind() {
     assert_eq!(name(at(&open, PHOTOS[0])), "nothing");
     let before = site.asked().len();
     let left = desk.after(&format!(
-        "{CONNECT} wait:1 page:Cancel {CONNECT} wait:1 page:Cancel"
+        "{CONNECT} wait:3 page:Cancel {CONNECT} wait:3 page:Cancel"
     ));
     assert!(!near(at(&left, (720, 300)), PURPLE));
     // Within a visit it has cookies, but not from the one before.

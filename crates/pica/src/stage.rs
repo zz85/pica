@@ -773,7 +773,7 @@ impl Stage {
 }
 
 /// Gets a picture back from the graphics card.
-#[cfg(feature = "shot")]
+#[cfg(any(test, feature = "shot"))]
 pub fn read(
     device: &wgpu::Device,
     queue: &wgpu::Queue,

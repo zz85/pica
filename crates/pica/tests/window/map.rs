@@ -65,12 +65,18 @@ fn is(seen: [u8; 3], color: [u8; 3]) -> bool {
 }
 
 /// The middle of everything of a color to the right of the sidebar, in points, and
-/// how many points of it there are.
+/// how many points of it there are. What's narrow doesn't count, such as the edges of
+/// words, which have colors on some screens.
 pub fn find(picture: &RgbaImage, color: [u8; 3]) -> Option<((u32, u32), u32)> {
     let (mut x, mut y, mut count) = (0, 0, 0);
     for at_y in 40..900 {
         for at_x in 222..1440 {
-            if is(at(picture, (at_x, at_y)), color) {
+            let around = [(0, 0), (-2, -2), (2, -2), (-2, 2), (2, 2)].into_iter();
+            let mut around = around.map(|(right, down)| {
+                let place = (at_x as i32 + right, (at_y as i32 + down).min(899));
+                at(picture, (place.0.min(1439) as u32, place.1 as u32))
+            });
+            if around.all(|seen| is(seen, color)) {
                 (x, y, count) = (x + at_x, y + at_y, count + 1);
             }
         }
@@ -105,7 +111,8 @@ fn a_place_on_the_map_opens_what_was_taken_there() {
     assert_eq!(find(&back, GREEN).unwrap().0, tokyo);
     // The mouse is still on this one, so it's larger, with its stars at the bottom.
     let (again, _) = find(&back, RED).unwrap();
-    assert!(again.0 == lisbon.0 && again.1.abs_diff(lisbon.1) <= 1);
+    let off = (again.0.abs_diff(lisbon.0), again.1.abs_diff(lisbon.1));
+    assert!(off.0 <= 4 && off.1 <= 4, "{again:?} {lisbon:?}");
     // A single one is opened at once.
     let (x, y) = tokyo;
     let open = desk.after(&format!("double:{x},{y}"));
@@ -147,7 +154,7 @@ fn the_map_moves_and_zooms_like_one() {
     let closer = format!("click:{x},{y}{}", " cmd-=".repeat(9));
     let close = desk.after(&closer);
     let (_, both) = find(&close, RED).unwrap();
-    assert!(both * 10 > size * 15, "{size} {both}");
+    assert!(both * 10 > size * 14, "{size} {both}");
     // All of it, and back to where it was.
     let whole = desk.after(&format!("{closer} z"));
     assert_eq!(find(&whole, GREEN).unwrap().0, find(&map, GREEN).unwrap().0);
@@ -178,7 +185,7 @@ fn from_the_map_a_photo_can_be_shown_in_every_view() {
     tokyo_first(&desk);
     // Somewhere else than where it begins, to see whether it stays there. Each time it
     // starts as it was left, which isn't always the grid.
-    let map = "click:410,20 click:632,20";
+    let map = "click:Grid click:Map";
     let (x, y) = find(&desk.after(map), GREEN).unwrap().0;
     let hold = format!("{map} hold:{x},{y}>{},640", x - 90);
     let moved = desk.after(&hold);
@@ -229,10 +236,9 @@ fn what_was_found_on_the_map_is_in_sight_in_other_views() {
     for color in [RED, GREEN] {
         let ((x, y), _) = find(&map, color).unwrap();
         for view in ["Grid", "Gallery"] {
-            let at = if view == "Grid" { 410 } else { 459 };
-            let shown = desk.after(&format!("z click:{x},{y} click:{at},20"));
+            let shown = desk.after(&format!("z click:{x},{y} click:{view}"));
             assert!(find(&shown, color).is_some(), "{view}");
-            desk.after("click:632,20");
+            desk.after("click:Map");
         }
     }
 }

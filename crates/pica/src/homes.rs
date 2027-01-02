@@ -6,7 +6,7 @@ use crate::{
     dialog::Dialog,
     system, text,
     views::{Arrangement, arrangements, caption},
-    window::{ACCENT, HOVER, LINK, Pica, SECONDARY},
+    window::{ACCENT, HOVER, LINK, Pica, SECONDARY, called},
 };
 use gpui::{Context, Div, FontWeight, SharedString, Stateful, div, prelude::*, px, rgb};
 use pica_library::{Description, EVERYTHING, Home, Kind, Part, Show, events};
@@ -291,13 +291,15 @@ impl Pica {
         let homes: Vec<&Home> = self.browsing.homes.iter().filter(is_told).collect();
         let more = homes.len().saturating_sub(most);
         let link = |id: usize, words: String| -> Stateful<Div> {
-            div()
+            let words = SharedString::from(words);
+            let link = div()
                 .id(("link", id))
                 .max_w(px(200.0))
                 .truncate()
                 .text_color(rgb(LINK))
                 .hover(|link| link.underline())
-                .child(words)
+                .child(words.clone());
+            called(link, words)
         };
         let last = homes.len().min(most).saturating_sub(1);
         let links = homes.iter().take(most).enumerate().map(|(at, home)| {

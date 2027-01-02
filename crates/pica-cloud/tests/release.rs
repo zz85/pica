@@ -4,7 +4,7 @@ mod server;
 
 use pica_cloud::{
     Stop,
-    release::{Releases, Version},
+    release::{FILE, Releases, Version},
 };
 use server::{Reply, Request};
 use sha2::{Digest, Sha256};
@@ -25,6 +25,7 @@ fn a_newer_version_comes_from_github() {
     let stored = Arc::new(Mutex::new(file.clone()));
     let asked = Arc::new(Mutex::new(Vec::new()));
     let (own, has, all) = (latest.clone(), stored.clone(), asked.clone());
+    let downloads = "https://github.com/zz85/pica/releases/download";
     server::start(temp.path(), move |request: &Request| {
         all.lock().unwrap().push(request.url.clone());
         // Nothing says who asks, or what for.
@@ -37,7 +38,7 @@ fn a_newer_version_comes_from_github() {
                 let (status, text) = own.lock().unwrap().clone();
                 Reply::new(status, text)
             }
-            "https://github.com/zz85/pica/releases/download/v9.1.0/Pica.zip" => {
+            url if url == format!("{downloads}/v9.1.0/{FILE}") => {
                 let to = "https://release-assets.githubusercontent.com/some/file?key=1";
                 Reply::new(302, "").with("Location", to)
             }
@@ -50,7 +51,7 @@ fn a_newer_version_comes_from_github() {
     let say = |status: u16, tag: &str| {
         // Where its file is, it can't choose.
         let text = format!(
-            r#"{{"tag_name":"{tag}","html_url":"https://example.com","assets":[{{"name":"Pica.zip",
+            r#"{{"tag_name":"{tag}","html_url":"https://example.com","assets":[{{"name":"{FILE}",
             "size":{size},"digest":"sha256:{sum}","browser_download_url":"https://example.com"}}]}}"#
         );
         *latest.lock().unwrap() = (status, text);
@@ -63,7 +64,7 @@ fn a_newer_version_comes_from_github() {
     assert!(release.version > Version::own());
     assert_eq!(release.version.to_string(), "9.1.0");
     assert_eq!(release.size, size as u64);
-    let to = temp.path().join("Pica.zip");
+    let to = temp.path().join(FILE);
     let mut heard = 0;
     let get = |heard: &mut u64| {
         let done = Releases::GitHub.download(&release, &to, &go, |bytes| *heard = bytes);

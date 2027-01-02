@@ -7,12 +7,12 @@ use pica_library::OWN;
 const FIRST: &str = "click:277,135";
 const SECOND: &str = "click:394,135";
 /// The buttons of the tray.
-const PLAY: &str = "click:1074,867";
-const COLLAGE: &str = "click:1130,867";
-const ALBUM: &str = "click:1206,867";
-const EXPORT: &str = "click:1278,867";
-const SHOW: &str = "click:1343,867";
-const EMPTY: &str = "click:1402,867";
+const PLAY: &str = "click:play_tray";
+const COLLAGE: &str = "click:Collage…";
+const ALBUM: &str = "click:Album…";
+const EXPORT: &str = "click:Export…";
+const SHOW: &str = "click:Show";
+const EMPTY: &str = "click:Empty";
 
 /// The shades of the pictures in the tray, from the left.
 fn in_tray(picture: &RgbaImage) -> Vec<u8> {

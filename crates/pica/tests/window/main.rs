@@ -45,43 +45,6 @@ use std::{
 const PHOTO: (u32, u32) = (574, 435);
 const EXPOSURE: (u32, u32) = (1295, 546);
 
-/// What can be switched in the settings, from the top.
-const SWITCHES: &[&str] = &[
-    "edit at once",
-    "film strip",
-    "scroll through",
-    "docked info",
-    "prompts",
-    "all looks",
-    "all sections",
-    "fisheye",
-    // Linux has no way to ask who somebody is.
-    #[cfg(not(target_os = "linux"))]
-    "hidden",
-    "stacks",
-];
-
-/// How much lower than on a Mac the settings begin. They're in the middle of the window.
-const LOWER: usize = (10 - SWITCHES.len()) * 575 / 20;
-
-/// Clicks a switch in the settings.
-fn switch(name: &str) -> String {
-    let number = SWITCHES.iter().position(|s| *s == name).expect(name);
-    format!("click:896,{}", 110 + LOWER + number * 575 / 10)
-}
-
-/// Clicks how long a stack can take: the first choice is 0.
-fn span(choice: u32) -> String {
-    let x = [567, 655, 739, 822][choice as usize];
-    format!("click:{x},{}", 692 - LOWER)
-}
-
-/// Clicks a way of making photos larger: the first choice is 0.
-fn upscaler(choice: u32) -> String {
-    let x = [571, 661, 749][choice as usize];
-    format!("click:{x},{}", 758 - LOWER)
-}
-
 struct Desk {
     dir: PathBuf,
     /// Folders in place of cloud services: "amazon=/some/folder".
@@ -141,6 +104,15 @@ impl Desk {
     /// Does something in the app, and returns a picture of the window after it.
     fn after(&self, steps: &str) -> RgbaImage {
         self.watch(steps).0
+    }
+
+    /// What can be clicked on after doing something.
+    fn names(&self, steps: &str) -> Vec<String> {
+        let (output, _) = self.run(steps);
+        let told = String::from_utf8_lossy(&output.stdout);
+        let mut lines = told.lines();
+        let names = lines.find_map(|line| line.strip_prefix("on screen: "));
+        names.expect(&told).split('|').map(str::to_owned).collect()
     }
 
     /// The picture, and how often previews of the looks were made.
@@ -421,7 +393,7 @@ fn scrolling_zooms_and_the_overview_moves() {
     let places = [(300, 300), (720, 470), (1300, 800)];
     let (blue, grey) = ([20, 40, 160], [60; 3]);
     let all = |picture: &RgbaImage, color| places.iter().all(|&p| near(at(picture, p), color));
-    desk.after(&format!("cmd-, {} enter", switch("scroll through")));
+    desk.after("cmd-, click:scroll_through enter");
     // Closer to the blue quarter, until that's all there is.
     let closer = "right left left left enter scroll:300,200>0,200";
     let picture = desk.after(closer);
@@ -533,12 +505,7 @@ fn settings_apply_at_once_and_after_a_restart() {
     assert!(!is_panel(&picture, panel) && !is_panel(&picture, sidebar));
 
     // The switches, one after the other. It's all there in the same run.
-    let all = format!(
-        "cmd-, {} {} {} enter",
-        switch("edit at once"),
-        switch("all looks"),
-        switch("all sections")
-    );
+    let all = "cmd-, click:edit_at_once click:all_looks click:all_sections enter";
     let picture = desk.after(&format!("{first} {all} enter"));
     assert!(is_panel(&picture, panel));
 
@@ -559,10 +526,7 @@ fn settings_apply_at_once_and_after_a_restart() {
     assert!(is_panel(&picture, sidebar));
 
     // And off again.
-    let picture = desk.after(&format!(
-        "{first} cmd-, {} enter enter",
-        switch("edit at once")
-    ));
+    let picture = desk.after(&format!("{first} cmd-, click:edit_at_once enter enter"));
     assert!(!is_panel(&picture, panel) && !is_panel(&picture, sidebar));
 }
 
@@ -583,7 +547,7 @@ fn info_can_be_above_the_histogram() {
     let open = "right left left left enter e";
     let over = desk.after(&format!("{open} i"));
     assert!(card(&over) && histogram(&over));
-    let above = desk.after(&format!("{open} cmd-, {} enter", switch("docked info")));
+    let above = desk.after(&format!("{open} cmd-, click:docked_info enter"));
     assert!(!card(&above) && !histogram(&above));
     // The histogram is right below, and the adjustments still have most of the room.
     let below = (60..400).find(|y| is(&above, (1420, *y), 0x1a) && is(&above, (1420, y + 4), 0x1a));
@@ -635,7 +599,15 @@ fn statistics_count_what_was_looked_at() {
     assert_eq!((viewed, sharp, made, launched), (4, 4, 4, 1));
     // Nothing happened in a longer time that isn't in today's.
     let picture = desk.after("t right right right");
-    assert!(near(at(&picture, (440, 94)), [0, 132, 255]) && bars(&picture) > 20);
+    assert!(bars(&picture) > 20);
+    // That's the last of all times there are to choose from.
+    let chosen = |steps: &str| {
+        let picture = desk.after(steps);
+        let is_blue = |x: &u32| near(at(&picture, (*x, 94)), [0, 132, 255]);
+        (222..1000).filter(is_blue).max()
+    };
+    let last = chosen("t right right right");
+    assert!(last > chosen("t right right") && last == chosen("t click:All_time"));
 }
 
 #[test]
@@ -1004,10 +976,10 @@ fn similar_shots_are_one_stack_until_it_is_unfolded() {
     let again = desk.after("home click:400,98 s s");
     assert!(light(&again, stack) && !light(&again, next));
     // Taking all three lasted six seconds. A burst is over in five.
-    let burst = desk.after(&format!("home cmd-, {} enter", span(0)));
+    let burst = desk.after("home cmd-, click:5_seconds enter");
     assert!(light(&burst, stack) && light(&burst, next));
     assert!(light(&desk.after("home"), next));
-    let longer = desk.after(&format!("home cmd-, {} enter", span(1)));
+    let longer = desk.after("home cmd-, click:30_seconds enter");
     assert!(light(&longer, stack) && !light(&longer, next));
 
     // Without stacks, they're all there.

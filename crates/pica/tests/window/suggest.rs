@@ -408,7 +408,7 @@ fn two_of_each(name: &str) -> Desk {
 #[test]
 fn what_pica_would_do_is_a_filter_in_every_view() {
     let desk = two_of_each("auto-views");
-    let apart = format!("cmd-, {} enter", switch("stacks"));
+    let apart = "cmd-, click:stacks enter";
     let decides = |keys: &str, wanted| {
         desk.after(&format!("{apart} {keys}"));
         assert_eq!(desk.decided(7), wanted, "{keys}");
@@ -443,7 +443,7 @@ fn what_could_go_is_decided_one_by_one_or_at_once() {
         there.iter().filter(|there| **there).count()
     };
     assert_eq!(shown(&desk.after("cmd-shift-x")), 0);
-    desk.after(&format!("cmd-, {} enter cmd-a u", switch("stacks")));
+    desk.after("cmd-, click:stacks enter cmd-a u");
     assert_eq!(shown(&desk.after("cmd-shift-x")), 3);
     assert_eq!(shown(&desk.after(&format!("{all} cmd-z"))), 3);
     assert_eq!(desk.decided(7), (0, 0));
@@ -471,7 +471,7 @@ fn prompted(picture: &RgbaImage) -> (usize, usize) {
 #[test]
 fn a_photo_says_what_pica_would_do_with_it() {
     let desk = two_of_each("prompts");
-    desk.after(&format!("v cmd-, {} enter", switch("stacks")));
+    desk.after("v cmd-, click:stacks enter");
     // One that there's only one of, and two of the same.
     let [single, worse, best] = [340, 628, 949].map(|x| format!("move:{x},180"));
     let agree = |x: u32| format!("click:{x},268");
@@ -500,7 +500,7 @@ fn a_photo_says_what_pica_would_do_with_it() {
     // Without any of that.
     fs::remove_dir_all(desk.dir.join("library")).unwrap();
     desk.see();
-    let off = ["prompts", "stacks"].map(switch).join(" ");
+    let off = "click:prompts click:stacks";
     desk.after(&format!("v cmd-, {off} enter"));
     assert_eq!((seen(&best), seen("right right")), ((0, 0), (0, 0)));
 }

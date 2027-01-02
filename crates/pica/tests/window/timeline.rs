@@ -262,8 +262,7 @@ fn a_photo_can_come_forward_without_bending_the_rest() {
         }
     }
     let flat = desk.after(&format!(
-        "{TIMELINE} cmd-, {} escape move:300,300",
-        switch("fisheye")
+        "{TIMELINE} cmd-, click:fisheye escape move:300,300"
     ));
     let green = seen(&flat, 1).unwrap();
     let (x, side) = (green.middle(), green.width());

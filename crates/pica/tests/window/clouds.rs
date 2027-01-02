@@ -496,7 +496,7 @@ fn hidden_photos_are_only_there_for_their_owner() {
     // Once the settings say so, there's a row. It asks who is there.
     // The library has one, too, so the cloud is further down.
     let cloud = "click:100,423";
-    let offered = desk.after(&format!("cmd-, {} enter {cloud}", switch("hidden")));
+    let offered = desk.after(&format!("cmd-, click:hidden_photos enter {cloud}"));
     assert!(row(&offered));
     let open = "click:60,513";
     let no = format!("{cloud} {open}");
@@ -510,7 +510,7 @@ fn hidden_photos_are_only_there_for_their_owner() {
     assert_eq!(desk.colors(&again, PHOTOS), "grey");
     assert_eq!(desk.colors(&no, PHOTOS), "red green blue");
     // Turning it off closes them at once.
-    let off = format!("{cloud} unlock:yes {open} cmd-, {} enter", switch("hidden"));
+    let off = format!("{cloud} unlock:yes {open} cmd-, click:hidden_photos enter");
     assert_eq!(desk.colors(&off, PHOTOS), "red green blue");
 }
 
@@ -530,7 +530,7 @@ fn a_photo_that_was_found_leads_to_its_album_and_library() {
         assert!(green > 90 && blue > 200, "{steps}");
     };
     // Below the photos, next to its name.
-    let (library, album) = ("click:375,874", "click:437,874");
+    let (library, album) = ("click:Amazon_Photos", "click:Trip");
     shows(&format!("{found} right {library}"), "red green blue", 1);
     let trip = format!("{found} right {album}");
     shows(&trip, "green blue", 0);
@@ -547,16 +547,12 @@ fn a_photo_that_was_found_leads_to_its_album_and_library() {
 
     // The same above a photo that's open, and on its card.
     shows(
-        &format!("{found} right enter click:296,19"),
+        &format!("{found} right enter {library}"),
         "red green blue",
         1,
     );
-    shows(
-        &format!("{found} right enter click:364,19"),
-        "green blue",
-        0,
-    );
-    shows(&format!("{found} right i click:1218,724"), "green blue", 0);
+    shows(&format!("{found} right enter {album}"), "green blue", 0);
+    shows(&format!("{found} right i {album}"), "green blue", 0);
 }
 
 #[test]
@@ -573,7 +569,7 @@ fn hidden_photos_leave_the_tray() {
     let again = format!("{FIRST_CLOUD} {} h cmd-z", click(green));
     assert_eq!(desk.colors(&again, tray), "blue");
     // One that's hidden can't be put there, also not while it's seen.
-    desk.after(&format!("cmd-, {} enter", switch("hidden")));
+    desk.after("cmd-, click:hidden_photos enter");
     let open = "click:100,423 unlock:yes shift-h";
     assert_eq!(desk.colors(open, PHOTOS), "red grey");
     assert_eq!(desk.colors(&format!("{open} cmd-a q"), tray), "blue");

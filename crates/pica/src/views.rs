@@ -7,7 +7,7 @@ use crate::{
     settings::Setting,
     suggest::Page,
     text, timeline, why,
-    window::{ACCENT, BORDER, Pica, SECONDARY},
+    window::{ACCENT, BORDER, Pica, SECONDARY, called},
 };
 use gpui::{Context, Div, IntoElement, SharedString, div, prelude::*, px, rgb};
 use pica_grid::{Caption, Captions, Grid, List, Style};
@@ -192,7 +192,7 @@ pub fn arrangements(
 ) -> Div {
     let one = |arrangement: Arrangement| {
         let on = arrangement == now;
-        div()
+        let one = div()
             .id(arrangement.name())
             .px(px(9.0))
             .h(px(20.0))
@@ -204,7 +204,8 @@ pub fn arrangements(
             .when(on, |one| one.bg(rgb(BORDER)))
             .hover(|s| s.text_color(rgb(0xffffff)))
             .child(arrangement.name())
-            .on_click(cx.listener(move |this, _, _, cx| choose(this, arrangement, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| choose(this, arrangement, cx)));
+        called(one, arrangement.name())
     };
     div()
         .flex()

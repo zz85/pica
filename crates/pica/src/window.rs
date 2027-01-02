@@ -1154,7 +1154,8 @@ pub fn button(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
 ) -> gpui::Stateful<gpui::Div> {
-    div()
+    let label = label.into();
+    let button = div()
         .id(id)
         .px(px(9.0))
         .h(px(22.0))
@@ -1164,7 +1165,22 @@ pub fn button(
         .rounded_md()
         .bg(rgb(BORDER))
         .hover(|s| s.bg(rgb(0x404040)))
-        .child(label.into())
+        .child(label.clone());
+    called(button, label)
+}
+
+/// Hidden runs click on things by what they're called.
+pub fn called(
+    thing: gpui::Stateful<gpui::Div>,
+    name: impl Into<SharedString>,
+) -> gpui::Stateful<gpui::Div> {
+    #[cfg(feature = "shot")]
+    return thing.child(crate::shot::spot(name));
+    #[cfg(not(feature = "shot"))]
+    {
+        let _ = name;
+        thing
+    }
 }
 
 /// One that fits in a line of small text.
@@ -1189,6 +1205,8 @@ impl Render for Pica {
         if self.measuring {
             self.measure(window, cx);
         }
+        #[cfg(feature = "shot")]
+        crate::shot::forget_spots();
         // The photos have the room above the console.
         self.frame.look(window);
         let alone = self.stage.borrow().is_playing();

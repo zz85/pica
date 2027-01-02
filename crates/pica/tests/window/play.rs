@@ -66,7 +66,7 @@ fn selected_photos_and_highlights_play_by_themselves() {
     desk.after("right left left left right x p");
     let marks = desk.marks();
     assert_eq!(marks[1..3], [(3, Flag::Reject), (0, Flag::Pick)]);
-    let highlights = "right left left left cmd-enter space move:700,300 click:959,816";
+    let highlights = "right left left left cmd-enter space move:700,300 click:Highlights";
     assert_eq!(desk.plays(highlights), 60);
     assert_eq!(desk.plays(&format!("{highlights} right")), 120);
     assert_eq!(desk.plays(&format!("{highlights} right right")), 60);
@@ -111,9 +111,9 @@ fn photos_can_be_judged_and_opened_from_a_slideshow() {
 fn controls_are_only_there_when_needed() {
     let desk = Desk::new("play-controls");
     let bar = |picture: &RgbaImage| near(at(picture, (480, 799)), [26; 3]);
-    // They came with the keys. Long after that, they're gone, until the mouse moves.
+    // They come with the mouse. Long after that, they're gone, until it moves again.
     let wait = "move:10,10 wait:3.2";
-    assert!(bar(&desk.after(PLAY)));
+    assert!(bar(&desk.after("cmd-enter move:300,300")));
     assert!(!bar(&desk.after(&format!("cmd-enter {wait}"))));
     assert!(bar(&desk.after(&format!("cmd-enter {wait} move:300,300"))));
     // They stay while the mouse is on them.
@@ -220,8 +220,8 @@ fn a_change_of_all_the_screen_is_chosen_by_what_it_is_like() {
         let picture = desk.after(steps);
         [(1100, 200), (1420, 700), (300, 200)].map(|place| at(&picture, place))
     };
-    // "Fluid", and "Melt" there. It only shows what it does if it's playing.
-    let choose = "move:700,300 click:566,816 click:505,848";
+    // It only shows what it does if it's playing.
+    let choose = "move:700,300 click:Fluid click:Melt";
     let [grey, beside, blue] = look(&format!("cmd-enter space {choose}"));
     assert!(
         near(grey, [150; 3]) && near(blue, [20, 40, 160]),
@@ -277,8 +277,8 @@ fn a_photo_is_seen_in_perspective() {
         };
         (200..1400).filter(is_blue).max().unwrap()
     };
-    // "In Space", and the first one there. It asks first, and no means that nothing changes.
-    let choose = "cmd-enter space move:700,300 click:498,816 click:394,856";
+    // It asks first, and no means that nothing changes.
+    let choose = "cmd-enter space move:700,300 click:In_Space click:3D_Perspective";
     let asked = desk.after(choose);
     assert!(near(at(&asked, (720, 400)), [0x24; 3]), "no question");
     let flat = edge("cmd-enter space wait:1");

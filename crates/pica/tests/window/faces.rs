@@ -148,8 +148,14 @@ fn a_photo_leads_to_everyone_on_it() {
     let card = desk.after(&both);
     let face = |wanted: char| {
         let places = (520..860).flat_map(|y| (1120..1400).map(move |x| (x, y)));
-        let mut own = places.filter(|place| color(&card, *place) == wanted);
-        own.nth(200).expect("a face in the card")
+        // Not the words, some of which are blue.
+        let is_face = |&(x, y): &(u32, u32)| {
+            let around = [(0, 0), (4, 0), (0, 4), (4, 4)];
+            around
+                .iter()
+                .all(|(right, down)| color(&card, (x + right, y + down)) == wanted)
+        };
+        places.filter(is_face).nth(200).expect("a face in the card")
     };
     for (who, count) in [('b', 4), ('g', 3)] {
         let (x, y) = face(who);
