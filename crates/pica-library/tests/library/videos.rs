@@ -350,6 +350,7 @@ fn a_video_in_an_unknown_format_is_listed() {
     let path = trip.join("2026-04-01_10-00-02.mp4");
     video(&path, 1.5, [200, 40, 40]);
     pica_library::watch::disguise(&path).unwrap();
+    pad(&path).unwrap();
     let library = open(&temp.folder("library"));
     library.look_at(&trip);
     let status = settled(&library, "the video", |view, _| view.photos.len() == 1);

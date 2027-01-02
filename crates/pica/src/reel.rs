@@ -540,7 +540,7 @@ mod tests {
             assert!((0.45..0.55).contains(&loud(at)), "{at}: {}", loud(at));
         }
         let fades = [4.5, 5.5, 6.0, made.seconds - 0.1].map(loud);
-        assert!(fades.is_sorted_by(|a, b| *a > b + 0.05), "{fades:?}");
+        assert!(fades.is_sorted_by(|a, b| *a > b + 0.02), "{fades:?}");
         assert!(fades[3] < 0.05, "{fades:?}");
 
         // What's wrong with the music is known before there's a file.

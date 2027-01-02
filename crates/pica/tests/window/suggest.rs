@@ -187,8 +187,8 @@ fn photos_that_could_go_say_why() {
 
 #[test]
 fn everything_is_looked_at_once_the_user_asks() {
-    /// More than Pica looks at without a question.
-    const MANY: u32 = 510;
+    /// More than Pica looks at without a question, also once it has seen those on screen.
+    const MANY: u32 = 620;
     let (desk, photos) = Desk::seeing("clean-many");
     std::thread::scope(|scope| {
         for part in 0..6 {
@@ -482,9 +482,13 @@ fn a_photo_says_what_pica_would_do_with_it() {
     let (picks, rejects) = seen(&best);
     assert!(picks > 1000 && rejects == 0, "{picks} {rejects}");
     // Only as long as the mouse is there, or if it's the one that's selected.
+    let select = "right left left left left";
     assert_eq!(seen(&format!("{worse} move:800,800")), (0, 0));
-    let (picks, rejects) = seen(&format!("{worse} right right"));
-    assert!(picks + rejects > 50 && picks + rejects < 1000);
+    let (picks, rejects) = seen(&format!("{worse} {select}"));
+    assert!(
+        picks + rejects > 50 && picks + rejects < 1000,
+        "{picks} {rejects}"
+    );
 
     // Nothing happens before a click, and then only to this one.
     assert_eq!(desk.decided(7), (0, 0));
@@ -502,5 +506,5 @@ fn a_photo_says_what_pica_would_do_with_it() {
     desk.see();
     let off = "click:prompts click:stacks";
     desk.after(&format!("v cmd-, {off} enter"));
-    assert_eq!((seen(&best), seen("right right")), ((0, 0), (0, 0)));
+    assert_eq!((seen(&best), seen(select)), ((0, 0), (0, 0)));
 }

@@ -112,7 +112,7 @@ impl Pica {
             prompt: Some("Choose Music".into()),
         };
         choose(options, cx, move |this, chosen, cx| {
-            this.play.choosing = false;
+            this.play.choosing = !chosen.is_empty();
             if resumes {
                 this.with_show(cx, |show| show.play(true));
             }
@@ -124,6 +124,7 @@ impl Pica {
             cx.spawn(async move |this, cx| {
                 let (songs, wrong) = found.await;
                 let _ = this.update(cx, |this, cx| {
+                    this.play.choosing = false;
                     if let Some(wrong) = wrong {
                         this.library.warn(format!("{wrong:#}."));
                     }

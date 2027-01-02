@@ -1042,6 +1042,7 @@ impl Pica {
             ("looking up", self.looking_up.is_some()),
             ("searching", self.is_searching()),
             ("asking", self.lock.is_asking()),
+            ("choosing music", self.play.choosing),
             ("previews", self.editing.previews.is_busy()),
             ("improving", self.improving.is_busy()),
             ("suggesting", self.is_suggesting()),

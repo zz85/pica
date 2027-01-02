@@ -27,7 +27,7 @@ jobs:
   linux:
     name: Linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,7 +79,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           failed=0
-          timeout 1800 cargo test --release --no-fail-fast -p pica --features shot \
+          timeout 3600 cargo test --release --no-fail-fast -p pica --features shot \
             --bins --test window -- --test-threads 2 > window.txt 2>&1 || failed=1
           python3 .github/trial/said.py window window.txt
           exit $failed

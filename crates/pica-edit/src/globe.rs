@@ -860,9 +860,11 @@ mod tests {
                     // A graphics card, or what stands in for one, may be off by a bit of
                     // a pixel, which is a lot next to a pole.
                     let near = [(0.0, 0.0), (0.4, 0.0), (-0.4, 0.0), (0.0, 0.4), (0.0, -0.4)];
+                    // Right at one, a whole line of the photo comes together in a few pixels.
+                    let off = if here[1].abs() > 0.99 { 16 } else { 4 };
                     let alike = near.iter().any(|(right, down)| {
                         let wanted = colors(way(x_at + right, y_at + down));
-                        found.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 4)
+                        found.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= off)
                     });
                     assert!(
                         alike,
