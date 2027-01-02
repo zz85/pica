@@ -17,10 +17,33 @@ pub struct Surface {
     pub owner: Box<dyn Any + Send + Sync>,
 }
 
-impl Gpu {
-    /// Lets the graphics card read a picture where it is.
-    pub(crate) fn share(&self, surface: Surface) -> Result<wgpu::Texture> {
-        let Surface { memory, owner } = surface;
+/// Has the graphics card copy pictures of a video to where they're drawn from.
+pub(crate) struct Beamer;
+
+impl Beamer {
+    pub(crate) fn new(_: &Gpu) -> Self {
+        Self
+    }
+
+    /// Nothing but the graphics card copies it. It has to be as large as what it goes to.
+    pub(crate) fn show(
+        &self,
+        gpu: &Gpu,
+        encoder: &mut wgpu::CommandEncoder,
+        surface: Surface,
+        to: &wgpu::Texture,
+    ) -> Result<()> {
+        let from = surface.texture(gpu)?;
+        ensure!(from.size() == to.size(), "its pictures changed their size");
+        encoder.copy_texture_to_texture(from.as_image_copy(), to.as_image_copy(), to.size());
+        Ok(())
+    }
+}
+
+impl Surface {
+    /// Lets the graphics card read it where it is.
+    fn texture(self, gpu: &Gpu) -> Result<wgpu::Texture> {
+        let Self { memory, owner } = self;
         let (width, height) = (memory.width(), memory.height());
         let size = wgpu::Extent3d {
             width: width as u32,
@@ -34,7 +57,7 @@ impl Gpu {
         // SAFETY: the texture has the size and the format of the picture, and that stays
         // until nobody uses the texture any more.
         unsafe {
-            let device = self.device.as_hal::<Metal>().context("there's no Metal")?;
+            let device = gpu.device.as_hal::<Metal>().context("there's no Metal")?;
             let about =
                 MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
                     MTLPixelFormat::BGRA8Unorm_sRGB,
@@ -69,7 +92,7 @@ impl Gpu {
                 texture_binding_view_dimension: None,
             };
             let now = wgpu::wgt::TextureUses::COPY_SRC;
-            Ok(self
+            Ok(gpu
                 .device
                 .create_texture_from_hal::<Metal>(texture, &about, now, true))
         }

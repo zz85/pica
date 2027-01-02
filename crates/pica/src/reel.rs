@@ -238,7 +238,7 @@ struct Films {
 
 enum Reel {
     Coming(Arc<Journey>, Receiver<Result<Clip>>),
-    Running(Reading),
+    Running(Box<Reading>),
     /// It has no more pictures, or none that can be read. The last one stays.
     Done,
 }
@@ -284,7 +284,7 @@ impl Films {
                 Ok(reading)
             });
             match begun {
-                Ok(reading) => *reel = Reel::Running(reading),
+                Ok(reading) => *reel = Reel::Running(Box::new(reading)),
                 Err(_) => show.stand_still(photo),
             }
         }

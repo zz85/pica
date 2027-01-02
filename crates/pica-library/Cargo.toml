@@ -42,7 +42,21 @@ zune-jpeg = { version = "0.5", features = ["scaled"] }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Shell"] }
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Media_Audio",
+    "Win32_Media_MediaFoundation",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_PropertiesSystem",
+] }
 # What's made with its "implement" asks for this by name
 windows-core = "0.62"
 windows-sys = { version = "0.61", features = [
@@ -139,6 +153,7 @@ objc2-vision = { version = "0.3", default-features = false, features = [
 [dev-dependencies]
 pica-library = { path = ".", features = ["watch"] }
 pica-cloud = { workspace = true, features = ["pretend"] }
+pica-edit = { workspace = true, features = ["elsewhere"] }
 pica-models = { workspace = true, features = ["pretend"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 

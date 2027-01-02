@@ -11,7 +11,7 @@ mod cache;
 mod captions;
 pub mod catalog;
 mod changes;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub mod clips;
 mod closeup;
 mod cloud;
@@ -21,6 +21,8 @@ mod edits;
 pub mod events;
 mod export;
 mod faces;
+#[cfg(windows)]
+mod foundation;
 pub mod glance;
 mod glances;
 mod homes;
@@ -33,7 +35,10 @@ mod lookout;
 pub mod marks;
 pub mod media;
 mod models;
-#[cfg(target_os = "macos")]
+/// A Mac reads that by itself, but here it can be tried.
+#[cfg(any(windows, all(test, target_os = "macos")))]
+mod movie;
+#[cfg(any(target_os = "macos", windows))]
 pub mod music;
 pub mod people;
 mod photo_set;
@@ -45,6 +50,8 @@ mod sharpen;
 mod sight;
 pub mod similar;
 mod slots;
+#[cfg(any(windows, all(test, target_os = "macos")))]
+mod sound;
 mod stacks;
 pub mod stats;
 pub mod subject;
@@ -59,7 +66,7 @@ mod trash;
 pub mod update;
 mod upscale;
 mod versions;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub mod video;
 mod view;
 #[cfg_attr(target_os = "macos", path = "vision/mac.rs")]
@@ -70,14 +77,16 @@ mod vision;
 #[path = "vision/other.rs"]
 mod vision_elsewhere;
 pub mod volumes;
-#[cfg(all(feature = "watch", target_os = "macos"))]
+#[cfg(all(feature = "watch", any(target_os = "macos", windows)))]
 pub mod watch;
 mod whereabouts;
 mod why;
 mod yearly;
 
 #[cfg(not(target_os = "macos"))]
-pub use absent::{clips, music, update, video};
+pub use absent::update;
+#[cfg(target_os = "linux")]
+pub use absent::{clips, music, video};
 pub use advice::Advice;
 pub use catalog::{Album, Before, Contents, Copy, Description, OpenLink};
 pub use changes::{Did, Done, OWN};

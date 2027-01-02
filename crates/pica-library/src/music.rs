@@ -1,20 +1,18 @@
 //! Music for slideshows: songs of the user's own, one after the other, and then the first
 //! again. They are played, or written into a video.
 
-use crate::video::{careful, known, table};
+#[cfg_attr(target_os = "macos", path = "music/mac.rs")]
+#[cfg_attr(windows, path = "music/windows.rs")]
+mod own;
+
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use objc2::{
-    AnyThread,
-    rc::{Retained, autoreleasepool},
-};
-use objc2_av_foundation::*;
-use objc2_avf_audio::*;
-use objc2_core_audio_types::kAudioFormatLinearPCM;
-use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
+pub(crate) use own::Song;
+use own::speaker;
+#[cfg(target_os = "macos")]
+pub(crate) use own::url;
 use std::{
     fs,
     path::{Path, PathBuf},
-    ptr::NonNull,
     sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     thread,
     time::Duration,
@@ -27,10 +25,6 @@ const FADE: f64 = 0.5;
 /// How often to see whether a song is over.
 const LOOK: Duration = Duration::from_millis(50);
 
-pub(crate) fn url(path: &Path) -> Retained<NSURL> {
-    NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()))
-}
-
 /// Why a song or a video can't be used, with its name.
 pub(crate) fn named(path: &Path, error: anyhow::Error) -> anyhow::Error {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -40,102 +34,11 @@ pub(crate) fn named(path: &Path, error: anyhow::Error) -> anyhow::Error {
     }
 }
 
-/// Sound as it's read from songs, and how it goes into a video before it's compressed:
-/// left and right by turns.
-fn plain() -> Result<Retained<NSDictionary<NSString, objc2::runtime::AnyObject>>> {
-    // SAFETY: these are constants set up by the framework.
-    unsafe {
-        let yes = NSNumber::new_bool(true);
-        let no = NSNumber::new_bool(false);
-        Ok(table(&[
-            (
-                known(AVFormatIDKey)?,
-                &NSNumber::new_u32(kAudioFormatLinearPCM),
-            ),
-            (known(AVSampleRateKey)?, &NSNumber::new_f64(SAMPLES.into())),
-            (known(AVNumberOfChannelsKey)?, &NSNumber::new_u32(2)),
-            (known(AVLinearPCMBitDepthKey)?, &NSNumber::new_u32(32)),
-            (known(AVLinearPCMIsFloatKey)?, &yes),
-            (known(AVLinearPCMIsBigEndianKey)?, &no),
-            (known(AVLinearPCMIsNonInterleaved)?, &no),
-        ]))
-    }
-}
-
-/// A song that's being read.
-pub(crate) struct Song {
-    reader: Retained<AVAssetReader>,
-    output: Retained<AVAssetReaderTrackOutput>,
-}
-
-impl Song {
-    pub(crate) fn open(path: &Path) -> Result<Self> {
-        // SAFETY: the file is only read.
-        let asset = || careful(|| unsafe { AVURLAsset::URLAssetWithURL_options(&url(path), None) });
-        let open = || Self::of(&*asset()?);
-        autoreleasepool(|_| open()).map_err(|error| named(path, error))
-    }
-
-    /// What's heard in something that's open already.
-    pub(crate) fn of(asset: &AVURLAsset) -> Result<Self> {
-        let sound = plain()?;
-        // SAFETY: it's only read, and the table has the right types.
-        careful(|| unsafe {
-            ensure!(!asset.hasProtectedContent(), "it's protected from copying");
-            #[allow(deprecated, reason = "nobody waits for it on this thread")]
-            let tracks = asset.tracksWithMediaType(known(AVMediaTypeAudio)?);
-            let track = tracks.firstObject().context("there's no sound in it")?;
-            let output = AVAssetReaderTrackOutput::initWithTrack_outputSettings(
-                AVAssetReaderTrackOutput::alloc(),
-                &track,
-                Some(&sound),
-            );
-            let reader = AVAssetReader::initWithAsset_error(AVAssetReader::alloc(), asset)
-                .map_err(|error| anyhow!("{}", error.localizedDescription()))?;
-            ensure!(
-                reader.canAddOutput(&output),
-                "macOS doesn't know its format"
-            );
-            reader.addOutput(&output);
-            ensure!(reader.startReading(), "it can't be read");
-            anyhow::Ok(Self { reader, output })
-        })?
-    }
-
-    /// Adds some samples. Returns when the first of them comes, in seconds, or nothing if
-    /// there were none left.
-    pub(crate) fn read(&self, samples: &mut Vec<f32>) -> Result<Option<f64>> {
-        autoreleasepool(|_| {
-            // SAFETY: the sound that comes is ours, and it's copied to where there's room.
-            unsafe {
-                let Some(sound) = careful(|| self.output.copyNextSampleBuffer())? else {
-                    return match self.reader.error() {
-                        Some(error) => Err(anyhow!("{}", error.localizedDescription())),
-                        None => Ok(None),
-                    };
-                };
-                let time = sound.presentation_time_stamp();
-                let at = time.value as f64 / time.timescale.max(1) as f64;
-                let Some(data) = sound.data_buffer() else {
-                    return Ok(Some(at));
-                };
-                let (start, more) = (samples.len(), data.data_length() / size_of::<f32>());
-                samples.resize(start + more, 0.0);
-                if more > 0 {
-                    let to = NonNull::from(&mut samples[start]).cast();
-                    let copied = data.copy_data_bytes(0, more * size_of::<f32>(), to);
-                    ensure!(copied == 0, "it can't be read");
-                }
-                Ok(Some(at))
-            }
-        })
-    }
-}
-
 /// A song that's read bit by bit.
 pub(crate) struct Tape {
-    song: Song,
-    begun: bool,
+    pub(crate) song: Song,
+    /// Where it should begin, in seconds, until it has.
+    from: Option<f64>,
     /// What has been read but not been used yet.
     rest: Vec<f32>,
     used: usize,
@@ -145,10 +48,17 @@ impl Tape {
     pub(crate) fn new(song: Song) -> Self {
         Self {
             song,
-            begun: false,
+            from: Some(0.0),
             rest: Vec::new(),
             used: 0,
         }
+    }
+
+    /// Forgets what it has, as the song went to another moment.
+    #[cfg(windows)]
+    pub(crate) fn begins_at(&mut self, from: f64) {
+        self.from = Some(from);
+        (self.used, _) = (0, self.rest.clear());
     }
 
     /// Fills this with what's next, left and right by turns. Returns how much there was. It's
@@ -162,10 +72,21 @@ impl Tape {
                 let Some(at) = self.song.read(&mut self.rest)? else {
                     break;
                 };
-                if !std::mem::replace(&mut self.begun, true) && at > 0.0 {
+                let Some(from) = self.from.take() else {
+                    continue;
+                };
+                let late = ((at - from) * SAMPLES as f64).round();
+                if late > 0.0 {
                     // In a video, it may begin a bit later than the pictures.
-                    let quiet = 2 * (at * SAMPLES as f64).round() as usize;
+                    let quiet = 2 * late as usize;
                     self.rest.splice(..0, std::iter::repeat_n(0.0, quiet));
+                } else if from > 0.0 {
+                    self.used = 2 * -late as usize;
+                    if self.used > self.rest.len() {
+                        // All of this is from before that.
+                        self.from = Some(from);
+                        self.used = self.rest.len();
+                    }
                 }
                 continue;
             }
@@ -294,36 +215,6 @@ trait Speaker {
     fn is_playing(&self) -> bool;
     /// Takes some seconds for that.
     fn turn(&self, loud: f32, seconds: f64);
-}
-
-impl Speaker for Retained<AVAudioPlayer> {
-    fn play(&self) -> bool {
-        // SAFETY: only one thread has it. The same goes for all of these.
-        unsafe { AVAudioPlayer::play(self) }
-    }
-
-    fn pause(&self) {
-        unsafe { AVAudioPlayer::pause(self) }
-    }
-
-    fn is_playing(&self) -> bool {
-        unsafe { self.isPlaying() }
-    }
-
-    fn turn(&self, loud: f32, seconds: f64) {
-        unsafe { self.setVolume_fadeDuration(loud, seconds) }
-    }
-}
-
-fn speaker(path: &Path) -> Result<Retained<AVAudioPlayer>> {
-    autoreleasepool(|_| {
-        // SAFETY: the file is only read.
-        let player = careful(|| unsafe {
-            AVAudioPlayer::initWithContentsOfURL_error(AVAudioPlayer::alloc(), &url(path))
-        })?;
-        player.map_err(|error| anyhow!("{}", error.localizedDescription()))
-    })
-    .map_err(|error| named(path, error))
 }
 
 fn play<S: Speaker>(

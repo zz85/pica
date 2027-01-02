@@ -6,7 +6,7 @@ use crate::{
     base::Base,
     edit::{Edit, Slider},
     globe::{DOME, FADE, GLASSES, Gaze, Glass, Globe, Kind, RIM},
-    gpu::{LARGEST, SURFACE, Surface},
+    gpu::{Beamer, LARGEST, SURFACE, Surface},
     mix::Mixes,
     recipe::{Recipe, TABLE},
     relief::Reliefs,
@@ -271,6 +271,7 @@ pub struct Original {
 pub struct Moving {
     picture: wgpu::Texture,
     shrinker: TextureBlitter,
+    beamer: Beamer,
 }
 
 /// One photo with one edit, ready to draw.
@@ -432,19 +433,17 @@ impl Developer {
         let moving = Moving {
             picture,
             shrinker: shrinker(&self.gpu.device, SURFACE),
+            beamer: Beamer::new(&self.gpu),
         };
         Ok((moving, original))
     }
 
-    /// Shows the next picture of a video, which has to have the same size. Nothing waits
-    /// for it, and nothing copies it but the graphics card.
+    /// Shows the next picture of a video. Nothing waits for it.
     pub fn show(&self, moving: &Moving, surface: Surface) -> Result<()> {
-        let from = self.gpu.share(surface)?;
         let to = &moving.picture;
-        ensure!(from.size() == to.size(), "its pictures changed their size");
         // All at once, as somebody else may draw it between two steps.
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-        encoder.copy_texture_to_texture(from.as_image_copy(), to.as_image_copy(), to.size());
+        moving.beamer.show(&self.gpu, &mut encoder, surface, to)?;
         self.shrink(&mut encoder, to, &moving.shrinker);
         self.gpu.queue.submit([encoder.finish()]);
         Ok(())

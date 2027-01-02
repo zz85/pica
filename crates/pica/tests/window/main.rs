@@ -12,7 +12,7 @@ mod export;
 mod faces;
 mod homes;
 mod map;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod movie;
 mod play;
 mod sight;
@@ -25,7 +25,7 @@ mod tray;
 #[cfg(target_os = "macos")]
 mod update;
 mod upscale;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod video;
 mod yearly;
 

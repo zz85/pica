@@ -18,7 +18,7 @@ mod takeout;
 #[cfg(target_os = "macos")]
 mod update;
 mod upscale;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod videos;
 mod yearly;
 

@@ -684,7 +684,8 @@ fn a_photo_is_seen_again_on_the_floor() {
     assert_eq!(pixel(&picture, 58, 112), [0; 3]);
 }
 
-/// Only macOS hands out pictures of videos so far.
+/// The way macOS hands out the pictures of videos. Those of other systems are tested in
+/// `gpu/other.rs`.
 #[cfg(target_os = "macos")]
 mod videos {
     use super::*;

@@ -1,9 +1,17 @@
 use anyhow::{Context, Result};
+pub(crate) use surface::Beamer;
 pub use surface::Surface;
 
+/// Other systems' way, which can be tried here, too.
+#[cfg(all(any(test, feature = "elsewhere"), target_os = "macos"))]
+#[path = "gpu/other.rs"]
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod elsewhere;
 #[cfg_attr(target_os = "macos", path = "gpu/mac.rs")]
 #[cfg_attr(not(target_os = "macos"), path = "gpu/other.rs")]
-mod surface;
+pub mod surface;
+#[cfg(not(target_os = "macos"))]
+pub use surface as elsewhere;
 
 /// The largest picture that can be edited in one piece, on either side.
 pub const LARGEST: u32 = 16384;

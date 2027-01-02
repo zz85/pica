@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# How other systems show videos, for tests on a Mac.
+elsewhere = []
+
 [dependencies]
 anyhow.workspace = true
 bytemuck.workspace = true

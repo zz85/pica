@@ -132,6 +132,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
+      # Windows for servers comes without what every other Windows plays videos with.
+      - name: Media Foundation
+        shell: powershell
+        run: Install-WindowsFeature Server-Media-Foundation | Format-List
       - name: A screen that's large enough
         if: ${{ matrix.part != 'core' }}
         run: python .github/trial/screen.py

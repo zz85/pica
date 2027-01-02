@@ -1,38 +1,27 @@
-//! Saves videos, one picture after the other. macOS does the compressing, with the
-//! part of the chip that's made for it.
+//! Saves videos, one picture after the other. The system does the compressing.
+
+#[cfg_attr(target_os = "macos", path = "video/mac.rs")]
+#[cfg_attr(windows, path = "video/windows.rs")]
+mod own;
 
 use crate::{
     export::{SPARE, file_name, names},
     music::{self, Songs},
     system::{rename_new, room},
 };
-use anyhow::{Context, Result, anyhow, bail, ensure};
-use objc2::{
-    AnyThread, exception,
-    rc::{Retained, autoreleasepool},
-    runtime::AnyObject,
-};
-use objc2_av_foundation::*;
-use objc2_avf_audio::*;
-use objc2_core_audio_types::*;
-use objc2_core_foundation::{CFRetained, CFString};
-use objc2_core_media::*;
-use objc2_core_video::*;
-use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
+use anyhow::{Context, Result, bail, ensure};
+use own::Writer;
+#[cfg(target_os = "macos")]
+pub(crate) use own::{careful, known, table};
 use std::{
     io::ErrorKind,
-    panic::AssertUnwindSafe,
     path::{Path, PathBuf},
-    ptr::{self, NonNull},
-    slice, thread,
+    thread,
     time::Duration,
 };
 
 /// Pictures in a second.
 pub const RATE: u32 = 60;
-/// How good they look, from 0 to 1. Photos keep their detail, and what stands still
-/// takes next to no room.
-const QUALITY: f64 = 0.7;
 /// Up to this many pixels, a video plays on anything there is.
 const ANYWHERE: u32 = 1920 * 1080;
 /// Bits for a second of music.
@@ -40,22 +29,19 @@ const SOUND_QUALITY: u32 = 192_000;
 /// How long the music takes to fade away at the end, and at most how fast, in seconds.
 const FADE: f64 = 3.0;
 const FADE_LEAST: f64 = 0.5;
-/// How far the music is ahead of the pictures, in seconds. macOS wants both at about the
+/// How far the music is ahead of the pictures, in seconds. Systems want both at about the
 /// same time.
 const AHEAD: f64 = 1.0;
 
 /// A video that's being written. Without [`finish`](Self::finish), there won't be one.
 pub struct Video {
-    pub(crate) writer: Retained<AVAssetWriter>,
-    pub(crate) input: Retained<AVAssetWriterInput>,
-    adaptor: Retained<AVAssetWriterInputPixelBufferAdaptor>,
+    /// Gone once it's done.
+    writer: Option<Writer>,
     folder: PathBuf,
     name: String,
-    /// Where it is until it's done. There may be somebody else's file there before it's
-    /// started.
+    /// Where it is until it's done.
     half: PathBuf,
-    started: bool,
-    last: Option<CFRetained<CVPixelBuffer>>,
+    last: Option<own::Picture>,
     pictures: u32,
     sound: Option<Sound>,
 }
@@ -77,8 +63,6 @@ enum Source {
 
 /// The sound of a video.
 struct Sound {
-    input: Retained<AVAssetWriterInput>,
-    format: CFRetained<CMAudioFormatDescription>,
     source: Source,
     /// How many samples there are so far, for each ear.
     written: u64,
@@ -90,83 +74,16 @@ struct Sound {
 }
 
 impl Sound {
-    fn new(source: Source) -> Result<Self> {
-        let size = 2 * size_of::<f32>() as u32;
-        let plain = AudioStreamBasicDescription {
-            mSampleRate: music::SAMPLES.into(),
-            mFormatID: kAudioFormatLinearPCM,
-            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
-            mBytesPerPacket: size,
-            mFramesPerPacket: 1,
-            mBytesPerFrame: size,
-            mChannelsPerFrame: 2,
-            mBitsPerChannel: 32,
-            mReserved: 0,
-        };
-        // SAFETY: the description is copied, and what comes back is ours. Everything in
-        // the table has the type that it's documented to have.
-        unsafe {
-            let mut format = ptr::null();
-            CMAudioFormatDescriptionCreate(
-                None,
-                NonNull::from(&plain),
-                0,
-                ptr::null(),
-                0,
-                ptr::null(),
-                None,
-                NonNull::from(&mut format),
-            );
-            let format = NonNull::new(format.cast_mut()).context("no such sound")?;
-            let settings = table(&[
-                (
-                    known(AVFormatIDKey)?,
-                    &NSNumber::new_u32(kAudioFormatMPEG4AAC),
-                ),
-                (
-                    known(AVSampleRateKey)?,
-                    &NSNumber::new_f64(music::SAMPLES.into()),
-                ),
-                (known(AVNumberOfChannelsKey)?, &NSNumber::new_u32(2)),
-                (
-                    known(AVEncoderBitRateKey)?,
-                    &NSNumber::new_u32(SOUND_QUALITY),
-                ),
-            ]);
-            let input = careful(|| {
-                let input = AVAssetWriterInput::assetWriterInputWithMediaType_outputSettings(
-                    AVMediaTypeAudio.context("this macOS can't make videos")?,
-                    Some(&settings),
-                );
-                // Otherwise pictures have to wait until there's sound for a second more. Nobody
-                // knows yet what's going to be heard by then, so they'd wait forever.
-                let comes_with_them = matches!(source, Source::Own(_));
-                input.setExpectsMediaDataInRealTime(comes_with_them);
-                anyhow::Ok(input)
-            })??;
-            Ok(Self {
-                input,
-                format: CFRetained::from_raw(format),
-                source,
-                written: 0,
-                loud: 1.0,
-                end: None,
-                fade: FADE,
-            })
-        }
-    }
-
     /// Writes sound up to this time, as far as it's wanted now, and there. Returns whether it
     /// has come that far.
-    fn play(&mut self, until: f64) -> Result<bool> {
+    fn play(&mut self, writer: &mut Writer, until: f64) -> Result<bool> {
         let until = (until * music::SAMPLES as f64).round() as u64;
         let own = match &self.source {
             Source::Songs(_) => u64::MAX,
             Source::Own(samples) => self.written + samples.len() as u64 / 2,
         };
         let (wanted, until) = (until, until.min(own));
-        // SAFETY: only reads what it's doing.
-        while self.written < until && unsafe { self.input.isReadyForMoreMediaData() } {
+        while self.written < until && writer.wants_sound() {
             let some = (until - self.written).min(music::SAMPLES as u64 / 10);
             let mut samples = vec![0.0; 2 * some as usize];
             match &mut self.source {
@@ -192,10 +109,7 @@ impl Sound {
                 let loud = (self.loud * self.loud) as f32;
                 both.iter_mut().for_each(|sample| *sample *= loud);
             }
-            let sound = autoreleasepool(|_| self.packed(&samples))?;
-            // SAFETY: nobody changes it any more.
-            let added = careful(|| unsafe { self.input.appendSampleBuffer(&sound) })?;
-            if !added {
+            if !writer.hear(&samples, self.written)? {
                 // The pictures will say why.
                 return Ok(false);
             }
@@ -203,70 +117,6 @@ impl Sound {
         }
         Ok(self.written >= wanted)
     }
-
-    /// Samples that come next, as macOS wants them.
-    fn packed(&self, samples: &[f32]) -> Result<CFRetained<CMSampleBuffer>> {
-        let bytes = size_of_val(samples);
-        let time = CMTime {
-            value: self.written as i64,
-            timescale: music::SAMPLES as i32,
-            flags: CMTimeFlags::Valid,
-            epoch: 0,
-        };
-        // SAFETY: there's room for that many bytes, which are copied. What comes back is
-        // ours.
-        unsafe {
-            let mut block = ptr::null_mut();
-            CMBlockBuffer::create_with_memory_block(
-                None,
-                ptr::null_mut(),
-                bytes,
-                None,
-                ptr::null(),
-                0,
-                bytes,
-                kCMBlockBufferAssureMemoryNowFlag,
-                NonNull::from(&mut block),
-            );
-            let block = NonNull::new(block).context("no room for music")?;
-            let block = CFRetained::from_raw(block);
-            let copied =
-                CMBlockBuffer::replace_data_bytes(NonNull::from(samples).cast(), &block, 0, bytes);
-            ensure!(copied == 0, "no room for music");
-            let mut sound = ptr::null_mut();
-            CMAudioSampleBufferCreateReadyWithPacketDescriptions(
-                None,
-                &block,
-                &self.format,
-                samples.len() as isize / 2,
-                time,
-                ptr::null(),
-                NonNull::from(&mut sound),
-            );
-            let sound = NonNull::new(sound).context("no room for music")?;
-            Ok(CFRetained::from_raw(sound))
-        }
-    }
-}
-
-/// One of the names that Apple's frameworks have for things.
-pub(crate) fn known(name: Option<&'static NSString>) -> Result<&'static NSString> {
-    name.context("this macOS can't make videos")
-}
-
-pub(crate) fn table(
-    pairs: &[(&NSString, &AnyObject)],
-) -> Retained<NSDictionary<NSString, AnyObject>> {
-    let (names, values): (Vec<_>, Vec<_>) = pairs.iter().copied().unzip();
-    NSDictionary::from_slices(&names, &values)
-}
-
-/// Apple's frameworks throw when they're used in the wrong way, which would end Pica.
-pub(crate) fn careful<T>(what: impl FnOnce() -> T) -> Result<T> {
-    exception::catch(AssertUnwindSafe(what)).map_err(|thrown| match thrown {
-        Some(thrown) => anyhow!("{thrown:?}"),
-        None => anyhow!("macOS can't do that"),
-    })
 }
 
 impl Video {
@@ -281,178 +131,40 @@ impl Video {
         let unfinished = format!("{name} (unfinished)");
         let half = names(folder, &unfinished, "mp4").find(|path| path.symlink_metadata().is_err());
         let half = half.context("no name is free")?;
-        let url = NSURL::fileURLWithPath(&NSString::from_str(&half.to_string_lossy()));
         let source = match heard {
             Heard::Nothing => None,
             Heard::Songs(songs) => Some(Source::Songs(songs)),
             Heard::Own => Some(Source::Own(Vec::new())),
         };
-        let sound = source.map(Sound::new).transpose()?;
-        // SAFETY: everything in these tables has the type that it's documented to have.
-        let (writer, input, adaptor) = careful(|| unsafe {
-            let writer = AVAssetWriter::initWithURL_fileType_error(
-                AVAssetWriter::alloc(),
-                &url,
-                AVFileTypeMPEG4.context("this macOS can't make videos")?,
-            )
-            .map_err(|error| anyhow!("{}", error.localizedDescription()))?;
-            let settings = Self::settings(size)?;
-            let input = AVAssetWriterInput::assetWriterInputWithMediaType_outputSettings(
-                AVMediaTypeVideo.context("this macOS can't make videos")?,
-                Some(&settings),
-            );
-            input.setExpectsMediaDataInRealTime(false);
-            input.setMediaTimeScale(RATE as i32);
-            let number = |n: u32| NSNumber::new_u32(n);
-            let key = |key: &'static CFString| <CFString as AsRef<NSString>>::as_ref(key);
-            let given = table(&[
-                (
-                    key(kCVPixelBufferPixelFormatTypeKey),
-                    &number(kCVPixelFormatType_32BGRA),
-                ),
-                (key(kCVPixelBufferWidthKey), &number(size.0)),
-                (key(kCVPixelBufferHeightKey), &number(size.1)),
-            ]);
-            let adaptor = AVAssetWriterInputPixelBufferAdaptor::assetWriterInputPixelBufferAdaptorWithAssetWriterInput_sourcePixelBufferAttributes(&input, Some(&given));
-            ensure!(
-                writer.canAddInput(&input),
-                "this Mac can't make videos of that size"
-            );
-            writer.addInput(&input);
-            if let Some(sound) = &sound {
-                ensure!(
-                    writer.canAddInput(&sound.input),
-                    "this Mac can't make videos with music"
-                );
-                writer.addInput(&sound.input);
-            }
-            anyhow::Ok((writer, input, adaptor))
-        })??;
-        let mut video = Self {
-            writer,
-            input,
-            adaptor,
+        let comes_with_them = source
+            .as_ref()
+            .map(|source| matches!(source, Source::Own(_)));
+        Ok(Self {
+            writer: Some(Writer::create(&half, size, comes_with_them)?),
             folder: folder.to_owned(),
             name,
             half,
-            started: false,
             last: None,
             pictures: 0,
-            sound,
-        };
-        // SAFETY: it hasn't been started before.
-        video.started = careful(|| unsafe {
-            let started = video.writer.startWriting();
-            if started {
-                video.writer.startSessionAtSourceTime(video.time());
-            }
-            started
-        })?;
-        match video.started {
-            true => Ok(video),
-            false => Err(video.problem()),
-        }
+            sound: source.map(|source| Sound {
+                source,
+                written: 0,
+                loud: 1.0,
+                end: None,
+                fade: FADE,
+            }),
+        })
     }
 
-    /// How to compress it, and what its colors mean.
-    fn settings(size: (u32, u32)) -> Result<Retained<NSDictionary<NSString, AnyObject>>> {
-        // SAFETY: these are constants set up by the frameworks.
-        unsafe {
-            let codec = match size.0 * size.1 <= ANYWHERE {
-                true => AVVideoCodecTypeH264,
-                // The other one has no room for so many pixels at this rate.
-                false => AVVideoCodecTypeHEVC,
-            };
-            // Colors that every screen can show. The curve is that of the photos: apps
-            // that look at it show them as they are, and so do those that don't.
-            let colors = table(&[
-                (
-                    known(AVVideoColorPrimariesKey)?,
-                    known(AVVideoColorPrimaries_ITU_R_709_2)?,
-                ),
-                (
-                    known(AVVideoTransferFunctionKey)?,
-                    known(AVVideoTransferFunction_IEC_sRGB)?,
-                ),
-                (
-                    known(AVVideoYCbCrMatrixKey)?,
-                    known(AVVideoYCbCrMatrix_ITU_R_709_2)?,
-                ),
-            ]);
-            let details = table(&[
-                (&NSString::from_str("Quality"), &NSNumber::new_f64(QUALITY)),
-                // Almost twice as fast in 4K, at the same size.
-                (
-                    &NSString::from_str("PrioritizeEncodingSpeedOverQuality"),
-                    &NSNumber::new_bool(true),
-                ),
-                (
-                    known(AVVideoExpectedSourceFrameRateKey)?,
-                    &NSNumber::new_u32(RATE),
-                ),
-                // For skipping through it.
-                (
-                    known(AVVideoMaxKeyFrameIntervalDurationKey)?,
-                    &NSNumber::new_f64(2.0),
-                ),
-            ]);
-            Ok(table(&[
-                (known(AVVideoCodecKey)?, known(codec)?),
-                (known(AVVideoWidthKey)?, &NSNumber::new_u32(size.0)),
-                (known(AVVideoHeightKey)?, &NSNumber::new_u32(size.1)),
-                (known(AVVideoColorPropertiesKey)?, &colors),
-                (known(AVVideoCompressionPropertiesKey)?, &details),
-            ]))
-        }
+    fn writer(&mut self) -> Result<&mut Writer> {
+        self.writer.as_mut().context("it's done")
     }
 
     /// Adds a picture. `fill` gets room for its pixels, which are blue, green, red and
     /// something that doesn't matter, and the number of bytes from one line to the next.
     pub fn add(&mut self, fill: impl FnOnce(&mut [u8], usize)) -> Result<()> {
-        let picture = autoreleasepool(|_| self.blank())?;
-        // SAFETY: it has just been made, so nobody else looks at it. Its pixels stay
-        // where they are while it's locked, and there are that many of them.
-        unsafe {
-            let locked = CVPixelBufferLockBaseAddress(&picture, CVPixelBufferLockFlags(0));
-            ensure!(locked == 0, "no room for a picture");
-            let row = CVPixelBufferGetBytesPerRow(&picture);
-            let start = CVPixelBufferGetBaseAddress(&picture);
-            let bytes = row * CVPixelBufferGetHeight(&picture);
-            if !start.is_null() {
-                fill(slice::from_raw_parts_mut(start.cast(), bytes), row);
-            }
-            CVPixelBufferUnlockBaseAddress(&picture, CVPixelBufferLockFlags(0));
-        }
-        self.last = Some(picture);
+        self.last = Some(self.writer()?.picture(fill)?);
         self.again()
-    }
-
-    /// A picture without anything on it yet.
-    fn blank(&self) -> Result<CFRetained<CVPixelBuffer>> {
-        // SAFETY: the pool belongs to a video that has been started. What it returns is
-        // ours, and the tags are of the types that belong to their names.
-        unsafe {
-            let pool = careful(|| self.adaptor.pixelBufferPool())?;
-            let pool = pool.ok_or_else(|| self.problem())?;
-            let mut picture = std::ptr::null_mut();
-            CVPixelBufferPool::create_pixel_buffer(None, &pool, NonNull::from(&mut picture));
-            let picture = NonNull::new(picture).context("no room for a picture")?;
-            let picture = CFRetained::from_raw(picture);
-            let tags = [
-                (
-                    kCVImageBufferColorPrimariesKey,
-                    kCVImageBufferColorPrimaries_P3_D65,
-                ),
-                (
-                    kCVImageBufferTransferFunctionKey,
-                    kCVImageBufferTransferFunction_sRGB,
-                ),
-            ];
-            for (name, value) in tags {
-                picture.set_attachment(name, value, CVAttachmentMode::ShouldPropagate);
-            }
-            Ok(picture)
-        }
     }
 
     /// Adds what's heard with the next picture, left and right by turns, if that's what there
@@ -473,34 +185,23 @@ impl Video {
         if self.pictures.is_multiple_of(RATE) {
             ensure!(room(&self.folder) > SPARE, "the disk is almost full");
         }
-        // SAFETY: only reads what it's doing.
-        while unsafe { !self.input.isReadyForMoreMediaData() } {
-            if unsafe { self.writer.status() } != AVAssetWriterStatus::Writing {
-                return Err(self.problem());
-            }
+        while !self.writer()?.wants_pictures()? {
             self.play_on()?;
             // It has enough to do for now.
             thread::sleep(Duration::from_micros(500));
         }
-        let time = self.time();
-        // SAFETY: the picture isn't changed any more.
-        let added = autoreleasepool(|_| {
-            careful(|| unsafe {
-                self.adaptor
-                    .appendPixelBuffer_withPresentationTime(&picture, time)
-            })
-        })?;
-        if !added {
-            return Err(self.problem());
-        }
+        let at = self.pictures;
+        self.writer()?.add(&picture, at)?;
         self.pictures += 1;
         self.play_on()
     }
 
     fn play_on(&mut self) -> Result<()> {
         let until = self.seconds() + AHEAD;
-        let sound = self.sound.as_mut();
-        sound.map_or(Ok(()), |sound| sound.play(until).map(|_| ()))
+        if let Some((sound, writer)) = self.sound.as_mut().zip(self.writer.as_mut()) {
+            sound.play(writer, until)?;
+        }
+        Ok(())
     }
 
     /// Says how long it still goes on, as soon as that's known. The music fades away
@@ -523,30 +224,12 @@ impl Video {
         self.pictures as f64 / RATE as f64
     }
 
-    /// When the next picture comes.
-    fn time(&self) -> CMTime {
-        CMTime {
-            value: self.pictures as i64,
-            timescale: RATE as i32,
-            flags: CMTimeFlags::Valid,
-            epoch: 0,
-        }
-    }
-
-    fn problem(&self) -> anyhow::Error {
-        // SAFETY: only reads what went wrong.
-        match unsafe { self.writer.error() } {
-            Some(error) => anyhow!("{}", error.localizedDescription()),
-            None => anyhow!("macOS stopped making it"),
-        }
-    }
-
     /// Writes the rest and gives it its name. Never replaces a file. Returns where it is.
     pub fn finish(mut self) -> Result<PathBuf> {
-        // SAFETY: no pictures are added after this.
-        careful(|| unsafe { self.input.markAsFinished() })?;
         let end = self.seconds();
-        while let Some(sound) = &mut self.sound {
+        let pictures = self.pictures;
+        self.writer()?.end_pictures()?;
+        while let Some((sound, writer)) = self.sound.as_mut().zip(self.writer.as_mut()) {
             sound.end = Some(end);
             if let Source::Own(there) = &mut sound.source {
                 // It's silent where nobody said anything.
@@ -554,27 +237,16 @@ impl Video {
                 let missing = all.saturating_sub(2 * sound.written as usize);
                 there.resize(missing.max(there.len()), 0.0);
             }
-            if sound.play(end)? {
-                // SAFETY: that was all of it.
-                careful(|| unsafe { sound.input.markAsFinished() })?;
+            if sound.play(writer, end)? {
+                writer.end_sound()?;
                 break;
             }
-            if unsafe { self.writer.status() } != AVAssetWriterStatus::Writing {
-                return Err(self.problem());
-            }
+            writer.wants_pictures()?;
             thread::sleep(Duration::from_micros(500));
         }
-        let (send, done) = std::sync::mpsc::channel();
-        let end = block2::RcBlock::new(move || _ = send.send(()));
-        // SAFETY: it has been started, and nothing is added after this.
-        careful(|| unsafe {
-            self.writer.endSessionAtSourceTime(self.time());
-            self.writer.finishWritingWithCompletionHandler(&end);
-        })?;
-        done.recv()?;
-        if unsafe { self.writer.status() } != AVAssetWriterStatus::Completed {
-            return Err(self.problem());
-        }
+        self.last = None;
+        self.writer()?.finish(pictures)?;
+        self.writer = None;
         for path in names(&self.folder, &self.name, "mp4") {
             match rename_new(&self.half, &path) {
                 Ok(()) => return Ok(path),
@@ -588,14 +260,9 @@ impl Video {
 
 impl Drop for Video {
     fn drop(&mut self) {
-        // SAFETY: only reads what it's doing, or ends that.
-        if unsafe { self.writer.status() } == AVAssetWriterStatus::Writing {
-            let _ = careful(|| unsafe { self.writer.cancelWriting() });
-        }
+        (self.last, self.writer) = (None, None);
         // Ours, and only half of it. If it's done, it isn't there any more.
-        if self.started {
-            let _ = std::fs::remove_file(&self.half);
-        }
+        let _ = std::fs::remove_file(&self.half);
     }
 }
 

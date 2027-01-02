@@ -1,14 +1,16 @@
-//! What's only there on a Mac so far: videos, music, and replacing the app with a newer
-//! one. Nobody is offered any of that elsewhere, see [`crate::HAS_VIDEOS`] and
-//! [`update::App::this`].
+//! What isn't everywhere so far: videos and music on Linux, and replacing the app with a
+//! newer one anywhere but on a Mac. Nobody is offered any of that there, see
+//! [`crate::HAS_VIDEOS`] and [`update::App::this`].
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use std::convert::Infallible as Never;
 
+#[cfg(target_os = "linux")]
 fn nothing<T>() -> Result<T> {
-    bail!("videos and music can't be used here yet")
+    anyhow::bail!("videos and music can't be used here yet")
 }
 
+#[cfg(target_os = "linux")]
 pub mod clips {
     use super::*;
     use crate::media::{Details, Picture};
@@ -117,6 +119,7 @@ pub mod clips {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub mod music {
     use super::*;
     use std::path::PathBuf;
@@ -151,6 +154,7 @@ pub mod music {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub mod video {
     use super::{music::Songs, *};
     use std::path::{Path, PathBuf};

@@ -25,6 +25,8 @@ pub use develop::{Canvas, Developer, Moving, Original, Place, Print, Tilt};
 pub use edit::{Adjust, BANDS, Channel, Edit, Group, Look, Slider};
 pub use frame::{Affine, Crop, Frame, MOST_ANGLE};
 pub use globe::{Gaze, Globe, Kind};
+#[cfg(any(test, feature = "elsewhere", not(target_os = "macos")))]
+pub use gpu::elsewhere;
 pub use gpu::{Gpu, LARGEST, Surface};
 pub use histogram::{Histogram, Histogrammer};
 pub use lens::Lens;
