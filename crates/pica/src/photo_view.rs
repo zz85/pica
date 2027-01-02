@@ -261,6 +261,9 @@ impl Pica {
                 area.on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
             })
             .when(self.is_around(), |area| area.cursor(CursorStyle::OpenHand))
+            .when(self.blurring.choosing, |area| {
+                area.cursor(CursorStyle::Crosshair)
+            })
             .when(self.video().is_some(), |area| {
                 area.on_mouse_move(cx.listener(|this, event, _, cx| this.point_at_video(event, cx)))
             })
@@ -290,6 +293,10 @@ impl Pica {
                 },
             };
             self.start_drag(drag, event.position, cx);
+            return;
+        }
+        if self.blurring.choosing {
+            self.start_drag(Drag::Focus, event.position, cx);
             return;
         }
         if self.is_around() && event.click_count < 2 {

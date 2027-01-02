@@ -5,10 +5,11 @@ use crate::{
     Affine, Gpu, Pixels,
     base::Base,
     edit::{Edit, Slider},
+    focus::{Blur, Haze, Sounded},
     globe::{DOME, FADE, GLASSES, Gaze, Glass, Globe, Kind, RIM},
     gpu::{Beamer, LARGEST, SURFACE, Surface},
     mix::Mixes,
-    recipe::{Recipe, TABLE},
+    recipe::{self, Recipe, TABLE},
     relief::Reliefs,
 };
 use anyhow::{Result, ensure};
@@ -263,6 +264,8 @@ pub struct Original {
     pub height: u32,
     pub(crate) picture: wgpu::TextureView,
     pub(crate) surroundings: wgpu::TextureView,
+    /// If somebody has said how near everything in it is, see [`Developer::sound`].
+    pub(crate) sounded: Option<Sounded>,
     /// If it has everything around the camera.
     pub globe: Option<Globe>,
 }
@@ -280,6 +283,11 @@ pub struct Print {
     tables: wgpu::Texture,
     bind: wgpu::BindGroup,
     original: (u32, u32),
+    /// What it was made from, and what's blurred of that, if it has to be.
+    picture: wgpu::TextureView,
+    surroundings: wgpu::TextureView,
+    sounded: Option<Sounded>,
+    haze: Option<Haze>,
     drawn: Option<(Edit, Recipe)>,
 }
 
@@ -296,6 +304,9 @@ pub struct Developer {
     shrinker: TextureBlitter,
     pub(crate) mixes: Mixes,
     pub(crate) reliefs: Reliefs,
+    pub(crate) blur: Blur,
+    /// For photos of which nothing is blurred.
+    pub(crate) no_haze: wgpu::TextureView,
 }
 
 /// A pipeline whose shader makes strips that cover what's there.
@@ -358,6 +369,17 @@ impl Developer {
                 ..Default::default()
             })
         };
+        let no_haze = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("no haze"),
+            size: Default::default(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
         Self {
             gpu: gpu.clone(),
             shader,
@@ -369,6 +391,8 @@ impl Developer {
             shrinker: shrinker(device, FORMAT),
             mixes: Mixes::default(),
             reliefs: Reliefs::default(),
+            blur: Blur::default(),
+            no_haze: no_haze.create_view(&Default::default()),
         }
     }
 
@@ -404,6 +428,7 @@ impl Developer {
             height,
             picture: picture.create_view(&Default::default()),
             surroundings: surroundings.create_view(&Default::default()),
+            sounded: None,
             globe: Globe::of(pixels),
         })
     }
@@ -428,6 +453,7 @@ impl Developer {
             height: size.1,
             picture: picture.create_view(&Default::default()),
             surroundings: photo.map_or_else(none, |photo| photo.surroundings.clone()),
+            sounded: None,
             globe: None,
         };
         let moving = Moving {
@@ -555,7 +581,7 @@ impl Developer {
         let bind = self.bind(
             &self.pipeline.get_bind_group_layout(0),
             &settings,
-            original,
+            [&original.picture, &original.surroundings, &self.no_haze],
             &tables,
             None,
         );
@@ -564,6 +590,10 @@ impl Developer {
             tables,
             bind,
             original: (original.width, original.height),
+            picture: original.picture.clone(),
+            surroundings: original.surroundings.clone(),
+            sounded: original.sounded.clone(),
+            haze: None,
             drawn: None,
         }
     }
@@ -572,7 +602,7 @@ impl Developer {
         &self,
         layout: &wgpu::BindGroupLayout,
         settings: &wgpu::Buffer,
-        original: &Original,
+        [picture, surroundings, haze]: [&wgpu::TextureView; 3],
         tables: &wgpu::Texture,
         counts: Option<&wgpu::Buffer>,
     ) -> wgpu::BindGroup {
@@ -580,13 +610,14 @@ impl Developer {
         let resources = [
             Some(settings.as_entire_binding()),
             Some(wgpu::BindingResource::Sampler(&self.sampler)),
-            Some(wgpu::BindingResource::TextureView(&original.picture)),
-            Some(wgpu::BindingResource::TextureView(&original.surroundings)),
+            Some(wgpu::BindingResource::TextureView(picture)),
+            Some(wgpu::BindingResource::TextureView(surroundings)),
             Some(wgpu::BindingResource::TextureView(&tables)),
             counts.map(|counts| counts.as_entire_binding()),
             // Nothing is counted while it's turned.
             (counts.is_none()).then_some(wgpu::BindingResource::Sampler(&self.steep_sampler)),
             (counts.is_none()).then_some(wgpu::BindingResource::Sampler(&self.round_sampler)),
+            (counts.is_none()).then_some(wgpu::BindingResource::TextureView(haze)),
         ];
         let entries: Vec<_> = (0..)
             .zip(resources)
@@ -624,8 +655,12 @@ impl Developer {
         place: Place,
     ) {
         let original = print.original;
+        let hazy = self.make_hazy(print, edit);
         let recipe = print.update(&self.gpu.queue, edit);
-        let settings = Settings::new(original, area, recipe, place);
+        let mut settings = Settings::new(original, area, recipe, place);
+        if !hazy {
+            settings.flags &= !recipe::HAZE;
+        }
         self.draw_with(pass, print, &settings);
     }
 
@@ -648,7 +683,30 @@ impl Developer {
         let recipe = print.update(&self.gpu.queue, edit);
         let mut settings = Settings::new(original, all, recipe, place);
         settings.look_around(globe, gaze);
+        settings.flags &= !recipe::HAZE;
         self.draw_with(pass, print, &settings);
+    }
+
+    /// Blurs what isn't in focus, if there's any. Returns whether there is.
+    fn make_hazy(&self, print: &mut Print, edit: &Edit) -> bool {
+        let values = &print.update(&self.gpu.queue, edit).values;
+        let (blur, focus) = (values.get(Slider::BLUR), values.get(Slider::FOCUS));
+        let Some(sounded) = print.sounded.as_ref().filter(|_| blur > 0.0) else {
+            return false;
+        };
+        let haze = print.haze.get_or_insert_with(|| {
+            let haze = self.haze(&print.picture, sounded);
+            print.bind = self.bind(
+                &self.pipeline.get_bind_group_layout(0),
+                &print.settings,
+                [&print.picture, &print.surroundings, &haze.picture],
+                &print.tables,
+                None,
+            );
+            haze
+        });
+        self.blur(haze, sounded, (blur, focus), print.original.0);
+        true
     }
 
     fn draw_with(&self, pass: &mut wgpu::RenderPass, print: &Print, settings: &Settings) {

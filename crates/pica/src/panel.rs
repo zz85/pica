@@ -63,6 +63,7 @@ impl Pica {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.editing.sections)
                     .children(Group::ALL.map(|group| self.section(group, cx))),
             )
     }
@@ -205,6 +206,7 @@ impl Pica {
                 Group::Curves => self.curves(cx),
                 Group::Mixer => self.mixer(cx),
                 Group::Frame => self.frame(cx),
+                Group::Lens => self.lens(cx),
                 _ => self.sliders(Slider::in_group(group), cx),
             };
             div().px(px(PAD)).pb(px(12.0)).child(content)
@@ -217,7 +219,7 @@ impl Pica {
             .into_any_element()
     }
 
-    fn sliders(&self, sliders: impl Iterator<Item = Slider>, cx: &mut Context<Self>) -> Div {
+    pub fn sliders(&self, sliders: impl Iterator<Item = Slider>, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
             .flex_col()

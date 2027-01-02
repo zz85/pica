@@ -52,6 +52,8 @@ pub enum Drag {
     Map(f64, f64),
     /// The line between the original and the edited photo.
     Split,
+    /// Over a photo, to what should be in focus.
+    Focus,
     /// Along a track that says how far a video is.
     Film(Bounds<Pixels>),
     /// A photo on a collage, from where the mouse was pressed.
@@ -208,6 +210,7 @@ impl Pica {
                 }
             }
             Some(Drag::Film(track)) => self.scrub_video(track, at, cx),
+            Some(Drag::Focus) => self.focus_on(at, cx),
             Some(Drag::Split) => self.with_stage(cx, |stage| {
                 let (x, _) = stage.pixels(at);
                 let view = stage.room.photo;

@@ -2317,6 +2317,7 @@ mod tests {
                     full,
                     original: longest.is_some(),
                     own: None,
+                    scene: None,
                 })
             };
             let about = |photo: u32| {

@@ -1834,7 +1834,7 @@ And 60 photos in four versions each, two of them blurred or dark: the 60 groups 
 - **And an effect of its own**, "3D Perspective", because the switch is so quiet that the user asked where the 3D was. There, the camera goes around what the photo is of, by 15° to each side, so that what's in front of it and what's behind it move in opposite directions, and walls and the ground turn. It always goes the same way around, and swings on 17° further while one photo fades into the next, so both changes are one movement.
 - **How deep it is depends on what the photo is of.** The farthest is always as far behind that, if there's room. Otherwise, a loudspeaker at the front of a stage makes the singer and the wall one thing.
 - **The mouse looks around.** The view follows it, also while it's paused.
-- **Depth Anything V2, small**, with 8 bits for each number: 27 MB, downloaded after a question, as all models are. It looks at the thumbnail, so edits are in it, for 0.1 s on four threads of the CPU, and ahead of time for the next photos. Nothing of that is kept: it's as fast as reading it would be worth.
+- **Depth Anything V2, small**, with 8 bits for each number: 27 MB, downloaded after a question, as all models are. It looks at the thumbnail, so edits are in it, for 0.1 s on four threads of the CPU, and ahead of time for the next photos. Nothing of that is kept, unless it's for [a blur](#feature-blur-for-what-isnt-in-focus).
 - **The photo isn't a mesh.** A shader follows each line of sight into the photo until something is in the way (24 steps, then 6 halves of one). Before that, once for each photo, depths get the edges of the photo, as the model only sees 500 pixels, and what's near gets 4 of 1536 pixels wider, so that no seam of it stays behind.
 - **What was hidden** goes on like what can be seen next to it, with less detail the further it is.
 - **If depths are late**, a photo is flat and gets them over 1.2 s. Nothing waits for them, and nothing jumps.
@@ -1873,6 +1873,32 @@ And 60 photos in four versions each, two of them blurred or dark: the 60 groups 
 - (-) From afar, photos are thumbnails of 512 pixels, which a large screen could show a little sharper
 - (-) Photos on a wall have no depth, as it turns
 - (-) A wall has 10,000 photos at most. After that comes another one
+
+## [Feature] Blur for what isn't in focus
+
+**Date**: 2027-01-02
+**Status**: Decided
+**Context**: Knowing how near things in photos are is good for three things: what's near moves further, a camera goes around it, and what isn't in focus gets blurred, as with a large lens. The user asked for the first two and named the third.
+**Decision**:
+- **"Lens Blur" is a part of every edit**, with two sliders: how much blur there is, and what's in focus. So it can be undone, copied to hundreds of photos, saved in a look, compared with the original, and is in thumbnails, slideshows and exported files.
+- **A click on the photo chooses the focus** (`⇧F`). Dragging over the photo moves it, until `Esc`.
+- **Zero is what the photo is of**, not a distance. -100 is the farthest and 100 the nearest. That way, the same edit is right for another photo, too. What a photo is of comes from the same place as for slideshows; without that, it's whatever is in the middle.
+- **Blurred before anything else is done to the photo**, in linear light, as a lens would. Each pixel looks at 112 places around it, and only takes light from those that are blurred that far. What's in focus never bleeds into what's behind it, but something near that's blurred does go over its own edge. Places that are almost white count up to seven times, which makes discs of lamps.
+- **Once for each change, at 1152 pixels**, and mixed with the photo's own pixels. Where the blur is smaller than one of those pixels, a smaller version of the photo takes its place. Zooming and all other sliders don't need it again.
+- **Depth is found before any edit, and kept in the catalog**: a photo has to look the same tomorrow, without the model, or with another one. With a byte for each place, it's some 50 KB for each photo that has a blur. In slideshows, nothing is kept, as nobody would notice another depth there.
+- **The same model**, so it's 27 MB once, after a question. The one click that was made before it's there counts when it is.
+**Alternatives Considered**:
+- A distance for the focus: wrong for every other photo it's copied to
+- Blurring at the photo's own size: 16 times the pixels for something that has no detail
+- Separate blurs across and down: fast, but dots become squares or stars
+- Cutting out people with Vision: only people, only on a Mac, and everything else is blurred the same, near or far
+- Blurring the background in 3D Perspective by itself: it would change photos without being asked. Those with a blur have it there, too
+**Consequences**:
+- (+) 4.6 ms for a frame in which the focus changes, 5.5 ms the 99th percentile and 6.2 ms the worst, at 2880 × 1800 on an M4 Pro
+- (-) Hair, fences and twigs can be sharp where they shouldn't be, or the other way round
+- (-) The histogram is that of the photo without a blur
+- (-) None in 360° photos while looking around
+- (-) The catalog has version 16, which older versions of Pica don't open
 
 ## [Technical] Everything is a command
 

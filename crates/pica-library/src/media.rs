@@ -31,12 +31,13 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use codec::{Original, tidy};
 pub use codec::{Picture, WRITES_HEIC};
-use pica_edit::Pixels;
+use pica_edit::{Pixels, Scene};
 use std::{
     fmt,
     fs::File,
     io::Read,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 /// Shortest side of a thumbnail, so that its middle square fills a large cell.
@@ -334,6 +335,8 @@ pub struct Opened {
     /// If `pixels` are from a larger version that was made of the photo, what the photo has
     /// by itself. None if that isn't at hand.
     pub own: Option<Pixels>,
+    /// How near everything in it is, if its edit needs that.
+    pub scene: Option<Arc<Scene>>,
 }
 
 /// Decodes a whole photo, or a smaller version if its longest side is over a limit.
@@ -351,6 +354,7 @@ pub fn open(path: &Path, longest: u32) -> Result<Opened> {
             full: (details.width, details.height),
             original: true,
             own: None,
+            scene: None,
         });
     }
     tidy(|| {
@@ -370,6 +374,7 @@ pub fn open(path: &Path, longest: u32) -> Result<Opened> {
             full: (details.width, details.height),
             original: true,
             own: None,
+            scene: None,
         })
     })
 }

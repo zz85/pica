@@ -66,6 +66,8 @@ cargo run --release -p pica-models --example models-bench -- things /tmp/models
 cargo run --release -p pica-models --example models-bench -- upscale /tmp/models test-photos/landscapes/landscape_01.jpg /tmp/upscaled
 # How near things are in photos, and each photo from the left, the right and closer
 cargo run --release -p pica-models --example models-bench -- depth /tmp/models test-photos/mixed /tmp/depth
+# The same photos with what isn't in focus blurred
+cargo run --release -p pica-models --example models-bench -- blur /tmp/models test-photos/mixed /tmp/blur
 # How well people are told apart, with a folder of photos for each person, such as LFW
 cargo run --release --bin library-bench -- people /tmp/models /tmp/lfw
 

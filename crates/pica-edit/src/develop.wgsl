@@ -57,6 +57,7 @@ const CURVES = 4u;
 const COLOR = 8u;
 const VIGNETTE = 16u;
 const GRAIN = 32u;
+const HAZE = 64u;
 
 const TABLE = 1024.0;
 const KNEE = 0.5;
@@ -78,6 +79,7 @@ const SEAM = 0.05;          // how far to both sides one lens gives way to the o
 @group(0) @binding(4) var tables: texture_2d<f32>;
 @group(0) @binding(6) var steep_clamp: sampler;
 @group(0) @binding(7) var steep_round: sampler;
+@group(0) @binding(8) var haze: texture_2d<f32>;
 
 fn luma(light: vec3f) -> f32 {
     return dot(light, vec3f(0.2289746, 0.6917385, 0.0792869));
@@ -297,6 +299,16 @@ fn read_steep(at: vec2f, steps: mat2x2f) -> vec3f {
     }
     // It's as sharp as any other when it comes to rest.
     return mix(read_original(at), steep, settings.steep);
+}
+
+// What a place in the original looks like if it isn't in focus. It's `source` if it is.
+fn blurred(source: vec3f, place: vec2f) -> vec3f {
+    let hazy = textureSampleLevel(haze, smooth_clamp, place, 0.0);
+    // The haze has fewer pixels than the original, which it can't show a small blur with.
+    let wide = hazy.a * settings.original.x / f32(textureDimensions(haze).x);
+    let little = read(place, max(log2(1.0 + wide), settings.detail));
+    let light = mix(source, little, smoothstep(0.0, 0.5, hazy.a));
+    return mix(light, hazy.rgb, smoothstep(0.5, 1.6, hazy.a));
 }
 
 // ---- Looking around ----
@@ -535,6 +547,9 @@ fn fragment(in: Vertex) -> @location(0) vec4f {
         source = read_steep(at, mat2x2f(dpdx(in.at), dpdy(in.at)));
     } else {
         source = read_original(at);
+    }
+    if (settings.flags & HAZE) != 0u {
+        source = blurred(source, place);
     }
     var light = source;
     if settings.flags != 0u {

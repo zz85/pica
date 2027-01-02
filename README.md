@@ -70,6 +70,8 @@ Cloud libraries appear in the sidebar with their albums, people, places and favo
 
 **Photos in 3D**: in slideshows, **In Space → 3D Perspective** has a camera go around what's in each photo, and swing on to the next one. **3D** (`D`) gives the other effects a little of that: what's near moves further than what's far away. With both, the mouse looks around. That's one more model, 27 MB.
 
+**Lens blur**: with the same model, **Edit ▸ Lens Blur** blurs what isn't in focus, as a large lens would. Press `⇧F` and click what should be sharp, or drag over the photo to see what each place does.
+
 ## Keys
 
 On Linux and Windows, it's `Ctrl` instead of Cmd or `⌘`, and `Alt` instead of Option or `⌥`. `F10` or **Menu** in the corner has all of them.
@@ -111,6 +113,7 @@ On Linux and Windows, it's `Ctrl` instead of Cmd or `⌘`, and `Alt` instead of 
 | `A` | Auto: better brightness, contrast and color with one click. Again, and it's as it was. Works for all selected photos, too |
 | `⌥B` `⌥C` `⌥O` | Only brightness, contrast or color |
 | `R`, `[` `]`, `M` | Crop, rotate, mirror |
+| `⇧F` | Choose what's in focus with a click. The rest gets blurred |
 | `\`, `\|`, `Y` | Original, split, side by side |
 | `Z` | In a photo: actual pixels |
 | On a video | `Space` plays or pauses it, `⌥←` `⌥→` go 5 seconds back or on, `M` turns sound off or on. `Enter` or `Esc` goes back. **Videos** in the sidebar shows only those |

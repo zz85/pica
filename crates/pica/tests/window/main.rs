@@ -5,6 +5,7 @@
 
 mod albums;
 mod around;
+mod blur;
 #[cfg(any(target_os = "macos", windows))]
 mod clouds;
 mod collage;

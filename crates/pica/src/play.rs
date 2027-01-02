@@ -44,6 +44,13 @@ type Gauge = dyn Fn(u32) -> anyhow::Result<Depth> + Send + Sync;
 /// What was opened for that, and whether it's for a video.
 type Awaited = (Part, Show, bool);
 
+/// What a slideshow needs the model for that knows how near things are.
+enum Wish {
+    /// Depth for whatever effect there is.
+    Depth,
+    Effect(Effect),
+}
+
 #[derive(Default)]
 pub struct Playback {
     /// An event or album that was only opened to be played. It hasn't arrived yet.
@@ -65,7 +72,7 @@ pub struct Playback {
     /// It only waits for an answer.
     resumes: bool,
     /// What the user chose before they were asked.
-    wanted: Option<Effect>,
+    wanted: Option<Wish>,
     waking: Option<Task<()>>,
     /// There's nothing but photos, not even the pointer.
     bare: bool,
@@ -155,7 +162,7 @@ impl Pica {
     /// the user may not want.
     pub fn toggle_depth(&mut self, cx: &mut Context<Self>) {
         match self.status.model(Model::Depth) {
-            Readiness::Missing => self.ask_for_depth(None, cx),
+            Readiness::Missing => self.ask_for_depth(Wish::Depth, cx),
             _ if self.choice().effect == Effect::Perspective => {
                 self.say("This effect is always in 3D", cx);
             }
@@ -178,21 +185,23 @@ impl Pica {
     }
 
     /// Asks for the model that knows how near everything is. An effect may need it.
-    fn ask_for_depth(&mut self, effect: Option<Effect>, cx: &mut Context<Self>) {
+    fn ask_for_depth(&mut self, wish: Wish, cx: &mut Context<Self>) {
         let mut plays = false;
         self.with_show(cx, |show| {
             plays = show.is_playing();
             show.play(false);
         });
-        (self.play.resumes, self.play.wanted) = (plays, effect);
+        (self.play.resumes, self.play.wanted) = (plays, Some(wish));
         self.dialog = Some(Dialog::Model(Model::Depth));
     }
 
     /// The user wants the model, so that's on its way.
     pub fn expect_depth(&mut self, cx: &mut Context<Self>) {
         match self.play.wanted.take() {
-            Some(effect) => self.take_effect(effect, cx),
-            None => self.set_depth(true, cx),
+            Some(Wish::Effect(effect)) => self.take_effect(effect, cx),
+            Some(Wish::Depth) => self.set_depth(true, cx),
+            // It's for a photo that somebody edits.
+            None => self.begin_choosing_focus(cx),
         }
         self.resume_show(cx);
     }
@@ -232,7 +241,7 @@ impl Pica {
     pub fn choose_effect(&mut self, effect: Effect, cx: &mut Context<Self>) {
         let model = self.status.model(Model::Depth);
         if effect == Effect::Perspective && model == Readiness::Missing {
-            return self.ask_for_depth(Some(effect), cx);
+            return self.ask_for_depth(Wish::Effect(effect), cx);
         }
         self.take_effect(effect, cx);
     }

@@ -49,6 +49,7 @@ Priorities, in order: browsing and culling, then filters and curves, then AI and
 **Edit (non-destructive)**
 - Crop, straighten, rotate; exposure, contrast, highlights, shadows, whites, blacks, white balance, vibrance, clarity
 - Curves (combined and per channel) over a live histogram, HSL, split toning, grain, vignette, fade
+- Lens blur: what isn't in focus gets blurred, and a click says what is
 - Film presets with hover preview and an intensity slider. The 24 from v1:
   - Film: Portra 400, Portra 800, Ektar 100, Fuji Pro 400H, Cinestill 800T, Superia 400
   - Black and white: Tri-X 400, HP5 Plus, Delta 3200, T-Max 100, Film Noir, Sepia Tone

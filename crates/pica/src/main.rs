@@ -22,6 +22,7 @@
 mod advice;
 mod albums;
 mod around;
+mod blur;
 mod browse;
 mod clean;
 mod clipboard;

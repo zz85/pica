@@ -130,7 +130,12 @@ impl Histogrammer {
         let bind = developer.bind(
             &self.pipeline.get_bind_group_layout(0),
             &self.settings,
-            original,
+            // A blur only moves light around, which hardly changes how much there is of each.
+            [
+                &original.picture,
+                &original.surroundings,
+                &developer.no_haze,
+            ],
             &self.tables,
             Some(&self.counts),
         );

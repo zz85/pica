@@ -29,6 +29,7 @@ use crate::{
     places::{Town, places},
     priority,
     review::{Review, Scope, Search},
+    scenes::Scenes,
     search::{self, Findings, Found},
     sharpen,
     sight::{self, Sight},
@@ -54,7 +55,7 @@ use crate::{
 use anyhow::{Context, Result};
 use pica_cloud::{About, Change, Kind, Service, amazon::Amazon, google::Google, icloud::ICloud};
 use pica_edit::{
-    Depth, Edit, Pixels,
+    Depth, Edit, Pixels, Scene,
     auto::{Fix, Remedy},
     looks::Preset,
 };
@@ -430,6 +431,8 @@ pub(crate) struct Shared {
     pub captions: Captions,
     pub upscales: Upscales,
     pub models: Models,
+    /// How near things are, for photos that are blurred.
+    pub scenes: Scenes,
     pub versions: Versions,
     pub drafts: Drafts,
     /// What the user did to photos. Those that aren't here are untouched.
@@ -564,6 +567,7 @@ impl Library {
             captions: Captions::default(),
             upscales: Upscales::open(dir.join("upscaled")),
             models: Models::new(&dir),
+            scenes: Scenes::default(),
             columns: RwLock::default(),
             texts: Mutex::default(),
             status: Mutex::default(),
@@ -1408,7 +1412,7 @@ impl Library {
         move |photo, edits, longest| {
             let small = edits::small(&shared, photo)?;
             let developer = shared.darkroom.developer()?;
-            let original = developer.load(&small)?;
+            let original = shared.load(&developer, photo, &small, edits)?;
             let develop = |edit: &Edit| {
                 let size = edit.frame.size((small.width, small.height));
                 developer.develop(&original, edit, edits::shrink(size, None, longest))
@@ -1691,6 +1695,14 @@ impl Library {
             };
             gauge.measure(&thumb)
         }
+    }
+
+    /// Finds out how near everything in a photo is before any edit, for those that blur
+    /// what isn't in focus, on another thread. It's kept from then on. None without
+    /// [`Model::Depth`].
+    pub fn sounder(&self) -> impl Fn(u32) -> Result<Option<Arc<Scene>>> + Send + Sync + 'static {
+        let shared = self.shared.clone();
+        move |photo| shared.scene(photo)
     }
 
     /// Collages that can be gone on with, the one that was changed last first. Those

@@ -298,6 +298,7 @@ pub fn keys() -> Vec<KeyBinding> {
             "l" PlayClip;
             "o" LookAround;
             "shift-o" TinyPlanet;
+            "shift-f" ChooseFocus;
             "left" PreviousPhoto;
             "right" NextPhoto;
         }
@@ -440,6 +441,7 @@ pub fn menus() -> Vec<Menu> {
                 with(Upscaler::Careful),
             ])),
             MenuItem::action("Crop & Straighten", Crop),
+            MenuItem::action("Choose What's in Focus", ChooseFocus),
             MenuItem::action("Rotate Left", RotateLeft),
             MenuItem::action("Rotate Right", RotateRight),
             MenuItem::action("Mirror", Mirror),

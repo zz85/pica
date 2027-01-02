@@ -1,7 +1,7 @@
 //! Photos on the GPU, loaded before they're asked for.
 
 use anyhow::Result;
-use pica_edit::{Developer, LARGEST, Original, Print};
+use pica_edit::{Developer, LARGEST, Original, Print, Scene};
 use pica_library::{
     clips::Screen,
     media::Opened,
@@ -98,6 +98,8 @@ pub struct Pictures {
     /// Those that play, which take the place of their pictures.
     films: HashMap<u32, Film>,
     failed: HashMap<u32, String>,
+    /// How near things are, for photos that are blurred.
+    scenes: HashMap<u32, Arc<Scene>>,
     shared: Arc<Shared>,
     loaded: Receiver<Loaded>,
     developer: Arc<Developer>,
@@ -162,6 +164,7 @@ impl Pictures {
             ready: HashMap::new(),
             films: HashMap::new(),
             failed: HashMap::new(),
+            scenes: HashMap::new(),
             shared,
             loaded,
             developer: developer.clone(),
@@ -180,6 +183,7 @@ impl Pictures {
         self.ready.retain(|photo, _| listed(photo));
         self.failed.retain(|photo, _| listed(photo));
         self.films.retain(|photo, _| listed(photo));
+        self.scenes.retain(|photo, _| listed(photo));
         let most = |photo: u32| list.iter().filter(|w| w.0 == photo).map(|w| w.1).max();
         let missing = |(photo, detail): &Want| match self.ready.get(photo) {
             // It's good enough until there's all of what's needed.
@@ -222,7 +226,7 @@ impl Pictures {
                 continue;
             }
             photos.push(photo);
-            let (opened, original, own) = match result {
+            let (opened, mut original, own) = match result {
                 Ok(both) => both,
                 Err(error) => {
                     // What's there already is better than nothing.
@@ -233,6 +237,12 @@ impl Pictures {
                     continue;
                 }
             };
+            // It was asked for while this was on its way.
+            match (self.scenes.get(&photo), opened.scene) {
+                (_, Some(scene)) => _ = self.scenes.insert(photo, scene),
+                (Some(scene), None) => self.developer.sound(&mut original, scene),
+                (None, None) => {}
+            }
             let whole = opened.original && (original.width, original.height) == opened.full;
             let mut picture = Picture {
                 longest: original.width.max(original.height),
@@ -250,6 +260,21 @@ impl Pictures {
             }
         }
         photos
+    }
+
+    /// Whether it's known how near things in a photo are.
+    pub fn scene(&self, photo: u32) -> Option<&Arc<Scene>> {
+        self.scenes.get(&photo)
+    }
+
+    /// Says how near things in a photo are, as its edit blurs it from now on.
+    pub fn sound(&mut self, photo: u32, scene: Arc<Scene>) {
+        if let Some(picture) = self.ready.get_mut(&photo) {
+            self.developer.sound(&mut picture.original, &scene);
+            picture.after = self.developer.print(&picture.original);
+            picture.map = self.developer.print(&picture.original);
+        }
+        self.scenes.insert(photo, scene);
     }
 
     pub fn get(&mut self, photo: u32) -> Option<&mut Picture> {
@@ -379,7 +404,10 @@ impl Shared {
             };
             let result = open(photo, longest).and_then(|mut opened| {
                 let load = || developer.load(&opened.pixels);
-                let original = stats.time(Measure::ToGpu, load)?;
+                let mut original = stats.time(Measure::ToGpu, load)?;
+                if let Some(scene) = &opened.scene {
+                    developer.sound(&mut original, scene);
+                }
                 // It's on the GPU now.
                 opened.pixels.rgba = Vec::new();
                 let own = opened.own.take();
@@ -445,6 +473,7 @@ mod tests {
                 full: (full, full / 2),
                 original: longest.is_some(),
                 own: (large && longest.is_some()).then(|| pixels(300)),
+                scene: None,
             })
         };
         let mut pictures = Pictures::new(&developer, &Arc::default(), open, || {});
@@ -508,6 +537,7 @@ mod tests {
                 full: (600, 300),
                 original: longest.is_some(),
                 own: None,
+                scene: None,
             })
         };
         let mut pictures = Pictures::new(&developer, &Arc::default(), open, || {});

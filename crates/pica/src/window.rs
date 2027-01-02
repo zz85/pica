@@ -1,6 +1,7 @@
 //! The main window: what's being shown, and what happens on every action.
 
 use crate::{
+    blur::Blurring,
     browse::{Arrival, Browsing},
     clipboard::Clipboard,
     collage::{Dial, Workshop},
@@ -130,6 +131,7 @@ actions!(
         AutoContrast,
         AutoColor,
         RotateLeft,
+        ChooseFocus,
         RotateRight,
         Mirror,
         Crop,
@@ -296,6 +298,7 @@ pub struct Pica {
     pub console: Console,
     pub tray: Tray,
     pub play: Playback,
+    pub blurring: Blurring,
     pub projector: Projector,
     pub movie: Movie,
     pub suggesting: Suggesting,
@@ -377,6 +380,7 @@ impl Pica {
             console: Console::default(),
             tray: Tray::default(),
             play: Playback::default(),
+            blurring: Blurring::default(),
             projector: Projector::default(),
             movie: Movie::default(),
             suggesting: Suggesting::default(),
@@ -1221,6 +1225,7 @@ impl Render for Pica {
             self.make_previews(cx);
         }
         self.draw_tray(cx);
+        self.look_deeper(cx);
         self.follow_video();
         self.look_closer(cx);
         self.follow_show(moving, window, cx);
@@ -1450,6 +1455,7 @@ impl Pica {
             RotateRight => |this, cx| this.rotate(true, cx);
             Mirror => |this, cx| this.mirror(cx);
             Crop => |this, cx| this.start_cropping(cx);
+            ChooseFocus => |this, cx| this.choose_focus(cx);
             SwapShape => |this, cx| this.swap_shape(cx);
             CopyPhotos => |this, cx| this.copy(cx);
             PasteEdits => |this, cx| match this.dialog {

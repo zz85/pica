@@ -16,6 +16,7 @@ mod collages;
 mod faces;
 mod links;
 mod review;
+mod scenes;
 mod texts;
 
 pub use cloud::{Album, Contents, Spot, Twin, Which, Why, fingerprint};
@@ -44,7 +45,7 @@ use std::{
     time::Duration,
 };
 
-const VERSION: i64 = 15;
+const VERSION: i64 = 16;
 const SCHEMA: &str = "
 CREATE TABLE volume (
     id INTEGER PRIMARY KEY,
@@ -560,6 +561,7 @@ impl Catalog {
             VIDEOS,
             cloud::LISTS,
             links::LINKS,
+            scenes::SCENES,
         ];
         for (before, change) in changes.iter().enumerate() {
             let after = before + 1;
@@ -1845,7 +1847,7 @@ mod tests {
              DROP TABLE collage_photo; DROP TABLE collage;
              DROP TABLE companion; ALTER TABLE photo DROP COLUMN seconds;
              DROP INDEX file_flagged; ALTER TABLE source DROP COLUMN mark;
-             DROP TABLE link_file; DROP TABLE link;
+             DROP TABLE link_file; DROP TABLE link; DROP TABLE scene;
              PRAGMA user_version = 8;",
         )
         .unwrap();

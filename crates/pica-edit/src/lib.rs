@@ -8,6 +8,7 @@ pub mod color;
 mod curve;
 mod develop;
 mod edit;
+mod focus;
 mod frame;
 mod globe;
 mod gpu;
@@ -23,6 +24,7 @@ mod relief;
 pub use curve::Curve;
 pub use develop::{Canvas, Developer, Moving, Original, Place, Print, Tilt};
 pub use edit::{Adjust, BANDS, Channel, Edit, Group, Look, Slider};
+pub use focus::Scene;
 pub use frame::{Affine, Crop, Frame, MOST_ANGLE};
 pub use globe::{Gaze, Globe, Kind};
 #[cfg(any(test, feature = "elsewhere", not(target_os = "macos")))]

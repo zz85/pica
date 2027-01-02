@@ -43,6 +43,7 @@ pub const CURVES: u32 = 4;
 pub const COLOR: u32 = 8;
 pub const VIGNETTE: u32 = 16;
 pub const GRAIN: u32 = 32;
+pub const HAZE: u32 = 64;
 
 impl Recipe {
     pub fn new(edit: &Edit) -> Self {
@@ -119,6 +120,7 @@ impl Recipe {
             ),
             (VIGNETTE, any(&[Slider::VIGNETTE])),
             (GRAIN, any(&[Slider::GRAIN])),
+            (HAZE, any(&[Slider::BLUR])),
         ] {
             flags |= if used { flag } else { 0 };
         }

@@ -78,6 +78,7 @@ pub fn run(shared: &Shared, inbox: Receiver<Message>) {
     priority::loading();
     let mut saved = Instant::now();
     let save_stats = || {
+        shared.scenes.rest();
         if let Err(error) = shared.stats.save(shared) {
             shared.report(&error.context("The statistics couldn't be saved"));
         }
@@ -288,7 +289,7 @@ pub fn develop_small(shared: &Shared, photo: u32, small: Pixels, edit: &Edit) ->
     }
     let size = edit.frame.size((from.width, from.height));
     let developer = shared.darkroom.developer()?;
-    let original = developer.load(&from)?;
+    let original = shared.load(&developer, photo, &from, [edit])?;
     developer.develop(
         &original,
         edit,
@@ -330,6 +331,15 @@ impl Shared {
     /// Gets the thumbnail if that's asked for, or if the original can't be reached. One
     /// that's in the cloud is as good.
     pub fn open_photo(&self, photo: u32, longest: Option<u32>) -> Result<Opened> {
+        let mut opened = self.open_picture(photo, longest)?;
+        if self.edit(photo).is_some_and(|edit| edit.is_blurred()) {
+            // It's still worth seeing without that.
+            opened.scene = self.scene(photo).ok().flatten();
+        }
+        Ok(opened)
+    }
+
+    fn open_picture(&self, photo: u32, longest: Option<u32>) -> Result<Opened> {
         let (path, files, thumb, size, private) = {
             let reader = self.reader.lock().unwrap();
             let files = reader.files(photo)?;
@@ -397,6 +407,7 @@ impl Shared {
             pixels,
             original: false,
             own: None,
+            scene: None,
         })
     }
 }

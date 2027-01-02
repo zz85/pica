@@ -12,10 +12,12 @@
 //!                                            meanwhile, as the app would
 //! models-bench depth <models> <photos> <to> how near things are, and the photos from the
 //!                                            left and the right
+//! models-bench blur <models> <photos> <to>  the photos with less and more blur, and with
+//!                                            what's behind in focus
 //! ```
 
 use anyhow::{Context as _, Result, bail};
-use pica_edit::{Developer, Edit, Gpu, Pixels, Place, View};
+use pica_edit::{Developer, Edit, Gpu, Pixels, Place, Scene, Slider, View};
 use pica_models::{Enlarger, Eye, Faces, Gauge, Meaning, Reader, THINGS, Upscaler, Writer, taste};
 use std::{
     path::{Path, PathBuf},
@@ -36,6 +38,7 @@ fn main() -> Result<()> {
         ["faces", models, photos, to] => faces(models.as_ref(), photos.as_ref(), to.as_ref()),
         ["upscale", models, photo, to] => upscale(models.as_ref(), photo.as_ref(), to.as_ref()),
         ["depth", models, photos, to] => depth(models.as_ref(), photos.as_ref(), to.as_ref()),
+        ["blur", models, photos, to] => blur(models.as_ref(), photos.as_ref(), to.as_ref()),
         _ => bail!("see the top of models-bench.rs"),
     }
 }
@@ -204,6 +207,42 @@ fn depth(models: &Path, folder: &Path, to: &Path) -> Result<()> {
             let picture = image::RgbaImage::from_raw(size.0, size.1, picture.rgba);
             let picture = image::DynamicImage::from(picture.context("size")?).to_rgb8();
             picture.save(save(what).with_extension("jpg"))?;
+        }
+    }
+    Ok(())
+}
+
+/// As in an edit, with the middle in focus.
+fn blur(models: &Path, folder: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    let mut gauge = Gauge::open(models, 4)?;
+    let developer = Developer::new(&Gpu::new()?, wgpu::TextureFormat::Rgba8UnormSrgb);
+    for path in photos(folder)? {
+        let depth = gauge.measure(&open(&path)?)?;
+        let subject = depth.at((0.5, 0.5));
+        let pixels = image::open(&path)?.to_rgba8();
+        let (width, height) = pixels.dimensions();
+        let rgba = pixels.into_raw();
+        let mut original = developer.load(&Pixels {
+            width,
+            height,
+            rgba,
+        })?;
+        developer.sound(&mut original, &Scene { depth, subject });
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        for (what, blur, focus) in [("less", 0.3, 0.0), ("more", 1.0, 0.0), ("back", 0.6, -1.0)] {
+            let mut edit = Edit::default();
+            edit.adjust.set(Slider::BLUR, blur);
+            edit.adjust.set(Slider::FOCUS, focus);
+            let started = Instant::now();
+            let picture = developer.develop(&original, &edit, (width, height))?;
+            println!(
+                "{name}, {what}: {:.1} ms, with reading it back",
+                ms(started)
+            );
+            let picture = image::RgbaImage::from_raw(width, height, picture.rgba);
+            let picture = image::DynamicImage::from(picture.context("size")?).to_rgb8();
+            picture.save(to.join(format!("{name}-{what}.jpg")))?;
         }
     }
     Ok(())

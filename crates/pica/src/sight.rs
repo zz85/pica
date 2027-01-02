@@ -321,7 +321,7 @@ pub fn title(model: Model) -> (&'static str, String) {
         Model::Captions => "Describe Photos in Words",
         Model::Faces => "Find People in Your Photos",
         Model::Upscalers => "Upscale Photos",
-        Model::Depth => "Show Photos in 3D",
+        Model::Depth => "Depth in Photos",
     };
     (title, format!("Download {}", text::bytes(model.size())))
 }
@@ -352,8 +352,8 @@ pub fn explain(model: Model) -> Div {
                              The original stays as it is, and you can always go back to it."
             .to_owned(),
         Model::Depth => "Pica can find out how near everything in a photo is. In slideshows, \
-                         what's near then moves further than what's far away, as if you went \
-                         past it. Move the mouse to look from elsewhere."
+                         a camera then moves past it or around it, and what isn't in focus \
+                         can be blurred when you edit a photo."
             .to_owned(),
     };
     explain_with(model, does)

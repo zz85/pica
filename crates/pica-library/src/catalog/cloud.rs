@@ -272,6 +272,7 @@ impl Catalog {
             "UPDATE OR IGNORE mark SET photo = ?1 WHERE photo = ?2",
             "UPDATE OR IGNORE album_photo SET photo = ?1 WHERE photo = ?2",
             "UPDATE OR IGNORE spared SET photo = ?1 WHERE photo = ?2",
+            "UPDATE OR IGNORE scene SET photo = ?1 WHERE photo = ?2",
         ] {
             self.db
                 .prepare_cached(query)?

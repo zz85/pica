@@ -9,7 +9,7 @@ use pica_edit::Slider;
 use pica_grid::Style;
 use std::time::Instant;
 
-const PHASES: [(&str, f64); 16] = [
+const PHASES: [(&str, f64); 17] = [
     ("scrolling", 3.0),
     ("flicking", 3.0),
     ("zooming", 4.0),
@@ -18,6 +18,7 @@ const PHASES: [(&str, f64); 16] = [
     ("opening photos", 3.0),
     ("next photo", 3.0),
     ("dragging a slider", 4.0),
+    ("changing the focus", 4.0),
     ("zooming a photo", 3.0),
     ("slideshow", 4.0),
     ("slideshow in 3D", 4.0),
@@ -86,6 +87,12 @@ pub fn step(started: Instant, pica: &mut Pica, cx: &mut Context<Pica>) -> bool {
                 edit.adjust.set(Slider::VIBRANCE, value);
             });
         }
+        // Without the model, nothing is blurred.
+        "changing the focus" => pica.change(cx, |edit| {
+            *edit = Default::default();
+            edit.adjust.set(Slider::BLUR, 1.0);
+            edit.adjust.set(Slider::FOCUS, (at * 2.0).sin() as f32);
+        }),
         "zooming a photo" => {
             pica.change(cx, |edit| *edit = Default::default());
             let mut stage = pica.stage.borrow_mut();

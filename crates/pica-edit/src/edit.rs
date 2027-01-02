@@ -16,11 +16,12 @@ pub enum Group {
     Mixer,
     Toning,
     Effects,
+    Lens,
     Frame,
 }
 
 impl Group {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Look,
         Self::Light,
         Self::Color,
@@ -28,6 +29,7 @@ impl Group {
         Self::Mixer,
         Self::Toning,
         Self::Effects,
+        Self::Lens,
         Self::Frame,
     ];
 
@@ -40,6 +42,7 @@ impl Group {
             Self::Mixer => "Color Mixer",
             Self::Toning => "Split Toning",
             Self::Effects => "Effects",
+            Self::Lens => "Lens Blur",
             Self::Frame => "Crop & Rotate",
         }
     }
@@ -88,6 +91,9 @@ sliders! {
     FADE "fade" "Fade" Effects 0 1;
     VIGNETTE "vignette" "Vignette" Effects -1 1;
     GRAIN "grain" "Grain" Effects 0 1;
+    // What isn't in focus. That's what the photo is about, or what's behind or before it.
+    BLUR "blur" "Blur" Lens 0 1;
+    FOCUS "focus" "Focus" Lens -1 1;
     // Hues are parts of a full turn.
     SHADOW_HUE "shadow_hue" "Shadow Hue" Toning 0 1;
     SHADOW_TINT "shadow_tint" "Shadows" Toning 0 1;
@@ -307,6 +313,13 @@ impl Edit {
 
     pub fn from_json(json: &str) -> serde_json::Result<Self> {
         serde_json::from_str(json)
+    }
+
+    /// Whether something isn't in focus, which needs a [`Scene`](crate::Scene).
+    pub fn is_blurred(&self) -> bool {
+        let look = self.look.as_ref();
+        let look = look.map_or(0.0, |look| look.amount * look.adjust.get(Slider::BLUR));
+        self.adjust.get(Slider::BLUR) + look > 0.0
     }
 
     /// Whether a group has been changed.

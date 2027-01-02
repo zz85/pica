@@ -14,7 +14,7 @@ const FINE: u32 = 1536;
 const LARGEST: u32 = 8192;
 /// One photo can be there this many times at once.
 const SEATS: usize = 3;
-const DEPTHS: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
+pub(crate) const DEPTHS: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
 
 /// How near everything in a photo is.
 #[derive(Clone, Debug, PartialEq)]
@@ -53,6 +53,18 @@ impl Depth {
         };
         let (x, y) = (pixel(x, self.width), pixel(y, self.height));
         self.near[y * self.width as usize + x]
+    }
+
+    /// How near an area is: this part of it is further away. Left, top, width and height are
+    /// from 0 to 1.
+    pub fn within(&self, (x, y, width, height): (f64, f64, f64, f64), part: f32) -> f32 {
+        const ACROSS: usize = 24;
+        let step = |at: usize| (at as f64 + 0.5) / ACROSS as f64;
+        let places = (0..ACROSS * ACROSS).map(|i| (step(i % ACROSS), step(i / ACROSS)));
+        let near = places.map(|(right, down)| self.at((x + right * width, y + down * height)));
+        let mut near: Vec<f32> = near.collect();
+        near.sort_unstable_by(f32::total_cmp);
+        near[((near.len() - 1) as f32 * part.clamp(0.0, 1.0)) as usize]
     }
 }
 
@@ -184,37 +196,8 @@ impl Developer {
                     entry(3, picture),
                 ],
             });
-            let pipelines = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("relief"),
-                bind_group_layouts: &[Some(&layout)],
-                immediate_size: 0,
-            });
             let pipeline = |entry: &str, format, blend| {
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some(entry),
-                    layout: Some(&pipelines),
-                    vertex: wgpu::VertexState {
-                        module: &shader,
-                        entry_point: Some("vertex"),
-                        compilation_options: Default::default(),
-                        buffers: &[],
-                    },
-                    primitive: Default::default(),
-                    depth_stencil: None,
-                    multisample: Default::default(),
-                    fragment: Some(wgpu::FragmentState {
-                        module: &shader,
-                        entry_point: Some(entry),
-                        compilation_options: Default::default(),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format,
-                            blend,
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                    }),
-                    multiview_mask: None,
-                    cache: None,
-                })
+                fullscreen(device, &shader, entry, &layout, format, blend)
             };
             let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
             Shared {
@@ -249,21 +232,7 @@ impl Developer {
         let photo = self.texture("relief", (wide, high), levels, self.format, attached);
         let fine = fit(FINE);
         let size = (fine[0], fine[1]);
-        let depths = [(); 2].map(|()| self.texture("depths", size, 1, DEPTHS, attached));
-        let coarse = (depth.width, depth.height);
-        let usage = wgpu::TextureUsages::empty();
-        let coarse = self.texture("coarse depths", coarse, 1, DEPTHS, usage);
-        let values: Vec<f16> = depth.near.iter().map(|v| f16::from_f32(*v)).collect();
-        self.write(&coarse, bytemuck::cast_slice(&values));
-
         let shared = self.reliefs();
-        let settings = self.sight();
-        let seen = Seen {
-            place: [0.0, 0.0, fine[0] as f32, fine[1] as f32],
-            ..Zeroable::zeroed()
-        };
-        let bytes = bytemuck::bytes_of(&seen);
-        self.gpu.queue.write_buffer(&settings, 0, bytes);
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         let place = Place::all(wide, high);
         self.draw(
@@ -273,28 +242,68 @@ impl Developer {
             place,
         );
         self.shrink(&mut encoder, &photo, &shared.shrinker);
-        let [edged, wider] = &depths;
-        let steps = [
-            (&shared.refine, &coarse, edged),
-            (&shared.spread, edged, wider),
-        ];
-        for (pipeline, from, to) in steps {
-            let bind = self.sight_bind(&settings, &photo, from);
-            let mut pass = self::onto(&mut encoder, &level(to, 0));
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &bind, &[]);
-            pass.draw(0..3, 0..1);
-        }
+        let photo = photo.create_view(&Default::default());
+        let edged = self.refined(&mut encoder, &photo, depth, size);
+        let wider = self.carved(&mut encoder, &shared.spread, &photo, &edged, size);
+        let wider = wider.create_view(&Default::default());
         self.gpu.queue.submit([encoder.finish()]);
         Ok(Relief {
             seats: [(); SEATS].map(|()| {
                 let settings = self.sight();
-                let bind = self.sight_bind(&settings, &photo, wider);
+                let bind = self.sight_bind(&settings, &photo, &wider);
                 (settings, bind)
             }),
             step: 1.0 / FINE as f32,
             longest,
         })
+    }
+
+    /// Depths with the edges that the photo has.
+    pub(crate) fn refined(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        photo: &wgpu::TextureView,
+        depth: &Depth,
+        size: (u32, u32),
+    ) -> wgpu::Texture {
+        let coarse = (depth.width, depth.height);
+        let usage = wgpu::TextureUsages::empty();
+        let coarse = self.texture("coarse depths", coarse, 1, DEPTHS, usage);
+        let values: Vec<f16> = depth.near.iter().map(|v| f16::from_f32(*v)).collect();
+        self.write(&coarse, bytemuck::cast_slice(&values));
+        self.carved(encoder, &self.reliefs().refine, photo, &coarse, size)
+    }
+
+    /// Depths of this size, made from others by one of the two shaders for that.
+    fn carved(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        pipeline: &wgpu::RenderPipeline,
+        photo: &wgpu::TextureView,
+        from: &wgpu::Texture,
+        size: (u32, u32),
+    ) -> wgpu::Texture {
+        let settings = self.sight();
+        let seen = Seen {
+            place: [0.0, 0.0, size.0 as f32, size.1 as f32],
+            ..Zeroable::zeroed()
+        };
+        let bytes = bytemuck::bytes_of(&seen);
+        self.gpu.queue.write_buffer(&settings, 0, bytes);
+        let attached = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        let to = self.texture("depths", size, 1, DEPTHS, attached);
+        let from = from.create_view(&Default::default());
+        let bind = self.sight_bind(&settings, photo, &from);
+        let mut pass = onto(encoder, &level(&to, 0));
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &bind, &[]);
+        pass.draw(0..3, 0..1);
+        drop(pass);
+        to
+    }
+
+    pub(crate) fn sight_layout(&self) -> &wgpu::BindGroupLayout {
+        &self.reliefs().layout
     }
 
     fn sight(&self) -> wgpu::Buffer {
@@ -306,18 +315,18 @@ impl Developer {
         })
     }
 
-    fn sight_bind(
+    /// Settings, a photo and its depths, for any shader that needs these.
+    pub(crate) fn sight_bind(
         &self,
         settings: &wgpu::Buffer,
-        photo: &wgpu::Texture,
-        depths: &wgpu::Texture,
+        photo: &wgpu::TextureView,
+        depths: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
-        let [photo, depths] = [photo, depths].map(|one| one.create_view(&Default::default()));
         let resources = [
             settings.as_entire_binding(),
             wgpu::BindingResource::Sampler(&self.sampler),
-            wgpu::BindingResource::TextureView(&photo),
-            wgpu::BindingResource::TextureView(&depths),
+            wgpu::BindingResource::TextureView(photo),
+            wgpu::BindingResource::TextureView(depths),
         ];
         let entries: Vec<_> = (0..)
             .zip(resources)
@@ -365,7 +374,49 @@ impl Developer {
     }
 }
 
-fn onto<'a>(
+/// A pipeline whose shader covers all of its target, and has settings, a sampler, and two
+/// pictures.
+pub(crate) fn fullscreen(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    entry: &str,
+    layout: &wgpu::BindGroupLayout,
+    format: wgpu::TextureFormat,
+    blend: Option<wgpu::BlendState>,
+) -> wgpu::RenderPipeline {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some(entry),
+        bind_group_layouts: &[Some(layout)],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(entry),
+        layout: Some(&layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vertex"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(entry),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+pub(crate) fn onto<'a>(
     encoder: &'a mut wgpu::CommandEncoder,
     target: &wgpu::TextureView,
 ) -> wgpu::RenderPass<'a> {

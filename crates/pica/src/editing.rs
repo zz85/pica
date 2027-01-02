@@ -10,7 +10,7 @@ use crate::{
     viewer::Compare,
     window::{Pica, choose},
 };
-use gpui::{Context, PathPromptOptions, Window};
+use gpui::{Context, PathPromptOptions, ScrollHandle, Window};
 use pica_edit::{
     Channel, Edit, Frame, Group, MOST_ANGLE, Slider,
     history::{Change, History},
@@ -57,6 +57,8 @@ pub struct Editing {
     pub part: usize,
     pub kind: usize,
     pub open: Vec<Group>,
+    /// How far it's scrolled.
+    pub sections: ScrollHandle,
 }
 
 /// Something that can be undone.
@@ -299,6 +301,7 @@ impl Pica {
         }
         if last != Some(photo) {
             self.stop_cropping();
+            self.stop_choosing_focus();
         }
         self.editing.now = edit;
         self.editing.trying = None;
@@ -370,6 +373,7 @@ impl Pica {
     pub fn close_photo(&mut self, cx: &mut Context<Self>) {
         self.commit(cx);
         self.stop_cropping();
+        self.stop_choosing_focus();
         self.leave_table();
         self.editing.trying = None;
         self.stage.borrow_mut().close();
@@ -399,6 +403,7 @@ impl Pica {
         }
         if self.current().is_some() {
             self.stage.borrow_mut().panel.go(show);
+            self.stop_choosing_focus();
             self.make_previews(cx);
         }
         cx.notify();
@@ -742,6 +747,7 @@ impl Pica {
         }
         self.commit(cx);
         self.leave_table();
+        self.stop_choosing_focus();
         self.editing.crop = Some(Cropping {
             shape: None,
             start: self.editing.now.frame,
@@ -1063,6 +1069,8 @@ impl Pica {
             self.give_up_typing(cx);
         } else if self.editing.crop.is_some() {
             self.finish_cropping(false, cx);
+        } else if self.blurring.choosing {
+            self.stop_choosing_focus();
         } else if self.is_comparing() {
             self.compare_photos(cx);
         } else if self.is_around() {

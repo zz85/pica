@@ -396,6 +396,7 @@ mod tests {
                 full: (1600, 900),
                 original: !small,
                 own: None,
+                scene: None,
             })
         };
         Supply {
@@ -487,6 +488,7 @@ mod tests {
                 full: (640, 360),
                 original: longest.is_some(),
                 own: None,
+                scene: None,
             })
         };
         let gauge = move |photo: u32| {
@@ -592,6 +594,7 @@ mod tests {
                 full: (width, 180),
                 original: longest.is_some(),
                 own: None,
+                scene: None,
             })
         };
         let path = film(&folder.path().join("film.mp4"), SIZE, 2.5, None, |_| {

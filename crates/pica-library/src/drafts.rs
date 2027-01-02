@@ -147,7 +147,8 @@ pub fn draw(shared: &Shared, collage: &Collage, id: i64) -> Result<()> {
     let made = collage.draw(&developer, PREVIEW, |photo, _| {
         let pixels = edits::small(shared, photo)?;
         let edit = shared.edit(photo).as_deref().cloned();
-        Ok((developer.load(&pixels)?, edit.unwrap_or_default()))
+        let original = shared.load(&developer, photo, &pixels, &edit)?;
+        Ok((original, edit.unwrap_or_default()))
     })?;
     std::fs::create_dir_all(&drafts.folder)?;
     // With another name each time, nobody shows an old one.

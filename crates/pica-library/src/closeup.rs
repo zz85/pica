@@ -253,6 +253,7 @@ pub fn open(
         full,
         original: longest.is_some() && enough,
         own: None,
+        scene: None,
     })
 }
 

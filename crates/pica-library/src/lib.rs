@@ -45,6 +45,7 @@ mod photo_set;
 pub mod places;
 pub mod priority;
 mod review;
+mod scenes;
 mod search;
 mod sharpen;
 mod sight;

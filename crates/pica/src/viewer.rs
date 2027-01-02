@@ -188,6 +188,20 @@ impl Viewer {
         photo.contains(x, y)
     }
 
+    /// Which place on the photo is at one in the window, with both from 0 to 1. None if
+    /// that's beside it, or if there's more than this photo.
+    pub fn place_at(&self, (x, y): (f64, f64), view: Area) -> Option<(f64, f64)> {
+        if self.table.is_some() || self.around.is_some() {
+            return None;
+        }
+        let own = self.own(view);
+        let left = if x < own.x { view.x } else { own.x };
+        let [across, down, width, height] = self.lens.place();
+        let at = ((x - left - across) / width, (y - own.y - down) / height);
+        let inside = |v: f64| (0.0..1.0).contains(&v);
+        (inside(at.0) && inside(at.1)).then_some(at)
+    }
+
     /// The lens of the photo that's open.
     pub fn lens(&self) -> &Lens {
         let spots = self.table.iter().flat_map(|table| &table.spots);

@@ -374,7 +374,7 @@ fn develop(
     let size = edit.frame.size((pixels.width, pixels.height));
     let size = shrink(size, None, recipe.longest.unwrap_or(u32::MAX));
     let developer = shared.darkroom.developer()?;
-    let original = developer.load(&pixels)?;
+    let original = shared.load(&developer, photo, &pixels, [edit])?;
     drop(pixels);
     media::export(developer.develop(&original, edit, size)?, path, recipe)
 }
@@ -439,14 +439,14 @@ fn make(shared: &Shared, collage: &Collage, folder: &Path) -> Result<PathBuf> {
     let open = |photo: u32, longest: u32| {
         anyhow::ensure!(!shared.closing(), "Pica was closed");
         let original = transfers::original(shared, photo)?;
+        let edit = shared.edit(photo);
         let opened = shared.stats.time(Measure::Export, || {
             let longest = longest.min(pica_edit::LARGEST);
             let pixels = shared.best_pixels(photo, &original.file, longest)?;
-            developer.load(&pixels)
+            shared.load(&developer, photo, &pixels, edit.as_deref())
         })?;
         done += 1;
         tell(shared, folder, photos.len(), done, 0);
-        let edit = shared.edit(photo);
         Ok((opened, edit.as_deref().cloned().unwrap_or_default()))
     };
     let made = collage.draw(&developer, longest as u32, open)?;
