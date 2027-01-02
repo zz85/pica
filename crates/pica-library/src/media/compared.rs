@@ -262,3 +262,12 @@ fn copies_of_what_a_sensor_saw_say_who_took_it() {
     assert_eq!((details.width, details.height), (300, 400));
     assert_eq!(details.camera.as_deref(), Some("Phone One"));
 }
+
+#[test]
+fn what_stands_for_an_unknown_video_has_tiles() {
+    let grey = |_, _| [BLANK; 3];
+    let side = tiles::SIZES[2];
+    let picture = portable::Picture::from_pixels(Pixels::from_fn(side, side, grey)).unwrap();
+    let larger = picture.cover(2 * side, 2 * side).unwrap();
+    assert!(larger.chunks(4).all(|color| color[..3] == [BLANK; 3]));
+}

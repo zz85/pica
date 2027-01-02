@@ -402,8 +402,10 @@ pub fn write(
     );
     let (wide, high) = (c_int::try_from(width)?, c_int::try_from(height)?);
     // For libheif, 100 is next to lossless. This looks like a JPEG of that quality, and is
-    // about half as large.
-    let quality = (112.0 * quality - 37.0).round().clamp(0.0, 100.0) as c_int;
+    // about half as large. In a JPEG, steps between colors become this many times as large
+    // from one quality to another, and libheif counts how often they double.
+    let steps = (200.0 * (1.0 - quality)).max(0.5);
+    let quality = (83.0 - 7.2 * steps.log2()).round().clamp(0.0, 100.0) as c_int;
     let mut file = Vec::new();
     // SAFETY: pointers are to what libheif made and nobody has freed, or to memory with the
     // size it's told. Everything goes in the reverse order.
