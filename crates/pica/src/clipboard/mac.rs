@@ -26,14 +26,19 @@ impl Default for Clipboard {
 }
 
 impl Clipboard {
+    /// Goes up with everything that's copied anywhere.
+    pub fn number(&self) -> isize {
+        self.board.changeCount()
+    }
+
     /// Notes that photos are on their way.
     pub fn expect(&mut self) {
-        self.before = Some(self.board.changeCount());
+        self.before = Some(self.number());
     }
 
     /// Whether they still are, and nothing was copied since then.
     pub fn is_expecting(&mut self) -> bool {
-        self.before.take() == Some(self.board.changeCount())
+        self.before.take() == Some(self.number())
     }
 
     #[cfg(feature = "shot")]

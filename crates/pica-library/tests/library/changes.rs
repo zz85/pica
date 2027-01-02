@@ -2,7 +2,9 @@
 
 use super::{cloud::*, *};
 use pica_cloud::pretend::{self, Photo};
-use pica_library::{Can, Change, Did, Done, Draft, EVERYTHING, Filter, Kind, Part};
+use pica_library::{
+    Can, Change, Did, Done, Draft, EVERYTHING, Filter, Kind, Link, Linkable, MOST_LINKED, Part,
+};
 
 /// What came of the last thing the user asked for.
 fn done(library: &Library) -> Done {
@@ -486,4 +488,201 @@ fn photos_in_the_tray_can_be_from_anywhere_and_go_out_of_sight() {
     wait("forgetting it", || {
         library.describe(local).err().map(|_| ())
     });
+}
+
+#[test]
+fn links_show_photos_to_others_until_they_are_stopped() {
+    let temp = Temp::new("links");
+    let (library, mut amazon, id) = connected(&temp, &["a", "b", "c"]);
+    let [c, b, a] = library.view().photos[..] else {
+        panic!("{:?}", library.view())
+    };
+    assert!(source(&library.status(), "amazon").can.share);
+    let shown = |home: &Path| pretend::Library::load(home).unwrap().links;
+    let can = |photos: &[u32]| library.linker()(photos, Some(id)).unwrap();
+    let nothing_yet = Linkable {
+        pages: vec!["Amazon Photos".into()],
+        sharer: Some((id, "Amazon Photos".into())),
+        link: None,
+    };
+    assert_eq!(can(&[a, b]), nothing_yet);
+    assert!(shown(&amazon.home).is_empty(), "asking shares nothing");
+
+    amazon.service.log();
+    library.share(id, vec![a, b]);
+    let shared = done(&library);
+    assert_eq!((&shared.photos[..], shared.failed), (&[a, b][..], 0));
+    let Did::Shared(link, made) = shared.did else {
+        panic!("{shared:?}")
+    };
+    let address = "https://example.com/share/link-1".to_owned();
+    let there = Link {
+        id: "link-1".into(),
+        address,
+    };
+    assert_eq!(made, there);
+    assert_eq!(amazon.service.log(), ["share a.jpg and 1 more"]);
+    assert_eq!(shown(&amazon.home)["link-1"], ["a", "b"]);
+    // Nobody finds out from a log what opens the photos.
+    assert!(!format!("{made:?}").contains("example.com"));
+
+    // The same photos have the same link, in any order, and others don't.
+    let known = can(&[b, a]).link.unwrap();
+    assert_eq!((known.id, known.photos, &known.link), (link, 2, &there));
+    assert_eq!((can(&[a]).link, can(&[a, b, c]).link), (None, None));
+    let links = |photo| library.describe(photo).unwrap().links;
+    assert_eq!((links(a), links(c)), (vec![known], vec![]));
+    let shares = |photos: &[u32]| {
+        library.show_only(Some(id), Part::Shared, Show::Photos);
+        settled(&library, "what's shared", |view, status| {
+            view.part == Part::Shared
+                && *view.photos == *photos
+                && source(status, "amazon").contents.shared == photos.len() as u32
+        });
+    };
+    shares(&[b, a]);
+    // What's hidden isn't listed, but can still be stopped.
+    library.change(id, Change::Hidden(true), vec![b]);
+    done(&library);
+    shares(&[a]);
+    assert_eq!(library.open_links()(&[b]).unwrap(), [(id, vec![link])]);
+    library.change(id, Change::Hidden(false), vec![b]);
+    done(&library);
+
+    // Another one shows one of them, too. Both end with that photo, and come back.
+    library.share(id, vec![b]);
+    let Did::Shared(other, _) = done(&library).did else {
+        panic!("not shared")
+    };
+    let open = library.open_links();
+    assert_eq!(open(&[c]).unwrap(), []);
+    assert_eq!(open(&[a]).unwrap(), [(id, vec![link])]);
+    assert_eq!(open(&[a, b]).unwrap(), [(id, vec![link, other])]);
+    library.set_shared(id, vec![link, other], false, false);
+    let stopped = done(&library);
+    let links_off = Did::SetShared {
+        links: vec![link, other],
+        on: false,
+    };
+    assert_eq!((stopped.did, &stopped.photos[..]), (links_off, &[a, b][..]));
+    assert!(shown(&amazon.home).values().all(Vec::is_empty));
+    assert_eq!((can(&[a, b]).link, open(&[a, b]).unwrap()), (None, vec![]));
+    shares(&[]);
+    library.set_shared(id, vec![link, other], true, true);
+    assert!(done(&library).again);
+    let all = shown(&amazon.home);
+    assert_eq!(
+        (all["link-1"].len(), &all["link-2"][..]),
+        (2, &["b".into()][..])
+    );
+    shares(&[b, a]);
+    assert_eq!(online(&amazon).len(), 3, "the photos are all still there");
+
+    // One that can't be stopped is still said to be open.
+    amazon.library = pretend::Library::load(&amazon.home).unwrap();
+    amazon.library.links.remove("link-2");
+    amazon.save();
+    library.set_shared(id, vec![link, other], false, false);
+    let some = done(&library);
+    assert_eq!((some.failed, some.error.is_some()), (1, true));
+    let only_first = Did::SetShared {
+        links: vec![link],
+        on: false,
+    };
+    assert_eq!(some.did, only_first);
+    assert_eq!(open(&[a, b]).unwrap(), [(id, vec![other])]);
+
+    // Nothing is shared by halves, or by the thousand.
+    for (photos, why) in [
+        (vec![c; MOST_LINKED + 1], "up to 500"),
+        (vec![], "nothing to share"),
+    ] {
+        library.share(id, photos);
+        let error = wait("a reason", || library.status().error);
+        assert!(error.contains(why), "{error}");
+        library.dismiss_error();
+    }
+    library.change(id, Change::Trashed(true), vec![c]);
+    done(&library);
+    assert_eq!(can(&[c]), Linkable::default());
+    assert_eq!(can(&[a, c]).sharer, None);
+    library.share(id, vec![a, c]);
+    let error = wait("a reason", || library.status().error);
+    assert!(error.contains("aren't in Amazon Photos"), "{error}");
+    library.dismiss_error();
+    assert_eq!(shown(&amazon.home).len(), 1);
+
+    // It's all known the next time.
+    drop((library, open));
+    let library = open_with(&[&amazon], &temp.folder("library"));
+    assert_eq!(library.open_links()(&[b]).unwrap(), [(id, vec![other])]);
+}
+
+#[test]
+fn a_photo_leads_to_its_page_in_each_cloud() {
+    let temp = Temp::new("pages");
+    let photos = temp.folder("photos");
+    let mut amazon = Cloud::new(&temp, "amazon", "Amazon Photos");
+    let mut google = Cloud::new(&temp, "google", "Google Photos");
+    google.library.sha1 = true;
+    picture(&photos.join("2026-01-01_10-00-00.jpg"), 40, 1);
+    for (cloud, id, seed) in [(&mut amazon, "one", 2), (&mut google, "two", 3)] {
+        picture(&cloud.original(id), 90, seed);
+        cloud.add(id, seed, Photo::default());
+        cloud.library.owner = "me".into();
+        cloud.save();
+    }
+    let library = open_with(&[&amazon, &google], &temp.folder("library"));
+    keep_folder(&library, &photos, 1);
+    let mine = library.view().photos[0];
+    let mut there = Vec::new();
+    for service in ["amazon", "google"] {
+        library.connect(service);
+        settled(&library, service, |view, status| {
+            is_online(status, service)
+                && view.source == Some(source(status, service).id)
+                && !view.photos.is_empty()
+        });
+        there.push((
+            source(&library.status(), service).id,
+            library.view().photos[0],
+        ));
+    }
+    let [(amazon_id, one), (google_id, two)] = there[..] else {
+        panic!("{there:?}")
+    };
+    let pages = |photos: &[u32], from| library.pages()(photos, from).unwrap();
+    assert!(pages(&[mine], None).is_empty());
+    let [at_amazon, at_google] =
+        ["amazon/one", "google/two"].map(|page| format!("https://example.com/{page}"));
+    let both = [at_amazon.clone(), at_google.clone()];
+    assert_eq!(pages(&[one, mine, two], None), both);
+    let can = library.linker()(&[two], Some(google_id)).unwrap();
+    assert_eq!(
+        (&can.pages[..], can.sharer),
+        (&["Google Photos".into()][..], None)
+    );
+    library.share(google_id, vec![two]);
+    let error = wait("a reason", || library.status().error);
+    assert!(error.contains("can't make links"), "{error}");
+    library.dismiss_error();
+
+    // Once it's in both, the one that's on screen has the first word. Only one of them
+    // can show it to others.
+    library.upload(vec![mine], amazon_id);
+    done(&library);
+    library.upload(vec![mine], google_id);
+    done(&library);
+    let first = |from| pages(&[mine], Some(from)).remove(0);
+    assert!(first(amazon_id).contains("/amazon/"));
+    assert!(first(google_id).contains("/google/"));
+    let can = library.linker()(&[mine], Some(google_id)).unwrap();
+    assert_eq!(can.pages, ["Google Photos", "Amazon Photos"]);
+    assert_eq!(can.sharer, Some((amazon_id, "Amazon Photos".into())));
+    assert!(
+        pretend::Library::load(&amazon.home)
+            .unwrap()
+            .links
+            .is_empty()
+    );
 }

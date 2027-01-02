@@ -10,7 +10,7 @@ use crate::{
     browse,
     dialog::{Dialog, chip, choices, typed},
     editing::{Field, Step},
-    text,
+    links, text,
     window::{ACCENT, HOVER, Pica, SECONDARY, button},
 };
 use gpui::{AppContext as _, Context, Div, SharedString, Task, div, prelude::*, px, rgb};
@@ -487,13 +487,30 @@ impl Pica {
             // Undoing that moves it to the trash, and doing it again takes it out of
             // there.
             Did::Upload { .. } => in_cloud(Change::Trashed(false)),
+            Did::Shared(link, _) => Some(Step::Shared {
+                source: done.source,
+                links: vec![link],
+                on: true,
+            }),
+            Did::SetShared { links, on } => (!links.is_empty()).then_some(Step::Shared {
+                source: done.source,
+                links,
+                on,
+            }),
             Did::Renamed { album, before, now } => Some(Step::Renamed { album, before, now }),
             Did::Removed { albums, .. } => Some(Step::Removed(albums)),
         };
         let step = step.filter(|_| !done.again);
         match trouble(&done) {
             Some(words) => self.library.warn(words),
-            None => self.say(told(&done, step.is_some()), cx),
+            None => {
+                let mut words = told(&done, step.is_some());
+                if let Did::Shared(_, link) = &done.did {
+                    let copied = self.copy_new(link, done.photos.len() as u32, cx);
+                    words = format!("{copied}. {words}");
+                }
+                self.say(words, cx);
+            }
         }
         if let Some(step) = step {
             self.editing.history.push(step);
@@ -634,6 +651,16 @@ fn told(done: &Done, back: bool) -> String {
             }
             (words, "moves them to its trash")
         }
+        // Whether it's on the clipboard is said before that.
+        Did::Shared(..) => return "⌘Z stops that".into(),
+        Did::SetShared { links, on } => {
+            let (words, undo) = links::stopped_told(links.len(), *on);
+            return if back {
+                format!("{words}. ⌘Z {undo}")
+            } else {
+                words
+            };
+        }
         Did::Renamed { now, .. } => (format!("It's called “{now}” now"), "undoes that"),
         Did::Removed { names, gone, .. } => {
             let (what, are, undo) = match &names[..] {
@@ -660,6 +687,14 @@ fn told(done: &Done, back: bool) -> String {
 fn trouble(done: &Done) -> Option<String> {
     let error = done.error.as_deref().unwrap_or("something went wrong");
     let all = done.failed + done.photos.len() as u32;
+    if let Did::SetShared { on, .. } = done.did {
+        let still = if on {
+            "Not shared again"
+        } else {
+            "Still shared"
+        };
+        return (done.failed > 0).then(|| format!("{still}: {error}"));
+    }
     let what = match done.did {
         Did::Upload { .. } => "uploaded",
         _ => "changed",
@@ -740,6 +775,19 @@ mod tests {
             "5 photos uploaded to Amazon Photos, which had 2 already. \
              1 went without the moving part. ⌘Z moves them to its trash"
         );
+        let stopped = |links: Vec<i64>, on| Did::SetShared { links, on };
+        assert_eq!(
+            told(stopped(vec![1], false), 1),
+            "The link shows nothing any more. ⌘Z has it work again"
+        );
+        assert_eq!(
+            told(stopped(vec![1, 2], false), 3),
+            "2 links show nothing any more. ⌘Z has them work again"
+        );
+        assert_eq!(
+            super::told(&done(stopped(vec![1], true), 1, 0), false),
+            "The link works again"
+        );
         assert_eq!(
             super::told(&done(change(Change::Hidden(false)), 1, 0), false),
             "1 photo is no longer hidden in Amazon Photos"
@@ -753,6 +801,19 @@ mod tests {
         assert_eq!(
             trouble(&done(change, 3, 1)).unwrap(),
             "1 of 4 photos wasn't changed in Amazon Photos: it is asleep"
+        );
+        // Nobody should think that others can't see it any more.
+        let stop = |on| Did::SetShared {
+            links: Vec::new(),
+            on,
+        };
+        assert_eq!(
+            trouble(&done(stop(false), 0, 1)).unwrap(),
+            "Still shared: it is asleep"
+        );
+        assert_eq!(
+            trouble(&done(stop(true), 0, 1)).unwrap(),
+            "Not shared again: it is asleep"
         );
     }
 

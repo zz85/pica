@@ -615,3 +615,81 @@ fn a_video_says_that_it_cannot_be_played_here() {
     let (words, other) = (at(&open, (635, 785)), at(&open, (400, 785)));
     assert!(words[2] < 80 && other[2] > 150, "{words:?} {other:?}");
 }
+
+impl Desk {
+    /// What's on the clipboard after some steps. That's only pretended, too.
+    fn copied(&self, steps: &str) -> String {
+        let (output, _) = self.run(steps);
+        let told = String::from_utf8(output.stdout).unwrap();
+        let copied = told.split_once("copied: ").map_or("", |copied| copied.1);
+        let copied = copied.split("previews made: ").next().unwrap();
+        copied.trim().to_owned()
+    }
+}
+
+#[test]
+fn a_link_for_oneself_shares_nothing() {
+    let desk = colorful("own-links");
+    let red = format!("{FIRST_CLOUD} click:277,135");
+    let links = [
+        desk.copied(&format!("{red} enter cmd-shift-l")),
+        desk.copied(&format!("{red} shift-right cmd-shift-l")),
+    ];
+    let red_page = "https://example.com/amazon/red";
+    assert_eq!(links[0], red_page);
+    assert_eq!(
+        links[1],
+        format!("{red_page}\nhttps://example.com/amazon/green")
+    );
+    let amazon = pretend::Library::load(&desk.dir.join("amazon")).unwrap();
+    assert!(amazon.links.is_empty());
+}
+
+/// Only Amazon has links for others, and it can't be connected elsewhere.
+#[cfg(target_os = "macos")]
+mod shared {
+    use super::*;
+
+    /// What each link shows, in the order they were made.
+    fn shown(desk: &Desk) -> Vec<String> {
+        let amazon = pretend::Library::load(&desk.dir.join("amazon")).unwrap();
+        let links = amazon.links.into_values().map(|mut photos| {
+            photos.sort();
+            photos.join(" ")
+        });
+        links.collect()
+    }
+
+    #[test]
+    fn a_photo_is_shared_once_that_is_confirmed() {
+        let desk = colorful("share");
+        let ask = format!("{FIRST_CLOUD} click:277,135 cmd-alt-l");
+        assert_eq!(desk.copied(&format!("{ask} escape")), "");
+        assert!(shown(&desk).is_empty(), "it was only asked about");
+        let link = "https://example.com/share/link-1";
+        assert_eq!(desk.copied(&format!("{ask} enter")), link);
+        assert_eq!(shown(&desk), ["red"]);
+        // It's the same link later.
+        assert_eq!(desk.copied("click:277,135 cmd-alt-l enter"), link);
+        assert_eq!(shown(&desk), ["red"]);
+        // What's shared is a place of its own, for as long as something is.
+        let shared = "click:60,223";
+        assert_eq!(desk.colors(shared, PHOTOS), "red");
+        desk.after("click:277,135 cmd-alt-shift-l");
+        assert_eq!(shown(&desk), [""]);
+        assert_eq!(desk.colors(shared, PHOTOS), "red green blue");
+    }
+
+    #[test]
+    fn sharing_is_undone_like_anything_else() {
+        let desk = colorful("unshare");
+        let both = "click:277,135 shift-right";
+        desk.after(&format!("{both} cmd-alt-l enter cmd-z"));
+        assert_eq!(shown(&desk), [""]);
+        // What was stopped stays that way, unless that's undone.
+        desk.after(&format!("{both} cmd-alt-l enter cmd-z cmd-shift-z"));
+        assert_eq!(shown(&desk), ["", "green red"]);
+        desk.after(&format!("{both} cmd-alt-shift-l cmd-z"));
+        assert_eq!(shown(&desk), ["", "green red"]);
+    }
+}

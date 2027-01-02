@@ -65,6 +65,8 @@ pub struct Contents {
     pub favorites: u32,
     pub hidden: u32,
     pub trashed: u32,
+    /// What links show to anyone who has them.
+    pub shared: u32,
     /// Drives have those, too.
     pub videos: u32,
     /// Albums, people, places and things.
@@ -79,6 +81,8 @@ pub enum Which {
     Favorites,
     Hidden,
     Trashed,
+    /// Those that a link shows to anyone who has it.
+    Shared,
     Album(i64),
 }
 
@@ -555,6 +559,7 @@ impl Catalog {
             Which::Favorites => (FAVORITE | HIDDEN | TRASHED, FAVORITE),
             Which::Hidden => (HIDDEN | TRASHED, HIDDEN),
             Which::Trashed => (TRASHED, TRASHED),
+            Which::Shared => return self.shared_photos(source.volume),
             Which::Album(album) => return self.photos_in_album(album),
         };
         let mut query = self.db.prepare_cached(
@@ -649,6 +654,7 @@ impl Catalog {
                     ..Contents::default()
                 })
             })?;
+        contents.shared = self.shared_photos(volume)?.len() as u32;
         let mut query = self
             .db
             .prepare_cached("SELECT kind, COUNT(*) FROM album WHERE volume = ? GROUP BY kind")?;

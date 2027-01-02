@@ -7,11 +7,12 @@ use crate::{
     catalog::{self, Catalog},
     cloud::unreachable,
     library::{Progress, Reach, Shared},
+    links,
     log::{Line, Topic},
     priority,
 };
 use anyhow::{Context, Result};
-use pica_cloud::{Album, Change, Kind, Outcome, Service, Trouble};
+use pica_cloud::{Album, Change, Kind, Link, Outcome, Service, Trouble};
 use std::{
     sync::{Arc, atomic::Ordering, mpsc::Receiver},
     time::Instant,
@@ -30,6 +31,10 @@ pub enum What {
     Change(Change),
     /// Put them into a new album of this name.
     NewAlbum(String),
+    /// Make a link that shows them to anyone who has it.
+    Share,
+    /// Have some of those links show nothing any more, or the same photos again.
+    SetShared(Vec<i64>, bool),
     /// Call one of Pica's own albums something else.
     Rename(i64, String),
     /// Remove some of Pica's own albums, or bring them back.
@@ -64,6 +69,11 @@ pub enum Did {
         /// Live Photos that arrived without their clip.
         without_clip: u32,
     },
+    /// A link shows the photos to anyone who has it now. Also its number.
+    Shared(i64, Link),
+    /// Such links show nothing any more, or the same again. Those that didn't change are
+    /// left out.
+    SetShared { links: Vec<i64>, on: bool },
     /// One of Pica's own albums has another name.
     Renamed {
         album: i64,
@@ -132,7 +142,9 @@ fn change_album(catalog: &Catalog, what: What, photos: &[u32]) -> Result<(Did, V
         What::Change(Change::Album { id, inside }) => {
             (id.parse().context("This album is gone")?, inside)
         }
-        What::Change(_) => anyhow::bail!("Only a cloud library can do that"),
+        What::Change(_) | What::Share | What::SetShared(..) => {
+            anyhow::bail!("Only a cloud library can do that")
+        }
         What::Rename(album, now) => {
             let before = catalog.rename_own_album(album, &now)?;
             return Ok((Did::Renamed { album, before, now }, Vec::new()));
@@ -177,7 +189,14 @@ fn carry_out(shared: &Shared, request: Request) -> Result<Done> {
     if request.source == OWN {
         return change_own(shared, request);
     }
-    let Reached { source, service } = reach(shared, request.source)?;
+    let reached = reach(shared, request.source)?;
+    if let What::Share = request.what {
+        return links::share(shared, &reached, request.photos);
+    }
+    if let What::SetShared(links, on) = request.what {
+        return links::set_shared(shared, &reached, links, on, request.again);
+    }
+    let Reached { source, service } = reached;
     let volume = source.volume;
     // The same photo can be there twice.
     let mut nodes = Vec::new();
@@ -226,7 +245,7 @@ fn carry_out(shared: &Shared, request: Request) -> Result<Done> {
             note(shared, volume, &change, outcome, &mut done)?;
             change
         }
-        What::Rename(..) | What::Remove(..) => {
+        What::Rename(..) | What::Remove(..) | What::Share | What::SetShared(..) => {
             anyhow::bail!("Pica only does that with its own albums")
         }
     };

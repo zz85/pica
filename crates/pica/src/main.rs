@@ -42,6 +42,7 @@ mod homes;
 mod improve;
 mod info;
 mod keys;
+mod links;
 mod lock;
 mod making;
 mod map;

@@ -11,6 +11,7 @@ use crate::{
     editing::Editing,
     frame::Frame,
     improve::Improving,
+    links::Links,
     lock::Lock,
     map, measure,
     movie::Movie,
@@ -80,6 +81,9 @@ actions!(
         Download,
         DownloadTo,
         Upload,
+        CopyLink,
+        ShareLink,
+        StopSharing,
         ShowInFinder,
         ShowOnMap,
         ShowThings,
@@ -302,6 +306,7 @@ pub struct Pica {
     pub dragged_curve: Option<Curve>,
     pub gesture: Gesture,
     pub clipboard: Clipboard,
+    pub links: Links,
     pub focus: FocusHandle,
     /// The open or only selected photo, once it has been looked up.
     pub details: Option<(u32, Description)>,
@@ -381,6 +386,7 @@ impl Pica {
             dragged_curve: None,
             gesture: Gesture::default(),
             clipboard: Clipboard::default(),
+            links: Links::default(),
             focus,
             details: None,
             looking_up: None,
@@ -1032,6 +1038,7 @@ impl Pica {
             ("catching up", self.library.is_catching_up()),
             ("stacking", self.library.is_stacking()),
             ("clipboard", self.clipboard.is_busy()),
+            ("links", self.links.is_busy()),
             ("tray", self.tray.is_busy()),
             ("people", self.people.is_busy()),
             ("updates", self.updates.is_busy()),
@@ -1324,6 +1331,9 @@ impl Pica {
             Download => |this, cx| this.download(false, cx);
             DownloadTo => |this, cx| this.download(true, cx);
             Upload => |this, cx| this.ask_upload(cx);
+            CopyLink => |this, cx| this.copy_link(cx);
+            ShareLink => |this, cx| this.ask_link(true, cx);
+            StopSharing => |this, cx| this.stop_sharing(cx);
             ShowOnMap => |this, cx| this.show_on_map(cx);
             Favorite => |this, cx| this.toggle_online(Change::Favorite(true), cx);
             Hide => |this, cx| this.toggle_online(Change::Hidden(true), cx);
@@ -1933,6 +1943,15 @@ impl Pica {
         let local = details.and_then(|(_, photo)| photo.copies.first());
         let local = local.is_some_and(|copy| copy.location.is_some());
         let cloud = self.has_cloud() && !local;
+        let linkable = match details {
+            Some((_, photo)) => {
+                let others = photo.others.iter().flat_map(|(_, other)| &other.copies);
+                let mut all = photo.copies.iter().chain(others);
+                all.any(|copy| copy.service.is_some() && !copy.trashed)
+            }
+            None => self.cloud().is_some(),
+        };
+        let is_shared = details.is_some() && self.open_link().is_some();
         let stack = details.map_or(Stack::No, |(photo, _)| self.stack_at(*photo));
         let in_trash = self.view.part == Part::Trash;
         let here = self.cloud_for(&Change::Favorite(true));
@@ -2036,6 +2055,17 @@ impl Pica {
                     bar.child(
                         button("download", "Download")
                             .on_click(cx.listener(|this, _, _, cx| this.download(false, cx))),
+                    )
+                })
+                .when(linkable, |bar| {
+                    // Nobody should forget what others can see.
+                    let words = if is_shared { "Shared…" } else { "Link…" };
+                    bar.child(
+                        button("link", words)
+                            .when(is_shared, |button| button.text_color(rgb(ACCENT)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.ask_link(is_shared, cx);
+                            })),
                     )
                 })
                 .child(button("copy", "Copy").on_click(cx.listener(|this, _, _, cx| this.copy(cx))))

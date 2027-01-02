@@ -41,6 +41,8 @@ pub enum Part {
     Hidden,
     /// What's in the service's trash.
     Trash,
+    /// What links show to anyone who has them.
+    Shared,
     /// An album, person, place or thing.
     Album(i64),
     /// One of [`THINGS`](pica_models::THINGS), by its number. Also has the photos

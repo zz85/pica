@@ -301,6 +301,12 @@ impl Service for Google {
         Ok((id, outcome))
     }
 
+    /// With several accounts in a browser, that's for the first one there.
+    fn page(&self, id: &str) -> Result<String> {
+        let (key, _) = items::split(id).context("unexpected ID")?;
+        Ok(format!("https://photos.google.com/photo/{key}"))
+    }
+
     fn can_upload(&self) -> bool {
         true
     }

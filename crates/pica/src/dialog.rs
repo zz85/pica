@@ -4,6 +4,7 @@ use crate::{
     clouds::Choice,
     editing::{Field, Typing},
     homes::Homes,
+    links::Linking,
     movie::Plan,
     people::Naming,
     sight, trash,
@@ -43,6 +44,8 @@ pub enum Dialog {
     Homes(Homes),
     /// The cloud library to send photos to.
     Upload(i64),
+    /// Who a link to photos should be for.
+    Link(Linking),
     /// Whether to download it.
     Model(Model),
     /// Who somebody is.
@@ -110,6 +113,7 @@ impl Pica {
             Some(Dialog::Collages) => self.open_draft(cx),
             Some(Dialog::Update) => self.update_pica(cx),
             Some(Dialog::Model(model)) => self.get_model(model, cx),
+            Some(Dialog::Link(linking)) => self.finish_link(linking, cx),
             Some(Dialog::Upload(source)) => self.library.upload(self.targets(), source),
             Some(album @ Dialog::Album(_)) => {
                 self.dialog = Some(album);
@@ -159,6 +163,7 @@ impl Pica {
             }
             Dialog::Homes(_) => ("Show in".into(), "Show"),
             Dialog::Upload(_) => (format!("Upload {photos}"), "Upload"),
+            Dialog::Link(linking) => (linking.title(), linking.yes()),
             Dialog::Model(model) => {
                 let title;
                 (title, get) = sight::title(*model);
@@ -187,6 +192,7 @@ impl Pica {
             Dialog::Album(choice) => self.album_choices(choice, cx),
             Dialog::Homes(homes) => self.home_choices(homes, cx),
             Dialog::Upload(source) => self.upload_choices(*source, cx),
+            Dialog::Link(linking) => self.link_choices(linking, cx),
             Dialog::Model(model) => sight::explain(*model),
             Dialog::Person(naming) => self.naming(naming, cx),
             Dialog::Rename(_) => self.album_name_field(),

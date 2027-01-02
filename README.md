@@ -57,6 +57,8 @@ You can also drop a folder on the window. Looking at one leaves no trace unless 
 
 Cloud libraries appear in the sidebar with their albums, people, places and favorites. You can mark favorites there, hide photos, fill albums, upload, and move photos to the service's trash and back. Cmd-`Z` undoes each of these. Pica can't delete anything there for good.
 
+**Link…** copies a link to the selected photos, of two kinds. **Only You** opens them on the service's own site, once you've signed in there. **Anyone** is for others, who don't have to sign in, and only works with Amazon Photos so far. Pica asks before it makes one, because whoever has it can see the photos and may get the originals. They're listed under **Shared** until you click **Stop Sharing**.
+
 - **Amazon Photos**: install its desktop app and sign in there, then click **Amazon Photos** in Pica. macOS asks whether Pica may use that sign-in.
 - **Google Photos**: click **Google Photos** in Pica and sign in on Google's page, which opens there. Pica doesn't see your password. Passkeys and security keys don't work in there; for those, or if Google refuses, click **Use My Browser…** and follow the steps. Google has no official way in, so Pica talks to it like its Android app does, and Google can end that any day. Uploads count towards your storage. For more accounts, click **Another Google Account…**.
 - **iCloud Photos**: click **iCloud Photos** in Pica, sign in on Apple's page, which opens there, and choose **Keep me signed in**. Pica doesn't see your password. Now and then, Apple wants you to sign in again. With [Advanced Data Protection](https://support.apple.com/108756), your iPhone or another device asks whether to allow it, which counts for about an hour, and **Access iCloud Data on the Web** has to be on. Apple has no official way in, so Pica does what icloud.com does, and Apple can end that any day. You can look at a Shared Library, but not change it, and accounts from mainland China don't work.
@@ -133,6 +135,9 @@ On Linux and Windows, it's `Ctrl` instead of Cmd or `⌘`, and `Alt` instead of 
 | `F`, `H` | In the cloud: favorite, hide |
 | `⌫`, `⇧⌫` | Out of the album. On the page of albums: removes one of Pica's own, but not its photos. In the cloud: into the trash, back out of it. With people: the selected photos aren't of this person, or don't show somebody |
 | Cmd-`U` | Upload to a cloud library, after asking |
+| Cmd-Shift-`L` | Copy a link that opens the photo for you, on the service's site |
+| Cmd-Option-`L` | Copy a link that anyone can open, after asking (Amazon Photos) |
+| Cmd-Option-Shift-`L` | Stop sharing |
 | `⇧M` | Open the place in Maps |
 | Cmd-Shift-`⌫` | Move rejected photos to the Trash, or extra copies while Clean Up shows those, after asking |
 

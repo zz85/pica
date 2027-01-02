@@ -177,6 +177,9 @@ pub fn keys() -> Vec<KeyBinding> {
             "cmd-d" Download;
             "cmd-shift-d" DownloadTo;
             "cmd-u" Upload;
+            "cmd-shift-l" CopyLink;
+            "cmd-alt-l" ShareLink;
+            "cmd-alt-shift-l" StopSharing;
             "j" ShowIn;
             "n" MoreLikeThis;
             "shift-n" NamePerson;
@@ -333,13 +336,14 @@ fn is_here(action: &dyn Action) -> bool {
         &PreviousSuggestions,
         &LookAtEverything,
     ];
-    let needs_clouds: [&dyn Action; 8] = [
+    let needs_clouds: [&dyn Action; 9] = [
         &ConnectGoogle,
         &ConnectICloud,
         &Favorite,
         &Hide,
         &Recover,
         &Upload,
+        &CopyLink,
         &Download,
         &DownloadTo,
     ];
@@ -348,7 +352,7 @@ fn is_here(action: &dyn Action) -> bool {
         && (HAS_CLOUDS || !is(&needs_clouds))
         && (HAS_TRASH || !is(&[&TrashRejected]))
         && (HAS_UPDATES || !is(&[&CheckForUpdates]))
-        && (HAS_AMAZON || !is(&[&ConnectAmazon]))
+        && (HAS_AMAZON || !is(&[&ConnectAmazon, &ShareLink, &StopSharing]))
         // Nobody should hide what they couldn't find again.
         && (lock::ASKS || !is(&[&ShowHidden, &Hide]))
         && (!system::HAS_MENU_BAR || !is(&[&ShowMenu]))
@@ -479,6 +483,10 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Put Back from Its Trash", Recover),
             MenuItem::separator(),
             MenuItem::action("Upload…", Upload),
+            MenuItem::separator(),
+            MenuItem::action("Copy Link for Yourself", CopyLink),
+            MenuItem::action("Copy Link for Anyone…", ShareLink),
+            MenuItem::action("Stop Sharing", StopSharing),
         ]),
         Menu::new("View").items([
             MenuItem::action("All Photos", ShowEverything),

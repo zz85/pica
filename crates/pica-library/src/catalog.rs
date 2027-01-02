@@ -14,11 +14,13 @@ mod captions;
 mod cloud;
 mod collages;
 mod faces;
+mod links;
 mod review;
 mod texts;
 
 pub use cloud::{Album, Contents, Spot, Twin, Which, Why, fingerprint};
 pub use faces::{Before, Face, Person};
+pub use links::OpenLink;
 pub use review::Paper;
 
 use crate::{
@@ -42,7 +44,7 @@ use std::{
     time::Duration,
 };
 
-const VERSION: i64 = 14;
+const VERSION: i64 = 15;
 const SCHEMA: &str = "
 CREATE TABLE volume (
     id INTEGER PRIMARY KEY,
@@ -445,6 +447,8 @@ pub struct Description {
     pub copies: Vec<Copy>,
     /// Pica's own albums that it's in.
     pub albums: Vec<String>,
+    /// Links that show it to anyone who has them, the newest first.
+    pub links: Vec<OpenLink>,
     /// What a model has to say about it, if the user wanted to know.
     pub caption: Option<Caption>,
     /// The numbers of the [`THINGS`](pica_models::THINGS) in it.
@@ -555,6 +559,7 @@ impl Catalog {
             collages::COLLAGES,
             VIDEOS,
             cloud::LISTS,
+            links::LINKS,
         ];
         for (before, change) in changes.iter().enumerate() {
             let after = before + 1;
@@ -1391,6 +1396,7 @@ impl Catalog {
             details,
             copies,
             albums: self.own_albums_of(photo)?,
+            links: self.links_with(photo)?,
             caption: self.caption(photo)?,
             things: Vec::new(),
             faces: Vec::new(),
@@ -1839,6 +1845,7 @@ mod tests {
              DROP TABLE collage_photo; DROP TABLE collage;
              DROP TABLE companion; ALTER TABLE photo DROP COLUMN seconds;
              DROP INDEX file_flagged; ALTER TABLE source DROP COLUMN mark;
+             DROP TABLE link_file; DROP TABLE link;
              PRAGMA user_version = 8;",
         )
         .unwrap();

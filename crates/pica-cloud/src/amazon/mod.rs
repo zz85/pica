@@ -1,8 +1,10 @@
 //! Amazon Photos.
 //!
 //! This comes from an earlier project, which found out how the desktop app
-//! talks to its service. What that could do to make links that anyone can open
-//! isn't here. The sign-in is the desktop app's.
+//! talks to its service. The sign-in is the desktop app's.
+//!
+//! A link that anyone can open shows what's in a container of its own, as on Amazon's
+//! site. It shows nothing once that's empty, and so nothing has to be deleted.
 
 mod api;
 mod mirror;
@@ -10,8 +12,8 @@ mod nodes;
 mod sign_in;
 
 use crate::{
-    About, Album, Answers, Arrived, Change, Clip, Digest, Kind, Listing, OnItsWay, Outcome, Saved,
-    Service, Size, Upload, Uploaded, in_batches, keep, partial,
+    About, Album, Answers, Arrived, Change, Clip, Digest, Kind, Link, Listing, OnItsWay, Outcome,
+    Saved, Service, Size, Upload, Uploaded, in_batches, keep, partial,
     session::{Secret, Session},
 };
 use anyhow::{Context, Result, ensure};
@@ -36,7 +38,7 @@ const READY: [u32; 3] = [600, 1024, 2048];
 const PAGE: usize = 200;
 /// Beyond this, what a search finds has little to do with it.
 const FOUND: usize = 600;
-/// The most that one change of an album can be about.
+/// The most that one change of an album or link can be about.
 const ALBUM_BATCH: usize = 25;
 /// The service takes nothing larger in one go.
 const MAX_UPLOAD: u64 = 100 << 20;
@@ -126,6 +128,64 @@ impl Amazon {
         Ok((file, end))
     }
 
+    /// Puts photos in what a link shows.
+    fn fill_share(&self, link: &str, ids: &[String]) -> Result<()> {
+        ids.iter().try_for_each(|id| api::check_id(id))?;
+        let owner = self.owner()?;
+        let outcome = in_batches(NAME, ids, ALBUM_BATCH, |batch| {
+            let all: Vec<_> = batch.iter().map(|id| format!("{owner}:{id}")).collect();
+            let body = json!({"op": "add", "value": all});
+            let path = ["nodes", link, "children"];
+            let answer = self.api.tell(Method::PATCH, &path, &[], Some(body))?;
+            let refused = answer["errorMap"].as_object();
+            ensure!(
+                refused.is_none_or(|map| map.is_empty()),
+                "{NAME} doesn't share some of these"
+            );
+            Ok(HashSet::new())
+        });
+        outcome.error.map_or(Ok(()), Err)
+    }
+
+    /// Takes everything out of what a link shows, makes sure of that, and moves what's
+    /// left to the trash.
+    fn end_share(&self, link: &str) -> Result<()> {
+        api::check_id(link)?;
+        let found = match self.api.ask(&["nodes", link], &[], true) {
+            // The user was quicker, on Amazon's site.
+            Err(error) if is_gone(&error) => return Ok(()),
+            found => found?,
+        };
+        // What it is decides what happens to what's in there.
+        ensure!(found["kind"] == api::SHARE, "{NAME} has no such link");
+        let (path, limit) = (["nodes", link, "children"], ALBUM_BATCH.to_string());
+        let (mut out, mut patience) = (HashSet::new(), 12);
+        loop {
+            let inside = self.api.ask(&path, &[("limit", &limit)], true)?;
+            let inside = inside["data"].as_array().context("unexpected list")?;
+            let inside = inside.iter().filter_map(|node| {
+                let (id, owner) = (node["id"].as_str()?, node["ownerId"].as_str());
+                Some(owner.map_or(id.to_owned(), |owner| format!("{owner}:{id}")))
+            });
+            let inside: Vec<String> = inside.collect();
+            if inside.is_empty() {
+                break;
+            }
+            // It can take a moment until the list knows.
+            if inside.iter().all(|id| out.contains(id)) {
+                patience -= 1;
+                ensure!(patience > 0, "{NAME} still shows these photos");
+            }
+            let body = json!({"op": "remove", "value": inside});
+            self.api.tell(Method::PATCH, &path, &[], Some(body))?;
+            out.extend(inside);
+        }
+        // Only this, and nothing that could be in there after all.
+        let only = [("recurse", "false")];
+        self.api.tell(Method::PUT, &["trash", link], &only, None)?;
+        Ok(())
+    }
+
     /// Asks for photos page by page, until there are enough.
     fn find(&self, query: &[(&str, &str)], most: usize, arrived: &mut Answers) -> Result<()> {
         let (mut left, mut seen) = (most, HashSet::new());
@@ -197,6 +257,13 @@ const COMMON: [(&str, &str); 3] = [
     ("tempLink", "false"),
     ("searchContext", "customer"),
 ];
+
+/// Whether something isn't there any more.
+fn is_gone(error: &anyhow::Error) -> bool {
+    let status = error.downcast_ref::<io::Error>();
+    let status = status.and_then(crate::http::http_status);
+    matches!(status, Some(404 | 410))
+}
 
 fn judge(error: anyhow::Error) -> anyhow::Error {
     crate::judge(error, NAME)
@@ -323,6 +390,39 @@ impl Service for Amazon {
             inside: true,
         };
         Ok((id, self.change(&inside, ids)))
+    }
+
+    fn page(&self, id: &str) -> Result<String> {
+        api::check_id(id)?;
+        let site = self.api.site().map_err(judge)?;
+        Ok(format!("{site}/all/gallery/{id}"))
+    }
+
+    fn can_share(&self) -> bool {
+        true
+    }
+
+    fn share(&self, name: &str, ids: &[String]) -> Result<Link> {
+        let (id, address) = self.api.new_share(name).map_err(judge)?;
+        if let Err(error) = self.fill_share(&id, ids) {
+            // Nobody has the address, so it's only to keep things tidy.
+            let _ = self.end_share(&id);
+            return Err(judge(error));
+        }
+        Ok(Link { id, address })
+    }
+
+    fn set_shared(&self, link: &str, ids: &[String], on: bool) -> Result<()> {
+        if !on {
+            return self.end_share(link).map_err(judge);
+        }
+        api::check_id(link)?;
+        let back = ["trash", link, "restore"];
+        let restored = self.api.tell(Method::POST, &back, &[], None);
+        match restored.and_then(|_| self.fill_share(link, ids)) {
+            Err(error) if is_gone(&error) => anyhow::bail!("This link is gone. Make a new one"),
+            done => done.map_err(judge),
+        }
     }
 
     fn can_upload(&self) -> bool {

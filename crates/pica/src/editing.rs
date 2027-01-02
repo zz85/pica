@@ -71,6 +71,12 @@ pub enum Step {
         change: pica_library::Change,
         photos: Vec<u32>,
     },
+    /// Links that began to work for anyone, or stopped.
+    Shared {
+        source: i64,
+        links: Vec<i64>,
+        on: bool,
+    },
     /// Another name for one of Pica's own albums.
     Renamed {
         album: i64,
@@ -514,7 +520,7 @@ impl Pica {
             // Files can always go back to where they were, and no face gets the number
             // of one that's gone.
             Step::Trash(_) | Step::Decline(_) | Step::People(_) => true,
-            Step::Renamed { .. } | Step::Removed(_) => true,
+            Step::Shared { .. } | Step::Renamed { .. } | Step::Removed(_) => true,
             Step::Tray { before, after } => {
                 before.retain(|photo| !dropped.contains(photo));
                 after.retain(|photo| !dropped.contains(photo));
@@ -546,6 +552,9 @@ impl Pica {
                 return;
             }
             // So do these.
+            Step::Shared { source, links, on } => {
+                return self.library.set_shared(source, links, on != back, true);
+            }
             Step::Renamed { album, before, now } => {
                 let name = if back { before } else { now };
                 return self.library.rename_album(album, &name, true);

@@ -1,16 +1,26 @@
-//! Photos on the clipboard, for other apps.
+//! Photos and words on the clipboard, for other apps.
 
 #[cfg_attr(target_os = "macos", path = "clipboard/mac.rs")]
 #[cfg_attr(not(target_os = "macos"), path = "clipboard/other.rs")]
 mod system;
 
 use crate::{text, window::Pica};
-use gpui::Context;
+use gpui::{ClipboardItem, Context};
 use pica_library::Recipe;
 pub use system::Clipboard;
 
 /// More than that is a job for exporting. Each gets a file.
 const MOST: usize = 200;
+
+/// Puts words on the clipboard.
+pub fn copy_words(words: String, cx: &mut Context<Pica>) {
+    // While the app works by itself, the clipboard is the user's.
+    if cfg!(feature = "shot") {
+        println!("copied: {words}");
+    } else {
+        cx.write_to_clipboard(ClipboardItem::new_string(words));
+    }
+}
 
 impl Pica {
     /// Puts photos on the clipboard as soon as they're ready.

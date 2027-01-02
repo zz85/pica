@@ -565,6 +565,9 @@ fn a_library_is_opened_listed_changed_and_filled() {
     assert_eq!(owner.unwrap(), "me@example.com");
     assert_eq!(google.sign_in_page(), None);
     assert_eq!(google.connect().unwrap(), "me@example.com");
+    let page = google.page("AF1Qip_x-1:twin").unwrap();
+    assert_eq!(page, "https://photos.google.com/photo/AF1Qip_x-1");
+    assert!(google.page("a/b:twin").is_err() && !google.can_share());
 
     // The list comes in pages, and only what's the user's own counts.
     let notes = temp.path().join("notes");

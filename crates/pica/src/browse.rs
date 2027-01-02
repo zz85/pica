@@ -120,6 +120,7 @@ impl Pica {
             (Part::Videos, _) => "Videos".into(),
             (Part::Hidden, _) => "Hidden".into(),
             (Part::Trash, _) => "Trash".into(),
+            (Part::Shared, _) => "Shared".into(),
             (Part::Album(_), _) if self.person_shown().is_some() && named().is_empty() => {
                 "No name".into()
             }
@@ -262,6 +263,7 @@ impl Pica {
         if self.has(Setting::Hidden) {
             all.push(("Hidden", contents.hidden, Part::Hidden, photos));
         }
+        all.push(("Shared", contents.shared, Part::Shared, photos));
         // Each service has a trash of its own.
         if source.is_some() {
             all.push(("Trash", contents.trashed, Part::Trash, photos));
@@ -326,6 +328,7 @@ impl Pica {
         for source in self.status.sources.iter().filter(|s| s.kept || !kept) {
             all.favorites += source.contents.favorites;
             all.hidden += source.contents.hidden;
+            all.shared += source.contents.shared;
             all.videos += source.contents.videos;
             for (all, own) in all.albums.iter_mut().zip(source.contents.albums) {
                 *all += own;

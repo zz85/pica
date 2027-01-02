@@ -164,6 +164,29 @@ pub trait Service: Send + Sync {
         anyhow::bail!("{} can't make {name}", self.name())
     }
 
+    /// Where whoever is signed in to the service sees a photo in a browser. That's no
+    /// secret: for anyone else, there's nothing.
+    fn page(&self, _id: &str) -> Result<String> {
+        anyhow::bail!("{} has no pages for photos", self.name())
+    }
+
+    /// Whether [`share`](Self::share) works.
+    fn can_share(&self) -> bool {
+        false
+    }
+
+    /// Makes an address where anyone who has it sees these photos, without signing in.
+    /// If it's an error, nobody does.
+    fn share(&self, name: &str, _ids: &[String]) -> Result<Link> {
+        anyhow::bail!("{} can't share {name}", self.name())
+    }
+
+    /// Has an address show nothing any more, or these photos again. They stay in the
+    /// library either way.
+    fn set_shared(&self, _link: &str, _ids: &[String], _on: bool) -> Result<()> {
+        anyhow::bail!("{} can't share photos", self.name())
+    }
+
     /// Whether [`upload`](Self::upload) works.
     fn can_upload(&self) -> bool {
         false
@@ -228,6 +251,21 @@ pub struct Outcome {
     pub done: Vec<String>,
     /// Why the first of the others isn't.
     pub error: Option<anyhow::Error>,
+}
+
+/// What shows photos to anyone who has its address.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Link {
+    /// What the service calls it.
+    pub id: String,
+    pub address: String,
+}
+
+impl fmt::Debug for Link {
+    /// The address is a key to the photos, so it mustn't end up in a log.
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("Link").finish_non_exhaustive()
+    }
 }
 
 /// A photo that isn't in a library yet.

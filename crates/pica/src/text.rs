@@ -266,6 +266,7 @@ mod tests {
             copies: vec![copy("Passport")],
             others: Vec::new(),
             albums: Vec::new(),
+            links: Vec::new(),
             caption: None,
             things: Vec::new(),
             faces: Vec::new(),

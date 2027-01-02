@@ -471,6 +471,14 @@ impl Service for ICloud {
         Ok((id, outcome))
     }
 
+    fn page(&self, id: &str) -> Result<String> {
+        let (zone, name) = mirror::split(id);
+        // The user's own library, or one that's shared with them.
+        let zone = if zone == api::OWN { "pz" } else { "sz" };
+        let name: String = url::form_urlencoded::byte_serialize(name.as_bytes()).collect();
+        Ok(format!("{}#/i,{zone},{name}", sign_in::PAGE))
+    }
+
     fn can_upload(&self) -> bool {
         true
     }

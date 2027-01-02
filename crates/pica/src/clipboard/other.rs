@@ -7,27 +7,28 @@ pub struct Clipboard {
     /// It has to stay, because on Linux others get what was copied from here.
     board: Option<arboard::Clipboard>,
     /// What had been copied anywhere when photos were asked for, by its number.
-    before: Option<u32>,
-}
-
-/// Goes up with everything that's copied anywhere, if the system says so.
-fn number() -> u32 {
-    #[cfg(windows)]
-    // SAFETY: it takes nothing and can always be called.
-    return unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() };
-    #[cfg(not(windows))]
-    0
+    before: Option<isize>,
 }
 
 impl Clipboard {
+    /// Goes up with everything that's copied anywhere, if the system says so.
+    pub fn number(&self) -> isize {
+        #[cfg(windows)]
+        // SAFETY: it takes nothing and can always be called.
+        return unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() }
+            as isize;
+        #[cfg(not(windows))]
+        0
+    }
+
     /// Notes that photos are on their way.
     pub fn expect(&mut self) {
-        self.before = Some(number());
+        self.before = Some(self.number());
     }
 
     /// Whether they still are, and nothing was copied since then.
     pub fn is_expecting(&mut self) -> bool {
-        self.before.take() == Some(number())
+        self.before.take() == Some(self.number())
     }
 
     #[cfg(feature = "shot")]

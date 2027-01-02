@@ -1,13 +1,14 @@
 //! The console: what just happened, line by line, below the photos.
 
 use crate::{
+    clipboard::copy_words,
     dialog::chip,
     text,
     window::{BACKGROUND, BORDER, PANEL, Pica, SECONDARY, button},
 };
 use gpui::{
-    ClipboardItem, Context, Div, FontWeight, IntoElement, Rgba, SharedString, Task,
-    UniformListScrollHandle, div, prelude::*, px, rgb, uniform_list,
+    Context, Div, FontWeight, IntoElement, Rgba, SharedString, Task, UniformListScrollHandle, div,
+    prelude::*, px, rgb, uniform_list,
 };
 use pica_library::{
     log::{Line, Topic},
@@ -124,10 +125,7 @@ impl Pica {
 
     fn copy_lines(&mut self, cx: &mut Context<Self>) {
         let lines: Vec<String> = self.console.lines.iter().map(|line| plain(line)).collect();
-        // While the app works by itself, the clipboard is the user's.
-        if !cfg!(feature = "shot") {
-            cx.write_to_clipboard(ClipboardItem::new_string(lines.join("\n")));
-        }
+        copy_words(lines.join("\n"), cx);
         self.say(format!("{} lines copied", lines.len()), cx);
     }
 

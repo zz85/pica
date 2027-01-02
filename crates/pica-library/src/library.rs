@@ -18,6 +18,7 @@ use crate::{
     homes::{self, Home},
     ideas::{Idea, Ideas},
     import::{self, Message},
+    links::{self, Linkable},
     log::{Line, Topic, count},
     marks::{Auto, Filter, Flag, Mark, Marks},
     media::Opened,
@@ -219,6 +220,8 @@ pub struct Source {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Can {
     pub upload: bool,
+    /// Make links that work for anyone.
+    pub share: bool,
     pub favorite: bool,
     pub hide: bool,
     pub trash: bool,
@@ -235,6 +238,7 @@ impl Can {
         };
         Self {
             upload: service.can_upload(),
+            share: service.can_share(),
             favorite: service.can(&Change::Favorite(true)),
             hide: service.can(&Change::Hidden(true)),
             trash: service.can(&Change::Trashed(true)),
@@ -1163,6 +1167,39 @@ impl Library {
     /// they are. What's removed can only come back until Pica quits.
     pub fn remove_albums(&self, albums: Vec<i64>, remove: bool, again: bool) {
         self.request(OWN, Vec::new(), What::Remove(albums, remove), again);
+    }
+
+    /// Makes a link that shows these photos in a cloud library to anyone who has it. At
+    /// most [`MOST_LINKED`](crate::MOST_LINKED), and all of them have to be there.
+    pub fn share(&self, source: i64, photos: Vec<u32>) {
+        self.request(source, photos, What::Share, false);
+    }
+
+    /// Has links show nothing any more, or the same photos again. `again` if that undoes
+    /// something, or does it again.
+    pub fn set_shared(&self, source: i64, links: Vec<i64>, on: bool, again: bool) {
+        self.request(source, Vec::new(), What::SetShared(links, on), again);
+    }
+
+    /// Finds out which links there can be to some photos, for another thread. The
+    /// source is the one that the user is looking at.
+    pub fn linker(&self) -> impl Fn(&[u32], Option<i64>) -> Result<Linkable> + Send + 'static {
+        let shared = self.shared.clone();
+        move |photos, source| links::linkable(&shared, photos, source)
+    }
+
+    /// Where the user sees photos in a browser, once they're signed in there. Also for
+    /// another thread, and without those that are in no cloud library.
+    pub fn pages(&self) -> impl Fn(&[u32], Option<i64>) -> Result<Vec<String>> + Send + 'static {
+        let shared = self.shared.clone();
+        move |photos, source| links::pages(&shared, photos, source)
+    }
+
+    /// The links that show any of these photos to anyone, by the cloud library they're
+    /// in. Also for another thread.
+    pub fn open_links(&self) -> impl Fn(&[u32]) -> Result<links::BySource> + Send + 'static {
+        let shared = self.shared.clone();
+        move |photos| links::open(&shared, photos)
     }
 
     fn request(&self, source: i64, photos: Vec<u32>, what: What, again: bool) {
@@ -2159,6 +2196,7 @@ impl Shared {
             }
             Part::Hidden => Which::Hidden,
             Part::Trash => Which::Trashed,
+            Part::Shared => Which::Shared,
             Part::Album(album) if let Some(person) = self.faces.person(*album) => {
                 let of = self.faces.photos(*album).into_iter();
                 let photos =

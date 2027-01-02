@@ -157,7 +157,8 @@ impl Desk {
         let (output, picture) = self.run(steps);
         let said = String::from_utf8_lossy(&output.stderr);
         let told = String::from_utf8_lossy(&output.stdout);
-        let made = told.trim().strip_prefix("previews made: ");
+        let mut lines = told.lines();
+        let made = lines.find_map(|line| line.strip_prefix("previews made: "));
         let made = made.and_then(|n| n.parse().ok()).expect(&told);
         (image::open(&picture).expect(&said).to_rgba8(), made)
     }

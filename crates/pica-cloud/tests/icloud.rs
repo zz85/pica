@@ -513,6 +513,10 @@ fn a_library_is_opened_listed_changed_and_filled() {
     assert_eq!(owner.unwrap(), "me@example.com");
     assert_eq!(icloud.sign_in_page(), None);
     assert_eq!(icloud.connect().unwrap(), "me@example.com");
+    let page = |id: &str| icloud.page(id).unwrap();
+    let start = "https://www.icloud.com/photos/#/i";
+    assert_eq!(page("A1-b"), format!("{start},pz,A1-b"));
+    assert_eq!(page("SharedSync-1:a/b+c"), format!("{start},sz,a%2Fb%2Bc"));
 
     // The newest photos come first, and then all of them.
     let notes = temp.path().join("notes");

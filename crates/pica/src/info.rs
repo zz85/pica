@@ -93,6 +93,7 @@ impl Pica {
         let faces = self.faces(*id, photo, cx);
         let insight = self.insight(*id, photo, cx);
         let links = self.links(usize::MAX, cx);
+        let sharing = self.sharing(cx);
         let observations = self.observations(*id, &photo.things, cx);
         let mut words = text::details(photo).into_iter();
         let title = words.next().unwrap_or_default();
@@ -173,6 +174,7 @@ impl Pica {
                         }),
                 )
                 .children(links.map(|links| links.flex_wrap()))
+                .children(sharing)
                 .children(faces)
                 .children(insight)
                 .children(observations)
@@ -275,6 +277,7 @@ mod tests {
             copies: Vec::new(),
             others: Vec::new(),
             albums: Vec::new(),
+            links: Vec::new(),
             caption: None,
             things: Vec::new(),
             faces: Vec::new(),

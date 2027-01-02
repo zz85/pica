@@ -9,7 +9,7 @@ use crate::{
 use anyhow::{Context, Result, anyhow};
 use md5::{Digest as _, Md5};
 use reqwest::Method;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     fs::File,
     io::{self, Read},
@@ -22,19 +22,21 @@ const ROUTER: &str = "https://drive.amazonaws.com/drive/v1/account/endpoint";
 /// Accounts of this store have their originals behind another address.
 const OLD_STORE: &str = "AAHKV2X7AFYLW";
 const PREVIEWS: &str = "https://thumbnails-photos.amazon.com";
-/// The sites that Amazon Photos has services for.
-const SITES: [&str; 10] = [
-    "amazon.com",
-    "amazon.ca",
-    "amazon.co.uk",
-    "amazon.de",
-    "amazon.fr",
-    "amazon.it",
-    "amazon.es",
-    "amazon.co.jp",
-    "amazon.com.au",
-    "amazon.cn",
+/// The sites that Amazon Photos has services for, and what it calls their stores.
+const SITES: [(&str, &str); 10] = [
+    ("amazon.com", "ATVPDKIKX0DER"),
+    ("amazon.ca", "A2EUQ1WTGCTBG2"),
+    ("amazon.co.uk", "A1F83G8C2ARO7P"),
+    ("amazon.de", "A1PA6795UKMFR9"),
+    ("amazon.fr", "A13V1IB3VIYZZH"),
+    ("amazon.it", "APJ6JRA9NG5V4"),
+    ("amazon.es", "A1RKKUPIHCS9HS"),
+    ("amazon.co.jp", "A1VC38T7YXB528"),
+    ("amazon.com.au", "A39IBJ37TRP1C6"),
+    ("amazon.cn", OLD_STORE),
 ];
+/// What Amazon calls something that only holds what a link shows.
+pub const SHARE: &str = "SHARED_COLLECTION";
 /// Five questions a second is plenty for one person.
 const CALL_GAP: Duration = Duration::from_millis(200);
 /// Previews come from a service that's made for whole pages of them.
@@ -182,7 +184,7 @@ impl Api {
     /// Makes an album with nothing in it. Returns its ID.
     pub fn new_album(&self, name: &str) -> Result<String> {
         let url = self.metadata(&["nodes"], &[])?;
-        let body = serde_json::json!({"kind": "VISUAL_COLLECTION", "name": name}).to_string();
+        let body = json!({"kind": "VISUAL_COLLECTION", "name": name}).to_string();
         let (status, answer) = self.do_once(&Call {
             method: Method::POST,
             body: Content::Json(&body),
@@ -192,6 +194,42 @@ impl Api {
         let id = album["id"].as_str().context("the new album has no ID")?;
         check_id(id)?;
         Ok(id.to_owned())
+    }
+
+    /// Where the user sees their library in a browser.
+    pub fn site(&self) -> Result<String> {
+        let bases = self.bases()?;
+        let site = SITES.iter().find(|site| site.1 == bases.store);
+        let (site, _) = site.unwrap_or(&SITES[0]);
+        Ok(format!("https://www.{site}/photos"))
+    }
+
+    /// Makes what Amazon's own site puts photos in to share them. Nobody knows its
+    /// address yet, and there's nothing in it. Returns its ID and that address.
+    pub fn new_share(&self, name: &str) -> Result<(String, String)> {
+        let post = |path: &str, body: Value| -> Result<Value> {
+            let (url, body) = (self.metadata(&[path], &[])?, body.to_string());
+            let (status, answer) = self.do_once(&Call {
+                method: Method::POST,
+                body: Content::Json(&body),
+                ..self.call(url.as_str())
+            })?;
+            check(status, &answer)
+        };
+        let made = post("nodes", json!({"kind": SHARE, "name": name}))?;
+        let id = made["id"].as_str().context("the new link has no ID")?;
+        check_id(id)?;
+        // Usually it says so right away.
+        let share = match made["shareId"].as_str() {
+            Some(share) => share.to_owned(),
+            None => {
+                let shared = post("shares", json!({"nodeId": id}))?;
+                let share = shared["shareId"].as_str();
+                share.context("the new link has no address")?.to_owned()
+            }
+        };
+        check_id(&share)?;
+        Ok((id.to_owned(), format!("{}/share/{share}", self.site()?)))
     }
 
     /// Adds a file to the library. Returns its ID, and whether it was there
@@ -469,8 +507,9 @@ fn is_service(host: &str) -> bool {
         return true;
     }
     let services = ["download-photos", "thumbnails-photos", "upload-photos"];
-    host.split_once('.')
-        .is_some_and(|(service, site)| services.contains(&service) && SITES.contains(&site))
+    host.split_once('.').is_some_and(|(service, site)| {
+        services.contains(&service) && SITES.iter().any(|known| known.0 == site)
+    })
 }
 
 /// Whether an address leads to where the service keeps files.

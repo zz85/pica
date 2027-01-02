@@ -5,7 +5,7 @@ mod server;
 
 use md5::{Digest as _, Md5};
 use pica_cloud::{
-    Change, Digest, Kind, Service, Size, Trouble, Upload, amazon::Amazon, pretend::Known,
+    Change, Digest, Kind, Link, Service, Size, Trouble, Upload, amazon::Amazon, pretend::Known,
 };
 use serde_json::{Value, json};
 use server::{Reply, Request};
@@ -37,7 +37,27 @@ struct Fake {
     failing: Option<(u16, u32)>,
     /// Breaks off the next list of changes.
     cut: bool,
+    /// What links show, by the ID of what it's in.
+    shown: HashMap<String, Vec<String>>,
+    /// Photos that a link doesn't show any more, but its list still has so many times.
+    late: (Vec<String>, u32),
+    /// Doesn't say at once what the address of a link is.
+    silent: bool,
     asked: Vec<String>,
+}
+
+impl Fake {
+    /// What a stranger sees who has this address.
+    fn seen(&self, address: &str) -> Vec<String> {
+        let share = address.strip_prefix("https://www.amazon.de/photos/share/");
+        let share = share.expect("an address of Amazon Photos");
+        let mut nodes = self.nodes.iter().rev();
+        let node = nodes.find(|node| node["shareId"] == *share).unwrap();
+        match node["status"] == "AVAILABLE" {
+            true => self.shown[node["id"].as_str().unwrap()].clone(),
+            false => Vec::new(),
+        }
+    }
 }
 
 fn answer(fake: &mut Fake, request: &Request) -> Option<Reply> {
@@ -91,7 +111,7 @@ fn answer(fake: &mut Fake, request: &Request) -> Option<Reply> {
                 "downloadServiceUrl": "https://download-photos.amazon.de/",
                 "thumbnailServiceUrl": "https://thumbnails-photos.amazon.de/",
                 "uploadServiceUrl": "https://upload-photos.amazon.de/",
-                "marketplaceAtSignup": "M"}),
+                "marketplaceAtSignup": "A1PA6795UKMFR9"}),
         ),
         (META, "/drive/v1/changes") => {
             let body: Value = serde_json::from_str(request.text()).unwrap();
@@ -154,6 +174,18 @@ fn answer(fake: &mut Fake, request: &Request) -> Option<Reply> {
                 id => format!("https://{STORAGE}/{id}?signature=secret"),
             };
             Some(Reply::new(302, "").with("Location", link))
+        }
+        (META, path) if path.starts_with("/drive/v1/nodes/share-") && path.ends_with("dren") => {
+            let id = path.split('/').nth(4).unwrap();
+            let mut shown = fake.shown[id].clone();
+            let (late, left) = &mut fake.late;
+            if *left > 0 {
+                *left -= 1;
+                shown.append(&mut late.clone());
+            }
+            shown.truncate(query["limit"].parse().unwrap());
+            let shown = shown.iter().map(|id| json!({"id": id, "ownerId": "me"}));
+            json(200, json!({"data": shown.collect::<Vec<_>>()}))
         }
         (META, path) if path.ends_with("/children") => {
             assert_eq!(query["filters"], "kind:ASSET AND status:AVAILABLE");
@@ -225,12 +257,53 @@ fn change(
             let Some(mut node) = latest(id) else {
                 return json(404, json!({"message": "no such node"}));
             };
-            node["status"] = json!(if path.len() == 2 {
+            let status = if path.len() == 2 {
                 "TRASH"
             } else {
                 "AVAILABLE"
-            });
+            };
+            // What's in there goes along, unless that's not wanted.
+            if query.get("recurse").is_some_and(|all| all == "true") {
+                for inside in fake.shown.get(*id).into_iter().flatten() {
+                    let mut inside = latest(inside).unwrap();
+                    inside["status"] = json!(status);
+                    new.push(inside);
+                }
+            }
+            node["status"] = json!(status);
             new.push(node);
+        }
+        ("POST", ["nodes"]) if body["kind"] == "SHARED_COLLECTION" => {
+            let id = format!("share-{}", fake.shown.len() + 1);
+            fake.shown.insert(id.clone(), Vec::new());
+            let node = json!({"id": id, "ownerId": "me", "kind": "SHARED_COLLECTION",
+                "status": "AVAILABLE", "name": body["name"], "shareId": format!("open-{id}")});
+            new.push(node.clone());
+            answer = node;
+            if fake.silent {
+                answer.as_object_mut().unwrap().remove("shareId");
+            }
+        }
+        ("POST", ["shares"]) => {
+            let node = latest(body["nodeId"].as_str().unwrap()).unwrap();
+            answer = json!({"shareId": node["shareId"]});
+        }
+        ("PATCH", ["nodes", share, "children"]) if fake.shown.contains_key(*share) => {
+            let ids = body["value"].as_array().unwrap().iter();
+            let ids: Vec<&str> = ids.map(|id| id.as_str().unwrap()).collect();
+            assert!(ids.len() <= 25);
+            for name in ids {
+                let id = name.strip_prefix("me:").unwrap();
+                let shown = fake.shown.get_mut(*share).unwrap();
+                shown.retain(|shown| shown != id);
+                match body["op"] == "add" {
+                    true if fake.nodes.iter().all(|node| node["id"] != *id) => {
+                        answer["errorMap"][name] = json!("gone");
+                    }
+                    true => shown.push(id.to_owned()),
+                    false => {}
+                }
+            }
         }
         ("POST", ["nodes"]) => {
             assert_eq!(body["kind"], "VISUAL_COLLECTION");
@@ -481,6 +554,7 @@ fn a_library_is_listed_searched_previewed_and_downloaded() {
     assert!(sent.iter().all(|a| only_reads(&a)), "{sent:?}");
 
     changed_and_undone(&amazon, &fake, temp.path());
+    shared_and_stopped(&amazon, &fake, temp.path());
 
     // Signed out everywhere: nothing works until the user does something.
     {
@@ -510,6 +584,89 @@ fn a_library_is_listed_searched_previewed_and_downloaded() {
     assert!(started.elapsed().as_secs() < 3);
 
     watch_videos(&fake);
+}
+
+/// A link shows photos to anyone who has it, until the user stops that.
+fn shared_and_stopped(amazon: &Amazon, fake: &Mutex<Fake>, temp: &Path) {
+    let page = amazon.page("first").unwrap();
+    assert_eq!(page, "https://www.amazon.de/photos/all/gallery/first");
+    assert!(amazon.page("../x").is_err());
+
+    assert!(amazon.can_share());
+    let many: Vec<String> = (0..27).map(|n| format!("many-{n}")).collect();
+    let new = many.iter().map(|id| photo(id, b"another"));
+    fake.lock().unwrap().nodes.extend(new);
+    let seen = |link: &Link| {
+        let mut seen = fake.lock().unwrap().seen(&link.address);
+        seen.sort();
+        seen
+    };
+    let sorted = |ids: &[String]| {
+        let mut ids = ids.to_vec();
+        ids.sort();
+        ids
+    };
+    let status = |id: &str| {
+        let fake = fake.lock().unwrap();
+        let node = fake.nodes.iter().rfind(|node| node["id"] == id).unwrap();
+        node["status"].as_str().unwrap().to_owned()
+    };
+    let one = ["first".to_owned()];
+    let link = amazon.share("First", &one).unwrap();
+    let all = amazon.share("Many", &many).unwrap();
+    assert_eq!((seen(&link), seen(&all)), (one.to_vec(), sorted(&many)));
+    assert!(!format!("{link:?}").contains("open-"), "{link:?}");
+
+    // Once it's stopped, the address shows nothing, and the photos are where they were.
+    // The list may take a while to know that.
+    fake.lock().unwrap().late = (many[..3].to_vec(), 6);
+    amazon.set_shared(&all.id, &many, false).unwrap();
+    assert!(fake.lock().unwrap().shown[&all.id].is_empty());
+    assert_eq!((seen(&all), status(&all.id)), (vec![], "TRASH".into()));
+    assert!(many.iter().all(|id| status(id) == "AVAILABLE"));
+    assert_eq!(seen(&link), one);
+    // Twice is the same as once, and the same address can show them again.
+    amazon.set_shared(&all.id, &many, false).unwrap();
+    amazon.set_shared(&all.id, &many, true).unwrap();
+    assert_eq!(seen(&all), sorted(&many));
+    // It doesn't claim that it's over if the service goes on showing them.
+    fake.lock().unwrap().late = (many[..3].to_vec(), u32::MAX);
+    let error = amazon.set_shared(&all.id, &many, false).unwrap_err();
+    assert!(error.to_string().contains("still shows"), "{error:#}");
+    fake.lock().unwrap().late.1 = 0;
+    amazon.set_shared(&all.id, &many, false).unwrap();
+
+    // Nothing but a link is ever taken for one.
+    for other in ["first", "made"] {
+        assert!(amazon.set_shared(other, &one, false).is_err());
+        assert_eq!(status(other), "AVAILABLE");
+    }
+    // The user has ended it on Amazon's site, for good.
+    amazon.set_shared("nowhere", &one, false).unwrap();
+    let gone = amazon.set_shared("nowhere", &one, true).unwrap_err();
+    assert!(gone.to_string().contains("Make a new one"), "{gone:#}");
+
+    // All of them, or there's no link.
+    let links = fake.lock().unwrap().shown.len();
+    let mixed = ["first".to_owned(), "nowhere".to_owned()];
+    assert!(amazon.share("Mixed", &mixed).is_err());
+    let left = format!("share-{}", links + 1);
+    assert!(fake.lock().unwrap().shown[&left].is_empty());
+    assert_eq!(status(&left), "TRASH");
+
+    fake.lock().unwrap().silent = true;
+    let asked = amazon.share("First", &one).unwrap();
+    assert_eq!(seen(&asked), one);
+    // It isn't repeated if it fails, because there could be two of them then.
+    fake.lock().unwrap().failing = Some((500, 1));
+    assert!(amazon.share("First", &one).is_err());
+    assert!(fake.lock().unwrap().failing.is_none());
+
+    // None of that is an album, or changes those of the user.
+    let mut known = Known::default();
+    known.update(amazon, temp).unwrap();
+    assert_eq!(known.albums.keys().collect::<Vec<_>>(), ["made", "trip"]);
+    assert!(known.items["first"].position.is_none() && !known.items["first"].trashed);
 }
 
 /// What the user does to photos arrives, and can be taken back.

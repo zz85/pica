@@ -5,8 +5,8 @@
 //! it mentions.
 
 use crate::{
-    About, Album, Answers, Arrived, Change, Digest, Item, Kind, Listing, OnItsWay, Outcome, Saved,
-    Service, Size, Trouble, Upload, Uploaded, keep, partial,
+    About, Album, Answers, Arrived, Change, Digest, Item, Kind, Link, Listing, OnItsWay, Outcome,
+    Saved, Service, Size, Trouble, Upload, Uploaded, keep, partial,
 };
 use anyhow::{Context, Result, ensure};
 use md5::{Digest as _, Md5};
@@ -43,6 +43,9 @@ pub struct Library {
     pub people: BTreeMap<String, Vec<String>>,
     pub places: BTreeMap<String, Vec<String>>,
     pub things: BTreeMap<String, Vec<String>>,
+    /// What links show to anyone who has their address, by what they're called. One that
+    /// was ended shows nothing.
+    pub links: BTreeMap<String, Vec<String>>,
     /// Gives checksums like Google does, rather than like Amazon.
     pub sha1: bool,
     /// Lets nobody change anything.
@@ -534,6 +537,39 @@ impl Service for Pretend {
             inside: true,
         };
         Ok((id, self.change(&inside, ids)))
+    }
+
+    fn page(&self, id: &str) -> Result<String> {
+        self.library(format!("page {id}"))?;
+        Ok(format!("https://example.com/{}/{id}", self.door))
+    }
+
+    /// Only Amazon does, as it is now.
+    fn can_share(&self) -> bool {
+        self.id == "amazon" && self.can(&Change::Trashed(true))
+    }
+
+    fn share(&self, name: &str, ids: &[String]) -> Result<Link> {
+        let _changing = self.changing.lock().unwrap();
+        let mut library = self.library(format!("share {name}"))?;
+        for id in ids {
+            let mut photos = library.photos.iter();
+            let found = photos.any(|photo| photo.id == *id && !photo.fixed);
+            ensure!(found, "{id} can't be shared");
+        }
+        let id = format!("link-{}", library.links.len() + 1);
+        library.links.insert(id.clone(), ids.to_vec());
+        self.save(&library)?;
+        let address = format!("https://example.com/share/{id}");
+        Ok(Link { id, address })
+    }
+
+    fn set_shared(&self, link: &str, ids: &[String], on: bool) -> Result<()> {
+        let _changing = self.changing.lock().unwrap();
+        let mut library = self.library(format!("{link} {}", if on { "on" } else { "off" }))?;
+        let shown = library.links.get_mut(link).context("the link is gone")?;
+        *shown = if on { ids.to_vec() } else { Vec::new() };
+        self.save(&library)
     }
 
     fn can_upload(&self) -> bool {

@@ -1676,6 +1676,33 @@ The files are made in the folder `copied` in the library, in the background, and
 - (-) Microsoft's loader for the view is linked in, under a BSD license
 - (-) Google may turn away this view as well, and then the browser is the way
 
+## [Feature] Links to photos in cloud libraries
+
+**Date**: 2027-01-01
+**Status**: Decided. Works with pretend services; neither kind was tried with a real account yet
+**Context**: The user wants to copy a link to a photo in a cloud library: one that opens it for themselves, and one to share.
+**Decision**:
+- **Two kinds, never mixed up.** A link for oneself is the address of the photo on the service's own site. Making one changes nothing and asks nobody. A link for anyone is a change to the cloud library, so it's asked about each time, with what others get: the photos without signing in, perhaps the originals with where they were taken, and not what was changed in Pica.
+- **For oneself**: Amazon Photos, Google Photos and iCloud Photos. The addresses are those that their web apps make. Google's opens with the first account in the browser.
+- **For anyone**: only Amazon Photos. The photos go into a container of Amazon's kind `SHARED_COLLECTION`, and the link is to that. A link to the photo itself can be made as well, but Amazon's page for shared things lists what's inside, and calls such a link invalid.
+- **Stop Sharing** takes the photos out of the container, looks whether it's empty, and moves it to Amazon's trash. The photos stay where they are. It's checked that it is such a container before, so that no photo or album goes. Undoing that puts the same photos back under the same link.
+- **What's shared is remembered here**, in the tables `link` and `link_file`. The same photos give the same link again, unless it was stopped. What's shared is listed under Shared, and said in the toolbar and the info of each photo. Hidden photos aren't in that list.
+- **If stopping fails, it says "Still shared"**, and the link stays in the list.
+- **Up to 500 photos**, as sharing everything would only be two keys away.
+- **The address counts as a secret**: it's in no log line, and only on the clipboard and in the catalog. If something else was copied while a link was made, that stays on the clipboard.
+**Alternatives Considered**:
+- Google: links for others need an album that's shared, and making one needs a proof from Android (DroidGuard) that Pica doesn't fake
+- iCloud: its web app can make links that work for 30 days. Possible later
+- Deleting the container for good, which also ends a link: needs a request that `pica-cloud` doesn't have on purpose, and can't be undone
+- Amazon's newer links, which are to a group: that has members and invitations, which is more than a link
+- Uploading a smaller copy with the changes and sharing that: others would never get the original, but the cloud library would fill up with copies
+**Consequences**:
+- (+) Nothing is shared by a slip of the hand, and nothing stays shared unnoticed
+- (-) Amazon's own site calls this kind of link an earlier one. It may stop making them
+- (-) Links that were made elsewhere aren't listed, and can't be stopped here
+- (-) Closing Amazon Photos in Pica doesn't stop its links. They're known again once it's connected
+- (-) Who has downloaded a photo keeps it
+
 ## [Technical] Everything is a command
 
 **Date**: 2026-12-28
