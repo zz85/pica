@@ -691,33 +691,71 @@ fn photos_are_culled_from_the_keyboard() {
     );
 }
 
+/// The real Trash, for files with names that nothing else there has.
+struct Bin(PathBuf);
+
+impl Bin {
+    fn of(desk: &Desk) -> Self {
+        let home = std::env::home_dir().unwrap();
+        Self(match std::env::consts::OS {
+            "macos" => home.join(".Trash"),
+            "windows" => {
+                let drive = desk.dir.ancestors().last().unwrap();
+                drive.join("$Recycle.Bin")
+            }
+            _ => home.join(".local/share/Trash/files"),
+        })
+    }
+
+    /// Where a file is that had this name.
+    fn find(&self, name: &str) -> Option<PathBuf> {
+        if !cfg!(windows) {
+            return Some(self.0.join(name)).filter(|file| file.exists());
+        }
+        // Each user has a folder there. Next to each file is a note with its old name.
+        let wide =
+            |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        let end = wide(&format!("\\{name}\0"));
+        let folders = fs::read_dir(&self.0).ok()?;
+        let files = folders
+            .flatten()
+            .filter_map(|folder| fs::read_dir(folder.path()).ok());
+        files.flatten().flatten().find_map(|note| {
+            let own = note.file_name().into_string().ok()?;
+            let file = note
+                .path()
+                .with_file_name(format!("$R{}", own.strip_prefix("$I")?));
+            let is_it = file.exists() && fs::read(note.path()).ok()?.ends_with(&end);
+            is_it.then_some(file)
+        })
+    }
+
+    /// Nobody needs it any more.
+    fn empty(&self, name: &str) {
+        let Some(file) = self.find(name) else { return };
+        let note = match cfg!(windows) {
+            true => {
+                let own = file.file_name().unwrap().to_str().unwrap();
+                file.with_file_name(own.replacen("$R", "$I", 1))
+            }
+            false => self.0.join("../info").join(format!("{name}.trashinfo")),
+        };
+        let _ = (fs::remove_file(file), fs::remove_file(note));
+    }
+}
+
 #[test]
-#[cfg_attr(windows, ignore = "nothing could come back from there")]
 fn rejects_go_to_the_trash_only_after_a_yes() {
     let desk = Desk::new("trash");
-    // Names that nothing else in the Trash has.
     let ours = |i: u32| format!("2026-03-0{}_pica-{}.jpg", i + 1, std::process::id());
     let photos = desk.dir.join("photos");
     for (i, file) in fs::read_dir(&photos).unwrap().enumerate() {
         let to = photos.join(ours(i as u32));
         fs::rename(file.unwrap().path(), to).unwrap();
     }
-    let trash = std::env::home_dir()
-        .unwrap()
-        .join(match cfg!(target_os = "macos") {
-            true => ".Trash",
-            false => ".local/share/Trash/files",
-        });
-    let here = || {
-        (0..4)
-            .map(|i| photos.join(ours(i)).exists())
-            .collect::<Vec<_>>()
-    };
-    let there = || {
-        (0..4)
-            .map(|i| trash.join(ours(i)).exists())
-            .collect::<Vec<_>>()
-    };
+    let bin = Bin::of(&desk);
+    let here = || [0, 1, 2, 3].map(|i| photos.join(ours(i)).exists());
+    let there = || [0, 1, 2, 3].map(|i| bin.find(&ours(i)).is_some());
     let ask = "cmd-shift-backspace";
 
     // Nothing is rejected, then the answer is no.
@@ -730,18 +768,13 @@ fn rejects_go_to_the_trash_only_after_a_yes() {
 
     // Yes, and then not after all.
     desk.after(&format!("{ask} enter cmd-z"));
-    assert_eq!((here(), there()), (vec![true; 4], vec![false; 4]));
+    assert_eq!((here(), there()), ([true; 4], [false; 4]));
 
     desk.after(&format!("{ask} enter"));
     let (here, there) = (here(), there());
-    for i in 0..4 {
-        let _ = fs::remove_file(trash.join(ours(i)));
-        let note = trash.join("../info").join(ours(i) + ".trashinfo");
-        let _ = fs::remove_file(note);
-    }
+    (0..4).for_each(|i| bin.empty(&ours(i)));
     assert_eq!(here.iter().filter(|here| **here).count(), 2);
-    let elsewhere: Vec<_> = here.iter().map(|here| !here).collect();
-    assert_eq!(there, elsewhere);
+    assert_eq!(there, here.map(|here| !here));
 }
 
 #[test]

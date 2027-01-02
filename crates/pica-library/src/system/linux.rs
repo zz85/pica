@@ -220,7 +220,8 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
-pub const HAS_TRASH: bool = true;
+pub const TRASH: &str = "Trash";
+pub const TO_TRASH: &str = "Move to Trash";
 
 /// A folder with files in the Trash, and one with a note about each.
 struct Trash {

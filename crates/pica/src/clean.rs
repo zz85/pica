@@ -12,7 +12,7 @@ use crate::{
 };
 use gpui::{AppContext as _, Context, Div, IntoElement, Stateful, div, prelude::*, px, rgb};
 use pica_grid::Bits;
-use pica_library::{Auto, Change, Fault, Faulty, Flag, Mark, Part, Review, Show, View};
+use pica_library::{Auto, Change, Fault, Faulty, Flag, Mark, Part, Review, Show, TRASH, View};
 use std::{ops::Range, sync::Arc};
 
 /// What a kind of suggestion is called, and what it's about.
@@ -215,7 +215,7 @@ impl Pica {
         };
         let groups = self.chosen_groups();
         if fault == Fault::Copied {
-            return self.say("⌘⇧⌫ moves the extra copies to the Trash", cx);
+            return self.say(format!("⌘⇧⌫ moves the extra copies to the {TRASH}"), cx);
         }
         if !has_groups(fault) && !groups.is_empty() {
             return self.decide(Flag::Reject, cx);
@@ -462,7 +462,7 @@ impl Pica {
         };
         if faulty.fault == Fault::Copied {
             if count > 0 {
-                buttons.push(trash("Move Extra Copies to Trash…".into()));
+                buttons.push(trash(format!("Move Extra Copies to {TRASH}…")));
             }
             return (words, buttons);
         }
@@ -471,7 +471,7 @@ impl Pica {
             let cloud = self.cloud().filter(|source| source.can.trash);
             buttons.push(trash(match cloud {
                 Some(source) => format!("Move {count} Rejected to Trash of {}", source.drive),
-                None => format!("Move {count} Rejected to Trash…"),
+                None => format!("Move {count} Rejected to {TRASH}…"),
             }));
         }
         if count > 0 {
@@ -538,7 +538,7 @@ impl Pica {
         match fault {
             None => Vec::new(),
             Some(Fault::Copied) => vec![
-                button("trash them", "Move Extra Copies to Trash…")
+                button("trash them", format!("Move Extra Copies to {TRASH}…"))
                     .on_click(cx.listener(|this, _, _, cx| this.trash_unwanted(cx))),
             ],
             Some(fault) => {

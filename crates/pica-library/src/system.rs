@@ -88,8 +88,9 @@ pub const HAS_AMAZON: bool = cfg!(target_os = "macos");
 /// Whether the app can replace itself with a newer one.
 pub const HAS_UPDATES: bool = cfg!(target_os = "macos");
 
-/// Whether there's a Trash that files can come back from.
-pub const HAS_TRASH: bool = own::HAS_TRASH;
+/// What the Trash is called, and moving something there.
+pub const TRASH: &str = own::TRASH;
+pub const TO_TRASH: &str = own::TO_TRASH;
 
 /// Moves a file to the Trash, and returns where it is now.
 pub fn to_trash(path: &Path) -> Result<PathBuf> {

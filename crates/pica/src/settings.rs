@@ -98,7 +98,7 @@ impl Setting {
             Self::AllSections => "Sliders, curves, mixer and all. You can still fold them.",
             Self::Stacks => "The best stands for all of them. S unfolds a stack.",
             Self::Fisheye => "Without this, only the photo below it comes forward.",
-            Self::Hidden => "In the sidebar, behind Touch ID or your Mac's password.",
+            Self::Hidden => lock::BEHIND,
             Self::FilmStrip => "Scroll over it to go past many. V shows or hides it.",
             Self::ScrollThrough => "Up and down goes to the next ones. Without this, it zooms.",
             Self::DockedInfo => "While editing, instead of over the photo. I shows or hides it.",

@@ -17,7 +17,7 @@ use gpui::{
     px, relative, rgb, rgba,
 };
 use pica_edit::Group;
-use pica_library::{Format, Model, Quality, Recipe, Rejects, Says};
+use pica_library::{Format, Model, Quality, Recipe, Rejects, Says, TO_TRASH};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Dialog {
@@ -153,7 +153,7 @@ impl Pica {
                 ("A video is being saved".into(), yes)
             }
             Dialog::SaveLook => ("Save as a Look".into(), "Save"),
-            Dialog::Trash(rejects, _) => (trash::title(rejects), "Move to Trash"),
+            Dialog::Trash(rejects, _) => (trash::title(rejects), TO_TRASH),
             Dialog::Settings => ("Settings".into(), "Done"),
             Dialog::Stats => ("Statistics".into(), "Done"),
             Dialog::Collages => ("Collages".into(), "Open"),

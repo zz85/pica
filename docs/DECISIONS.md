@@ -778,17 +778,18 @@ Choices are kept by name in the catalog's `setting` table, and in memory for the
 ## [Feature] Hidden photos stay hidden
 
 **Date**: 2026-12-31
-**Status**: Decided, working. What macOS asks hasn't been tried, because tests stay hidden: they use an answer of their own
+**Status**: Decided, working on Macs and Windows. What macOS and Windows ask hasn't been tried, because tests stay hidden: they use an answer of their own
 **Context**: What's hidden in Amazon Photos or archived in Google Photos was one click away, with a count beside it, and showed in albums, too.
-**Decision**: Nothing says that there are hidden photos until "Offer hidden photos" is turned on in the settings. Then there's a row in the sidebar that says "Locked". A click on it, or `⇧H`, has macOS ask who is there: Touch ID, a watch, or the password of the Mac.
+**Decision**: Nothing says that there are hidden photos until "Offer hidden photos" is turned on in the settings. Then there's a row in the sidebar that says "Locked". A click on it, or `⇧H`, has macOS ask who is there: Touch ID, a watch, or the password of the Mac. On Windows, Windows Hello asks for a face, a finger or a PIN. Where that isn't set up, Pica says where to do so, and they stay locked.
 
-- They're locked again a minute after somebody last looked at them, after three minutes in which nobody touches the Mac, when that setting is turned off, and when Pica quits. A slideshow of them isn't interrupted.
+- They're locked again a minute after somebody last looked at them, after three minutes in which nobody touches the computer, when that setting is turned off, and when Pica quits. A slideshow of them isn't interrupted.
 - As long as they're locked, neither the info panel nor "Show In" mentions them.
 - They're not in albums, people, places and things either, whether they're locked or not. A copy on a drive that isn't hidden still is.
 - Hiding photos with `H` works as before.
 
 **Alternatives Considered**:
 - A password of Pica's own: one more to remember, and to store well. macOS has all of that already
+- The password of Windows where Windows Hello isn't set up: Pica would have to take it and check it itself, and it learns no passwords
 - Blurring them until a click: tells everyone that they're there
 - Encrypting their thumbnails: those are in the same place as all others, in a folder that only the user can read. Someone who can read that can open the cloud library as well
 
@@ -1652,16 +1653,16 @@ The files are made in the folder `copied` in the library, in the background, and
 - **Reading photos.** Without ImageIO, that's zune-jpeg for JPEG, libheif for HEIC, `image` for the rest, and moxcms for color profiles. All of it is built on Macs for the tests, too, which read the same photos in both ways and compare colors, sizes, dates and places. A JPEG is opened at a half, a quarter or an eighth of its size where that's enough.
 - **libheif stays a file of its own**, and so does libde265. Both are under the LGPL, which asks for that. Linux has them in its packages. On Windows, they're next to `pica.exe`, and nowhere else is looked for them. x265, which would write HEIC, is under the GPL and isn't there.
 - **The Trash on Linux** is the one that desktops share, with the note that lets them put things back. A drive that goes to the same place again is found by its number, as on a Mac.
+- **The Recycle Bin on Windows** is filled the way File Explorer does it (`IFileOperation`), which says where a file went, so `Ctrl-Z` can bring it back. Windows deletes files for good when their drive has no Recycle Bin, or not enough room in it. Pica says no to that as soon as it's told, and doesn't rely on it: until a file is surely in there, it has a second name in its own folder (a hard link, or a copy on drives that have no such links), and gets its old one back otherwise. So on memory cards, rejects stay where they are, and Pica says why.
 - **Keys** have `Ctrl` for `⌘`, and what Pica says about them does, too.
 - **The menu** is behind a button in the corner, because windows there have none of their own. Some desktops, such as GNOME, draw no title either. Then Pica does, with buttons to close, shrink and grow the window.
 
 **Left out for now**, and offered nowhere instead of failing. [PARITY.md](PARITY.md) has what each takes, and the order:
 - Cloud libraries on Linux, as their sign-ins need a page of the web in the window and a safe place, and Amazon Photos on Windows, as nobody has looked at where Amazon's app keeps its sign-in there
 - Videos, music, and slideshows as videos, which AVFoundation does
-- Hidden photos, as nobody asks who it is
+- Hidden photos on Linux, as nobody asks who it is
 - HEIC as a format to export
 - Undeveloped photos (RAW) and AVIF
-- On Windows, moving rejects to the Recycle Bin, as nothing says where something went, and so there'd be no way back
 - Pica replacing itself. Running the line that installs it again does, `scripts/install.sh` on Linux and `scripts/install.ps1` on Windows
 
 **How it's checked**: GitHub runs the same tests there as here, those with the real window too, on a screen that nobody sees. So far that's only on the branch `feat/linux-windows`: on 1 January 2027, a third of the window tests still failed on Linux, mostly because they click where a Mac has its buttons, and Windows was too slow to finish them. Without a graphics card, the processor draws. So they say that pictures are right, and nothing about speed. `pica --measure` does, on a computer with a card.
@@ -1672,6 +1673,7 @@ The files are made in the folder `copied` in the library, in the background, and
 - Drawing photos into pictures that GPUI shows: each frame would go from the graphics card to memory and back
 - To wait for `NativeView` on both: nobody has announced it
 - Leaving the changes to GPUI's authors: worth offering them, but it takes as long as it takes
+- `SHFileOperation` for the Recycle Bin: it doesn't say where a file went, or that it's about to be deleted
 - Flatpak, Snap, MSI: nicer to install, each with rules of its own about folders and drives. They can come later, and would use the same build
 **Consequences**:
 - (+) A change to the grid or the editor is there on all systems
@@ -1731,7 +1733,7 @@ And 60 photos in four versions each, two of them blurred or dark: the 60 groups 
 **Decision**:
 - **The page** is in Edge's web view (WebView2), which comes with Windows, in a window over Pica's. What may open there, when it's done and what's said is the same as on a Mac, in `crates/pica/src/webpage.rs`; only the view is each system's own. It's always a private one: cookies are in memory and gone with the page. Versions that can't do that, or Windows without Edge, get the steps for the user's own browser instead. What else the view writes is in a temporary folder, which goes as soon as Edge lets go of it.
 - **The sign-in** is in Windows' Credential Manager, which encrypts it for the user. An entry has room for 2560 bytes, and iCloud's cookies need more, so one sign-in is in several. A last entry says which, and changes last, so there's always a whole one.
-- **Hiding photos isn't offered**, as they couldn't be seen again in Pica there.
+- **Hidden photos** need somebody who asks whose they are, which is [Windows Hello](#feature-hidden-photos-stay-hidden).
 - **Videos are pictures** that say they can't be played there yet. Nothing is fetched for that.
 **Alternatives Considered**:
 - A file that's encrypted with the same key (DPAPI), as browsers have: as safe, but AGENTS.md says no files, and the user can see and delete entries of the Credential Manager

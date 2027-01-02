@@ -17,7 +17,7 @@ use gpui::{
 };
 use pica_edit::history::Change;
 use pica_grid::Bits;
-use pica_library::{Auto, Filter, Flag, HAS_TRASH, Mark, Stack};
+use pica_library::{Auto, Filter, Flag, Mark, Stack, TO_TRASH};
 use std::time::Duration;
 
 pub const GREEN: u32 = 0x34c759;
@@ -489,9 +489,9 @@ impl Pica {
             .flex_none()
             .items_center()
             .gap_2()
-            .when(HAS_TRASH && filter.flag == Some(Flag::Reject), |bar| {
+            .when(filter.flag == Some(Flag::Reject), |bar| {
                 bar.child(
-                    part("trash", "Move to Trash…", false)
+                    part("trash", format!("{TO_TRASH}…"), false)
                         .on_click(cx.listener(|this, _, _, cx| this.ask_trash(cx))),
                 )
             })

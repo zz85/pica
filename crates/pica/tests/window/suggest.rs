@@ -256,7 +256,6 @@ fn everything_suggested_goes_or_comes_back_at_once() {
 #[test]
 fn extra_copies_go_to_the_trash_after_a_question() {
     let (desk, photos) = Desk::seeing("clean-copies");
-    // Names that nothing else in the Trash has.
     let ours = |day: u32| format!("2026-04-0{day}_pica-{}.jpg", std::process::id());
     fs::create_dir(photos.join("backup")).unwrap();
     for day in 1..=2 {
@@ -267,12 +266,18 @@ fn extra_copies_go_to_the_trash_after_a_question() {
         )
         .unwrap();
     }
-    let trash = PathBuf::from(std::env::var("HOME").unwrap()).join(".Trash");
-    let count = |folder: &Path| {
-        let days = (1..=2).filter(|day| folder.join(ours(*day)).exists());
-        days.count()
+    let bin = Bin::of(&desk);
+    let places = || {
+        let count = |is_there: &dyn Fn(String) -> bool| {
+            let days = (1..=2).filter(|day| is_there(ours(*day)));
+            days.count()
+        };
+        [
+            count(&|name| photos.join(name).exists()),
+            count(&|name| photos.join("backup").join(name).exists()),
+            count(&|name| bin.find(&name).is_some()),
+        ]
     };
-    let places = || [&photos, &photos.join("backup"), &trash].map(|place| count(place));
     let ask = "shift-x cmd-shift-backspace";
     desk.after(&format!("{ask} escape"));
     assert_eq!(places(), [2, 2, 0]);
@@ -283,9 +288,7 @@ fn extra_copies_go_to_the_trash_after_a_question() {
     let one = places();
     desk.after(&format!("{ask} enter"));
     let all = places();
-    for day in 1..=2 {
-        let _ = fs::remove_file(trash.join(ours(day)));
-    }
+    (1..=2).for_each(|day| bin.empty(&ours(day)));
     assert_eq!((one, all), ([2, 1, 1], [2, 0, 2]));
     // Nobody has rejected the photos.
     assert_eq!(desk.decided(2), (0, 0));

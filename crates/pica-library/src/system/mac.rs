@@ -144,7 +144,8 @@ pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to)
 }
 
-pub const HAS_TRASH: bool = true;
+pub const TRASH: &str = "Trash";
+pub const TO_TRASH: &str = "Move to Trash";
 
 pub fn to_trash(path: &Path) -> Result<PathBuf> {
     let file = File::open(path);

@@ -4949,6 +4949,7 @@ dependencies = [
  "webview2-com",
  "wgpu",
  "windows 0.62.2",
+ "windows-future 0.3.2",
  "windows-sys 0.61.2",
  "zbus 6.9.0",
 ]
@@ -5063,6 +5064,8 @@ dependencies = [
  "sha1",
  "tempfile",
  "wgpu",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
  "windows-sys 0.61.2",
  "zeroize",
  "zune-jpeg",

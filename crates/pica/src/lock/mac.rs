@@ -8,6 +8,9 @@ use objc2_foundation::{NSError, NSString};
 use objc2_local_authentication::{LAContext, LAPolicy};
 use std::{cell::RefCell, time::Duration};
 
+pub const ASKS: bool = true;
+pub const BEHIND: &str = "In the sidebar, behind Touch ID or your Mac's password.";
+
 /// Whether the person in front of the Mac is its user. An error says why that
 /// can't be found out.
 pub fn ask(reason: &str) -> impl Future<Output = Result<bool, String>> + use<> {

@@ -6,8 +6,7 @@ In the order they're worked on:
 
 | What | Windows | Linux | On a Mac it's | What it takes |
 |---|---|---|---|---|
-| Moving rejects to the trash | missing | there | `NSFileManager` | `IFileOperation`, which says where in the Recycle Bin a file went, so it can come back |
-| Hidden photos | missing | missing | Touch ID | Windows Hello (`UserConsentVerifier`). Nothing on Linux is the same everywhere |
+| Hidden photos | there | missing | Touch ID | Something to ask that's the same on every desktop. Polkit needs a file that only an installer may write |
 | RAW | missing | missing | ImageIO | The JPEG that cameras put into these files, which is also what Pica shows on a Mac |
 | AVIF | missing | missing | ImageIO | A decoder for AV1 with a license that fits |
 | Videos: in the library, playing, Live Photos, and those in cloud libraries | missing | missing | AVFoundation | Media Foundation on Windows. GStreamer or FFmpeg on Linux |

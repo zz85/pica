@@ -21,17 +21,11 @@ const ALBUMS: [(u32, u32); 3] = [(320, 150), (515, 150), (710, 150)];
 /// The first cloud library that can be connected, if there's no other source.
 pub const CONNECT: &str = "click:100,199";
 /// Rows of the sidebar, once a cloud is part of the library. The library has rows
-/// for the same things above it, and then there are suggestions, which are three more on
-/// a Mac.
-const FIRST_CLOUD: &str = on("click:100,401", "click:100,323");
-const FAVORITES: &str = on("click:60,425", "click:60,347");
-const ALL_ALBUMS: &str = on("click:60,447", "click:60,369");
-const TRASH: &str = on("click:60,491", "click:60,413");
-
-/// What's different on a Mac.
-const fn on(mac: &'static str, windows: &'static str) -> &'static str {
-    if cfg!(windows) { windows } else { mac }
-}
+/// for the same things above it, and then there are suggestions.
+const FIRST_CLOUD: &str = "click:100,401";
+const FAVORITES: &str = "click:60,425";
+const ALL_ALBUMS: &str = "click:60,447";
+const TRASH: &str = "click:60,491";
 
 impl Desk {
     pub fn with_clouds(name: &str, clouds: &[(&str, &pretend::Library, &[Picture])]) -> Self {
@@ -266,7 +260,7 @@ fn versions_in_two_clouds_are_one_photo_until_told_otherwise() {
     );
     desk.after("click:100,199 cmd-k");
     // Amazon Photos has a row above it now.
-    let second = on("click:100,445", "click:100,367");
+    let second = "click:100,445";
     desk.after(&format!("{second} cmd-k"));
     assert_eq!(desk.colors("cmd-1", PHOTOS), "red green blue");
 
@@ -432,7 +426,11 @@ fn all_photos_are_there_at_once_from_every_account() {
         ],
     );
     // Windows has no key for the first, as it isn't offered there.
-    let first = on("cmd-shift-a", CONNECT);
+    let first = if cfg!(windows) {
+        CONNECT
+    } else {
+        "cmd-shift-a"
+    };
     assert_eq!(
         desk.colors(&format!("{first} cmd-shift-g"), PHOTOS),
         "green"
@@ -481,7 +479,6 @@ fn the_console_tells_what_comes_from_the_cloud() {
     assert_eq!(photo(&picture, 800), "red");
 }
 
-#[cfg_attr(windows, ignore = "nobody asks whose photos they are")]
 #[test]
 fn hidden_photos_are_only_there_for_their_owner() {
     let desk = colorful("hidden");
@@ -506,7 +503,7 @@ fn hidden_photos_are_only_there_for_their_owner() {
         assert_eq!(desk.colors(&yes, PHOTOS), "grey", "{way}");
     }
     // It isn't asked again right away, but the next time.
-    let again = format!("{cloud} unlock:yes {open} unlock:no click:60,447 {open}");
+    let again = format!("{cloud} unlock:yes {open} unlock:no {ALL_ALBUMS} {open}");
     assert_eq!(desk.colors(&again, PHOTOS), "grey");
     assert_eq!(desk.colors(&no, PHOTOS), "red green blue");
     // Turning it off closes them at once.
@@ -559,7 +556,6 @@ fn a_photo_that_was_found_leads_to_its_album_and_library() {
     shows(&format!("{found} right i click:1218,724"), "green blue", 0);
 }
 
-#[cfg_attr(windows, ignore = "nobody asks whose photos they are")]
 #[test]
 fn hidden_photos_leave_the_tray() {
     let desk = colorful("tray-hidden");

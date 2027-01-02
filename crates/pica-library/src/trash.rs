@@ -9,7 +9,7 @@ use crate::{
     library::{Progress, Reach, Shared},
     marks::Flag,
     review::extra_copies,
-    system::{left_trash, number, rename_new, to_trash},
+    system::{TRASH, left_trash, number, rename_new, to_trash},
     view::covers,
     volumes,
 };
@@ -268,7 +268,7 @@ pub fn put(shared: &Shared, rejects: &Rejects) -> Vec<Trashed> {
     let mut trashed = Vec::new();
     let mut problems = Problems::default();
     let mut progress = Progress {
-        name: "the Trash".into(),
+        name: format!("the {TRASH}"),
         done: 0,
         total: rejects.files(),
         failed: 0,
@@ -300,7 +300,7 @@ pub fn put(shared: &Shared, rejects: &Rejects) -> Vec<Trashed> {
     if let Err(error) = forget(shared, files) {
         shared.report(&error);
     }
-    problems.report(shared, "moved to the Trash");
+    problems.report(shared, &format!("moved to the {TRASH}"));
     trashed
 }
 
@@ -346,7 +346,7 @@ fn move_back(file: &Trashed) -> Result<()> {
     let name = file.was.file_name().unwrap_or_default().display();
     ensure!(
         is_like(&file.now, file.stamp),
-        "{name} isn't in the Trash any more"
+        "{name} isn't in the {TRASH} any more"
     );
     if let Some(folder) = file.was.parent() {
         std::fs::create_dir_all(folder)?;
@@ -355,7 +355,7 @@ fn move_back(file: &Trashed) -> Result<()> {
         Err(error) if error.kind() == ErrorKind::AlreadyExists => {
             bail!("there's another {name} in its place now")
         }
-        moved => moved.with_context(|| format!("{name} can't leave the Trash"))?,
+        moved => moved.with_context(|| format!("{name} can't leave the {TRASH}"))?,
     }
     left_trash(&file.now);
     Ok(())

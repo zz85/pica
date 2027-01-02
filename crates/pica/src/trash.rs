@@ -8,7 +8,7 @@ use crate::{
     window::{Pica, SECONDARY},
 };
 use gpui::{AppContext as _, Context, Div, div, prelude::*, px, rgb};
-use pica_library::{Filter, Flag, Part, Rejects, Show, Trashed};
+use pica_library::{Filter, Flag, Part, Rejects, Show, TRASH, Trashed};
 
 /// What's shown while the question is asked.
 const REJECTED: Filter = Filter {
@@ -91,7 +91,7 @@ impl Pica {
                     return this.say(stays.unwrap_or_default(), cx);
                 }
                 let them = if moved == 1 { "it" } else { "them" };
-                let words = format!("{} moved to the Trash. ⌘Z puts {them} back", files(moved));
+                let words = format!("{} moved to the {TRASH}. ⌘Z puts {them} back", files(moved));
                 this.say(stays.map_or(words.clone(), |s| format!("{words}. {s}")), cx);
                 this.editing.history.push(Step::Trash(trashed));
             });
@@ -145,13 +145,13 @@ pub fn title(rejects: &Rejects) -> String {
             1 => "1 extra copy".into(),
             n => format!("{} extra copies", text::thousands(n)),
         };
-        return format!("Move {copies} to the Trash?");
+        return format!("Move {copies} to the {TRASH}?");
     }
     let photos = match rejects.photos {
         1 => "1 rejected photo".into(),
         n => format!("{} rejected photos", text::thousands(n)),
     };
-    format!("Move {photos} to the Trash?")
+    format!("Move {photos} to the {TRASH}?")
 }
 
 /// What the user should know before answering.

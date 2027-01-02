@@ -814,6 +814,10 @@ impl Drop for InTrash {
     fn drop(&mut self) {
         for file in &self.0 {
             let _ = fs::remove_file(&file.now);
+            let name = file.now.file_name().unwrap().to_str().unwrap();
+            if let Some(name) = name.strip_prefix("$R") {
+                let _ = fs::remove_file(file.now.with_file_name(format!("$I{name}")));
+            }
         }
     }
 }
@@ -842,7 +846,6 @@ fn numbers(rejects: &Rejects) -> [u32; 4] {
 }
 
 #[test]
-#[cfg_attr(windows, ignore = "there's no way back from the Trash yet")]
 fn rejected_photos_go_to_the_trash_and_come_back() {
     let temp = Temp::new("trash");
     let (trip, other) = (temp.folder("trip"), temp.folder("other"));
@@ -892,7 +895,12 @@ fn rejected_photos_go_to_the_trash_and_come_back() {
     assert!(!went.contains(&changed));
     for file in &trashed.0 {
         assert!(!file.was.exists() && file.now.exists());
-        assert!(file.now.to_str().unwrap().contains("Trash"));
+        let bin = if cfg!(windows) {
+            "$Recycle.Bin"
+        } else {
+            "Trash"
+        };
+        assert!(file.now.to_str().unwrap().contains(bin));
         assert!(!file.now.starts_with(&temp.0));
     }
     let names = |folder: &Path| -> Vec<String> {

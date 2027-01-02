@@ -2,10 +2,10 @@
 
 use super::Priority;
 use crate::volumes::{NAMELESS, Volume};
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail, ensure};
 use std::{
     ffi::OsString,
-    fs::{File, Metadata},
+    fs::{self, File, Metadata},
     io::{self, Error, ErrorKind},
     os::windows::{
         ffi::{OsStrExt as _, OsStringExt as _},
@@ -14,10 +14,26 @@ use std::{
     },
     path::{Path, PathBuf},
     ptr::null_mut,
+    sync::{Arc, OnceLock},
+};
+use windows::{
+    Win32::{
+        Foundation::E_ABORT,
+        System::Com::{
+            CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance,
+            CoInitializeEx, CoTaskMemFree, CoUninitialize,
+        },
+        UI::Shell::{
+            FOF_NO_UI, FOFX_EARLYFAILURE, FOFX_RECYCLEONDELETE, FileOperation, IFileOperation,
+            IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem,
+            SHCreateItemFromParsingName, SIGDN_FILESYSPATH, TSF_DELETE_RECYCLE_IF_POSSIBLE,
+        },
+    },
+    core::{HRESULT, HSTRING, PCWSTR, Ref, Result as Answer, implement},
 };
 use windows_sys::Win32::{
     Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM,
+        BY_HANDLE_FILE_INFORMATION, CopyFileW, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM,
         GetCompressedFileSizeW, GetDiskFreeSpaceExW, GetDriveTypeW, GetFileInformationByHandle,
         GetLogicalDrives, GetVolumeInformationW, INVALID_FILE_SIZE, MoveFileExW,
     },
@@ -204,15 +220,241 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-/// What goes to the Recycle Bin can't be brought back from here yet, and from some drives
-/// it would be gone for good.
-pub const HAS_TRASH: bool = false;
+pub const TRASH: &str = "Recycle Bin";
+pub const TO_TRASH: &str = "Move to Recycle Bin";
 
-pub fn to_trash(_: &Path) -> Result<PathBuf> {
-    bail!("there's no Trash here")
+/// Windows deletes what its Recycle Bin has no room for, or what's on a drive without one.
+/// It's asked not to, but the file also has a second name until it's surely in there.
+pub fn to_trash(path: &Path) -> Result<PathBuf> {
+    with_spare(path, spare(path)?, recycle)
 }
 
-pub fn left_trash(_: &Path) {}
+fn with_spare(
+    path: &Path,
+    spare: PathBuf,
+    recycle: impl FnOnce(&Path) -> Result<PathBuf>,
+) -> Result<PathBuf> {
+    let same = |one: &Path| {
+        let of = |path: &Path| {
+            let info = path.symlink_metadata().ok()?;
+            Some((info.is_file(), info.len(), info.last_write_time()))
+        };
+        of(one).is_some() && of(one) == of(&spare)
+    };
+    let moved = recycle(path);
+    let is_there = moved.as_ref().is_ok_and(|now| same(now));
+    if !is_there && !same(path) {
+        rename_new(&spare, path)?;
+        bail!("its drive has no Recycle Bin, or not enough room in it");
+    }
+    let _ = fs::remove_file(&spare);
+    ensure!(is_there || moved.is_err(), "it's still in its folder");
+    moved
+}
+
+/// Another name for a file, in the same folder, that isn't one of a photo. Drives of
+/// cameras have no such thing, so there it's a copy.
+fn spare(path: &Path) -> Result<PathBuf> {
+    for number in 1..100 {
+        let mut name = path.file_name().unwrap_or_default().to_owned();
+        name.push(format!(".pica-{number}"));
+        let other = path.with_file_name(name);
+        let made = fs::hard_link(path, &other).or_else(|error| match error.kind() {
+            ErrorKind::AlreadyExists => Err(error),
+            _ => copy_new(path, &other),
+        });
+        match made {
+            // What's left from another time may be all there is of a photo.
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            made => return Ok(made.map(|()| other)?),
+        }
+    }
+    bail!("there are too many files of Pica next to it")
+}
+
+/// Copies a file with its times, but never onto another one.
+fn copy_new(from: &Path, to: &Path) -> io::Result<()> {
+    let (source, target) = (text(from), text(to));
+    // SAFETY: both end in a zero.
+    match unsafe { CopyFileW(source.as_ptr(), target.as_ptr(), 1) } {
+        0 => Err(Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+
+/// Moves a file the way File Explorer does, and says where it is then.
+fn recycle(path: &Path) -> Result<PathBuf> {
+    let path = HSTRING::from(path);
+    // Only threads that say that they're of a certain kind may do this.
+    let work = move || {
+        // SAFETY: what's made in between is gone before it ends.
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()?;
+            let moved = recycle_here(&path);
+            CoUninitialize();
+            moved
+        }
+    };
+    let worker = std::thread::Builder::new().name("recycle bin".into());
+    let moved = worker.spawn(work)?.join();
+    moved.map_err(|_| anyhow!("Windows couldn't move it"))?
+}
+
+fn recycle_here(path: &HSTRING) -> Result<PathBuf> {
+    let now = Arc::new(OnceLock::new());
+    let witness: IFileOperationProgressSink = Witness { now: now.clone() }.into();
+    // SAFETY: the thread is of the right kind, and everything lives until the end.
+    let done = unsafe {
+        let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+        operation.SetOperationFlags(FOF_NO_UI | FOFX_RECYCLEONDELETE | FOFX_EARLYFAILURE)?;
+        let item: IShellItem = SHCreateItemFromParsingName(path, None)?;
+        operation.DeleteItem(&item, &witness)?;
+        operation.PerformOperations()
+    };
+    match now.get() {
+        Some(Some(now)) => Ok(PathBuf::from(now)),
+        Some(None) => bail!("its drive has no Recycle Bin"),
+        None => {
+            done?;
+            bail!("Windows didn't say where it is now")
+        }
+    }
+}
+
+/// Is told what Windows does, and may object.
+#[implement(IFileOperationProgressSink)]
+struct Witness {
+    /// Where the file is, or nothing if it may not go.
+    now: Arc<OnceLock<Option<OsString>>>,
+}
+
+impl IFileOperationProgressSink_Impl for Witness_Impl {
+    fn PreDeleteItem(&self, flags: u32, _: Ref<IShellItem>) -> Answer<()> {
+        // Otherwise it would be deleted.
+        match flags & TSF_DELETE_RECYCLE_IF_POSSIBLE.0 as u32 {
+            0 => {
+                let _ = self.now.set(None);
+                Err(E_ABORT.into())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn PostDeleteItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: HRESULT,
+        made: Ref<IShellItem>,
+    ) -> Answer<()> {
+        if let Some(made) = made.as_ref() {
+            // SAFETY: the text is copied before it's given back.
+            unsafe {
+                let name = made.GetDisplayName(SIGDN_FILESYSPATH)?;
+                let _ = self.now.set(Some(OsString::from_wide(name.as_wide())));
+                CoTaskMemFree(Some(name.as_ptr().cast()));
+            }
+        }
+        Ok(())
+    }
+
+    // None of these happen, or matter.
+    fn StartOperations(&self) -> Answer<()> {
+        Ok(())
+    }
+    fn FinishOperations(&self, _: HRESULT) -> Answer<()> {
+        Ok(())
+    }
+    fn PreRenameItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> Answer<()> {
+        Ok(())
+    }
+    fn PostRenameItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+        _: HRESULT,
+        _: Ref<IShellItem>,
+    ) -> Answer<()> {
+        Ok(())
+    }
+    fn PreMoveItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+    ) -> Answer<()> {
+        Ok(())
+    }
+    fn PostMoveItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+        _: HRESULT,
+        _: Ref<IShellItem>,
+    ) -> Answer<()> {
+        Ok(())
+    }
+    fn PreCopyItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+    ) -> Answer<()> {
+        Ok(())
+    }
+    fn PostCopyItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+        _: HRESULT,
+        _: Ref<IShellItem>,
+    ) -> Answer<()> {
+        Ok(())
+    }
+    fn PreNewItem(&self, _: u32, _: Ref<IShellItem>, _: &PCWSTR) -> Answer<()> {
+        Ok(())
+    }
+    fn PostNewItem(
+        &self,
+        _: u32,
+        _: Ref<IShellItem>,
+        _: &PCWSTR,
+        _: &PCWSTR,
+        _: u32,
+        _: HRESULT,
+        _: Ref<IShellItem>,
+    ) -> Answer<()> {
+        Ok(())
+    }
+    fn UpdateProgress(&self, _: u32, _: u32) -> Answer<()> {
+        Ok(())
+    }
+    fn ResetTimer(&self) -> Answer<()> {
+        Ok(())
+    }
+    fn PauseTimer(&self) -> Answer<()> {
+        Ok(())
+    }
+    fn ResumeTimer(&self) -> Answer<()> {
+        Ok(())
+    }
+}
+
+/// Next to `$RABC.jpg` is `$IABC.jpg`, which says where it was. It would be about nothing
+/// now.
+pub fn left_trash(was: &Path) {
+    let name = was.file_name().and_then(|name| name.to_str());
+    if let Some(rest) = name.and_then(|name| name.strip_prefix("$R")) {
+        let _ = fs::remove_file(was.with_file_name(format!("$I{rest}")));
+    }
+}
 
 /// The Task Manager says something similar.
 pub fn memory() -> u64 {
@@ -299,5 +541,71 @@ mod tests {
         assert_eq!(std::fs::read(&two).unwrap(), b"two");
         let full = resolve(&one).unwrap();
         assert!(!full.to_str().unwrap().starts_with(r"\\?\"), "{full:?}");
+    }
+    fn names(folder: &Path) -> Vec<String> {
+        let all = fs::read_dir(folder).unwrap();
+        let mut all: Vec<_> = all
+            .map(|file| file.unwrap().file_name().into_string().unwrap())
+            .collect();
+        all.sort();
+        all
+    }
+
+    #[test]
+    fn a_file_goes_to_the_recycle_bin_and_comes_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = resolve(folder.path()).unwrap().join("Sea & sky.jpg");
+        fs::write(&path, "sea").unwrap();
+        let before = number(&File::open(&path).unwrap()).unwrap();
+        let now = to_trash(&path).unwrap();
+        assert!(names(folder.path()).is_empty());
+        let (name, bin) = (now.file_name().unwrap(), now.parent().unwrap());
+        assert!(now.to_str().unwrap().contains("$Recycle.Bin"), "{now:?}");
+        assert_eq!(fs::read(&now).unwrap(), b"sea");
+        assert_eq!(number(&File::open(&now).unwrap()).unwrap(), before);
+        let note = bin.join(name.to_str().unwrap().replacen("$R", "$I", 1));
+        assert!(note.exists(), "{:?}", names(bin));
+
+        rename_new(&now, &path).unwrap();
+        left_trash(&now);
+        assert!(!note.exists());
+        assert_eq!(fs::read(&path).unwrap(), b"sea");
+        assert!(to_trash(&folder.path().join("nothing.jpg")).is_err());
+        assert_eq!(names(folder.path()), ["Sea & sky.jpg"]);
+    }
+
+    #[test]
+    fn what_windows_deletes_is_still_there() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("a.jpg");
+        fs::write(&path, "one").unwrap();
+        let of = |path: &Path| path.metadata().unwrap().last_write_time();
+        let time = of(&path);
+        // What's left from another time stays as it is.
+        fs::write(folder.path().join("a.jpg.pica-1"), "old").unwrap();
+        let copy = || {
+            let other = folder.path().join("copy");
+            copy_new(&path, &other).unwrap();
+            other
+        };
+        let delete = |path: &Path| -> Result<PathBuf> {
+            fs::remove_file(path)?;
+            Ok(folder.path().join("nowhere"))
+        };
+        for spare in [spare(&path).unwrap(), copy()] {
+            assert!(with_spare(&path, spare, delete).is_err());
+            assert_eq!((fs::read(&path).unwrap(), of(&path)), (b"one".into(), time));
+            assert_eq!(names(folder.path()), ["a.jpg", "a.jpg.pica-1"]);
+        }
+        // It may also do nothing at all.
+        for spare in [spare(&path).unwrap(), copy()] {
+            assert!(with_spare(&path, spare, |_| bail!("no")).is_err());
+            assert_eq!(names(folder.path()), ["a.jpg", "a.jpg.pica-1"]);
+        }
+        assert!(copy_new(&path, &folder.path().join("a.jpg.pica-1")).is_err());
+        assert_eq!(
+            fs::read(folder.path().join("a.jpg.pica-1")).unwrap(),
+            b"old"
+        );
     }
 }

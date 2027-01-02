@@ -2,9 +2,7 @@
 
 use crate::{lock, system, upscale, views::Arrangement, window::*};
 use gpui::{Action, KeyBinding, Menu, MenuItem};
-use pica_library::{
-    Auto, Flag, HAS_AMAZON, HAS_CLOUDS, HAS_TRASH, HAS_UPDATES, HAS_VIDEOS, Upscaler,
-};
+use pica_library::{Auto, Flag, HAS_AMAZON, HAS_CLOUDS, HAS_UPDATES, HAS_VIDEOS, TRASH, Upscaler};
 
 /// Keys work in the places named last: the grid, an open photo, or anywhere
 /// that nothing is being typed or asked.
@@ -339,7 +337,6 @@ fn is_here(action: &dyn Action) -> bool {
     ];
     (HAS_VIDEOS || !is(&needs_videos))
         && (HAS_CLOUDS || !is(&needs_clouds))
-        && (HAS_TRASH || !is(&[&TrashRejected]))
         && (HAS_UPDATES || !is(&[&CheckForUpdates]))
         && (HAS_AMAZON || !is(&[&ConnectAmazon, &ShareLink, &StopSharing]))
         // Nobody should hide what they couldn't find again.
@@ -415,7 +412,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("★★★★", Stars(4)),
                 MenuItem::action("★★★★★", Stars(5)),
             ])),
-            MenuItem::action("Move Rejected to Trash…", TrashRejected),
+            MenuItem::action(format!("Move Rejected to {TRASH}…"), TrashRejected),
             MenuItem::submenu(Menu::new("Suggestions").items([
                 MenuItem::action("Pick All That's Suggested", AutoPick),
                 MenuItem::action("Reject What's Suggested in This Group", CleanUp),

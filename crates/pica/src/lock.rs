@@ -1,17 +1,20 @@
 //! Hidden photos stay out of sight. They're only mentioned if the user wants that,
-//! and only shown once macOS says that it's them: with Touch ID, a watch or the
-//! password of the Mac. Pica has no password of its own, and learns none.
+//! and only shown once the system says that it's them: with Touch ID, a watch or the
+//! password of the Mac, or with Windows Hello. Pica has no password of its own, and learns
+//! none.
 
 use crate::{settings::Setting, window::Pica};
 use gpui::{Context, Task};
 use pica_library::{EVERYTHING, Part};
 use std::time::{Duration, Instant};
 
-/// Whether there's anybody to ask. Nothing hidden is mentioned without that.
-pub const ASKS: bool = cfg!(target_os = "macos");
+/// Whether there's anybody to ask, and what settings say about that. Nothing hidden is
+/// mentioned without it.
+pub use system::{ASKS, BEHIND};
+
 /// They're locked again when nobody has looked at them for this long.
 const AWAY: Duration = Duration::from_secs(60);
-/// The same if they're on screen, but nobody touches the Mac.
+/// The same if they're on screen, but nobody touches the computer.
 const IDLE: Duration = Duration::from_secs(180);
 const CHECK: Duration = Duration::from_secs(5);
 
@@ -35,7 +38,7 @@ impl Lock {
     }
 
     /// Whether it's time to lock them again. `idle` is how long nobody has touched
-    /// the Mac.
+    /// the computer.
     fn is_over(&mut self, on_screen: bool, playing: bool, idle: Duration) -> bool {
         let Some(seen) = &mut self.open else {
             return true;
@@ -123,7 +126,8 @@ use pretend as who;
 use system as who;
 
 #[cfg_attr(target_os = "macos", path = "lock/mac.rs")]
-#[cfg_attr(not(target_os = "macos"), path = "lock/other.rs")]
+#[cfg_attr(target_os = "linux", path = "lock/linux.rs")]
+#[cfg_attr(windows, path = "lock/windows.rs")]
 #[cfg_attr(feature = "shot", allow(dead_code))]
 mod system;
 

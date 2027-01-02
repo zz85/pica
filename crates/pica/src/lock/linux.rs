@@ -5,6 +5,9 @@ use std::{
     time::Duration,
 };
 
+pub const ASKS: bool = false;
+pub const BEHIND: &str = "";
+
 pub fn ask(_: &str) -> Ready<Result<bool, String>> {
     ready(Err("Hidden photos can't be shown here yet".into()))
 }

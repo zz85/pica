@@ -37,7 +37,7 @@ Priorities, in order: browsing and culling, then filters and curves, then AI and
 - Say what could go: extra copies, duplicates in another size, the weaker of similar shots, blurry photos, screenshots. It suggests; you decide, and what you keep never comes up again
 - Show only what Pica would pick or reject, in any view, and say it on the photo itself. One click agrees
 - Suggest albums: trips, special days, the best of each year, already narrowed down. Own albums need no cloud
-- Rejecting only marks a photo. A separate command moves the rejects to the Trash, after asking
+- Rejecting only marks a photo. A separate command moves the rejects to the Trash, or Windows' Recycle Bin, after asking
 - Move files between folders; survive files moved outside the app
 
 **Find**
