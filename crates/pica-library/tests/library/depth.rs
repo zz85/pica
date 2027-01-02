@@ -100,7 +100,8 @@ fn what_is_not_in_focus_is_blurred_everywhere_but_in_the_original() {
         ready.then_some(())
     });
     let scene = library.sounder()(photo).unwrap().unwrap();
-    assert!(scene.subject > 0.7, "{}", scene.subject);
+    let places = [(0.1, 0.5), (0.3, 0.5), (0.5, 0.5), (0.65, 0.6)].map(|at| scene.depth.at(at));
+    assert!(scene.subject > 0.7, "{} {places:?}", scene.subject);
     assert!(scene.depth.at((0.1, 0.5)) < 0.3);
 
     // In the grid, in what's shown of it, and in files for others.

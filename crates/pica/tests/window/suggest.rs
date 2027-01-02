@@ -195,14 +195,15 @@ fn everything_is_looked_at_once_the_user_asks() {
             let photos = &photos;
             scope.spawn(move || {
                 for photo in (part..MANY).step_by(6) {
-                    // Two shots of the same thing are the newest.
+                    // Two shots of the same thing are the oldest, and never on screen: what is
+                    // may be looked at without a question.
                     let (hour, minute) = (photo / 60, photo % 60);
                     let (day, second, kind, across) = match photo {
-                        0 => (2, 0, 9000, 0),
-                        1 => (2, 4, 9000, 9),
-                        _ => (1, 0, photo, 0),
+                        0 => (1, 0, 9000, 0),
+                        1 => (1, 4, 9000, 9),
+                        _ => (2, 0, photo, 0),
                     };
-                    let minute = if day == 2 { 0 } else { minute };
+                    let minute = if day == 1 { 0 } else { minute };
                     let name = format!("2026-04-0{day}_{hour:02}-{minute:02}-0{second}_000.jpg");
                     scene(&photos.join(name), [230, 160, 120], kind, across);
                 }

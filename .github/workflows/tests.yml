@@ -83,6 +83,18 @@ jobs:
             --bins --test window -- --test-threads 2 > window.txt 2>&1 || failed=1
           python3 .github/trial/said.py window window.txt
           exit $failed
+      - name: "Picture: failed test 1"
+        if: ${{ failure() }}
+        run: .github/trial/failed.sh 1
+      - name: "Picture: failed test 2"
+        if: ${{ failure() }}
+        run: .github/trial/failed.sh 2
+      - name: "Picture: failed test 3"
+        if: ${{ failure() }}
+        run: .github/trial/failed.sh 3
+      - name: "Picture: failed test 4"
+        if: ${{ failure() }}
+        run: .github/trial/failed.sh 4
       - name: Tests
         if: ${{ !cancelled() }}
         run: |

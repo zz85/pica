@@ -37,10 +37,10 @@ use crate::{
 };
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{
-    Action, AnyElement, Context, ExternalPaths, FocusHandle, FontWeight, KeyDownEvent, KeyUpEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, PathPromptOptions, PinchEvent, PromptLevel,
-    ScrollEvent, SharedString, Task, TouchPhase, Window, actions, canvas, div, prelude::*, px, rgb,
-    rgba,
+    Action, AnyElement, Context, EntityId, ExternalPaths, FocusHandle, FontWeight, KeyDownEvent,
+    KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, PathPromptOptions, PinchEvent,
+    PromptLevel, ScrollEvent, SharedString, Task, TouchPhase, Window, actions, canvas, div,
+    prelude::*, px, rgb, rgba,
 };
 use pica_edit::{Curve, auto::Fix};
 use pica_grid::{Style, Touch};
@@ -1204,6 +1204,15 @@ pub fn overlay() -> gpui::Div {
         .bg(rgba(0x1a1a1add))
 }
 
+/// Has another frame follow this one.
+fn go_on(window: &Window, pica: EntityId) {
+    #[cfg(feature = "shot")]
+    if crate::shot::go_on(pica) {
+        return;
+    }
+    window.on_next_frame(move |_, cx| cx.notify(pica));
+}
+
 impl Render for Pica {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.measuring {
@@ -1232,7 +1241,7 @@ impl Render for Pica {
             stage.grid.camera.set_covered(covered.into());
             let moving = stage.tick(room, window.scale_factor());
             if moving {
-                window.request_animation_frame();
+                go_on(window, cx.entity_id());
             }
             let panel = stage.panel.is_on();
             (
@@ -1259,7 +1268,7 @@ impl Render for Pica {
             move |_, _, window, _| {
                 let mut stage = stage.borrow_mut();
                 if stage.draw() {
-                    window.on_next_frame(move |_, cx| cx.notify(entity));
+                    go_on(window, entity);
                 }
                 if let Some(photos) = stage.grid.take_unsharp() {
                     library.sharpen(photos);

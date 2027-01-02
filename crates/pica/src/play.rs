@@ -130,6 +130,13 @@ impl Pica {
             .is_some_and(|s| s.phase < Phase::Leaving)
     }
 
+    /// How many seconds a slideshow has been there, as it sees it.
+    #[cfg(feature = "shot")]
+    pub fn show_clock(&self) -> Option<f64> {
+        let stage = self.stage.borrow();
+        stage.show.as_ref().map(|show| show.clock)
+    }
+
     /// Whether a slideshow plays, and isn't paused.
     #[cfg(feature = "shot")]
     pub fn is_show_moving(&self) -> bool {

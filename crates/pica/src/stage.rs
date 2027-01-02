@@ -276,13 +276,17 @@ impl Stage {
 
     /// Starts a slideshow, once it's dark.
     pub fn play(&mut self, show: Slides) {
-        let (developer, first) = (self.developer.clone(), show.choice().effect);
+        let (developer, first) = (self.developer.clone(), show.choice());
         // So that none of its changes waits for a shader, nor one that's chosen later.
         std::thread::spawn(move || {
             priority::loading();
             let all = Effect::Surprise.mixes();
-            let mixes = first.mixes().into_iter().chain(all);
-            mixes.for_each(|mix| developer.warm(mix));
+            let warm = |mix| developer.warm(mix);
+            first.effect.mixes().into_iter().for_each(warm);
+            if first.is_deep() {
+                developer.warm_reliefs();
+            }
+            all.into_iter().for_each(warm);
             developer.warm_reliefs();
         });
         self.watch.leave();

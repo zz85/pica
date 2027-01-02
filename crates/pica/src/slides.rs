@@ -229,7 +229,7 @@ pub struct Choice {
 }
 
 impl Choice {
-    fn is_deep(self) -> bool {
+    pub fn is_deep(self) -> bool {
         self.deep && self.effect.can_be_deep()
     }
 }
@@ -653,6 +653,9 @@ pub struct Slides {
     pace: Glide,
     pub controls: Glide,
     idle: f64,
+    /// All seconds that it was there.
+    #[cfg(feature = "shot")]
+    pub clock: f64,
     /// The mouse is on them.
     pub held: bool,
     /// What's on screen, the latest last.
@@ -731,6 +734,8 @@ impl Slides {
             pace: on(0.4),
             controls: Glide::new(0.2),
             idle: 0.0,
+            #[cfg(feature = "shot")]
+            clock: 0.0,
             held: false,
             scene: Vec::new(),
             row: Vec::new(),
@@ -1688,6 +1693,10 @@ impl Slides {
             _ => {}
         }
         self.idle += seconds;
+        #[cfg(feature = "shot")]
+        {
+            self.clock += seconds;
+        }
         if self.idle >= IDLE && !self.held {
             self.controls.go(false);
         }

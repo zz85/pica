@@ -1015,6 +1015,7 @@ pub(crate) fn send_tables(queue: &wgpu::Queue, to: &wgpu::Texture, recipe: &Reci
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gpu::SHARED;
 
     #[test]
     fn shader_parses() {
@@ -1026,8 +1027,7 @@ mod tests {
 
     #[test]
     fn what_a_photo_does_not_need_changes_nothing() {
-        let gpu = Gpu::new().unwrap();
-        let developer = Developer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let developer = Developer::new(&SHARED, wgpu::TextureFormat::Rgba8UnormSrgb);
         developer.warm_up();
         let photo = Pixels::from_fn(60, 40, |x, y| [(x * 4) as u8, (y * 6) as u8, 90]);
         let original = developer.load(&photo).unwrap();

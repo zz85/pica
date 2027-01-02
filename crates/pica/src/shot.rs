@@ -6,9 +6,10 @@
 use crate::{WINDOW, watch::BUDGET, webpage::look, window::Pica};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{
-    App, AppContext as _, AsyncWindowContext, Bounds, Canvas, Context, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, PlatformInput, Point, ScrollDelta,
-    ScrollEvent, SharedString, Styled as _, TouchPhase, Window, canvas, point, px, size,
+    App, AppContext as _, AsyncWindowContext, Bounds, Canvas, Context, EntityId, Keystroke,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, PlatformInput, Point,
+    ScrollDelta, ScrollEvent, SharedString, Styled as _, TouchPhase, Window, canvas, point, px,
+    size,
 };
 use image::{Pixel as _, RgbaImage, imageops};
 use pica_cloud::pretend::Pretend;
@@ -28,8 +29,13 @@ mod system;
 
 use system::Mouse;
 
-/// What takes longer than this many seconds isn't waited for.
-const LONGEST: f64 = 90.0;
+/// What takes longer than this many seconds isn't waited for. Elsewhere, there may be no
+/// graphics card, and then it takes minutes to make a video.
+const LONGEST: f64 = if cfg!(target_os = "macos") {
+    90.0
+} else {
+    300.0
+};
 /// Frames without a change after a step, and before a picture is taken.
 const BREATH: u32 = 12;
 const CALM: u32 = 36;
@@ -124,6 +130,9 @@ thread_local! {
     static SPOTS: RefCell<HashMap<SharedString, Bounds<Pixels>>> = RefCell::default();
     static LENDS: Cell<bool> = const { Cell::new(false) };
     static COPIED: Cell<Option<&'static str>> = const { Cell::new(None) };
+    /// Whether the app works by itself, and what has to be drawn in the next frame then.
+    static DRAWS: Cell<bool> = const { Cell::new(false) };
+    static NEXT: Cell<Option<EntityId>> = const { Cell::new(None) };
     static FOLDER: Cell<Option<&'static str>> = const { Cell::new(None) };
 }
 
@@ -265,10 +274,51 @@ enum Deed {
     LetGo,
 }
 
+/// Something moves, so there has to be another frame. Returns false if the window has to take
+/// care of that. A window on a screen would also draw frames of its own, and everything
+/// would take twice as long.
+pub fn go_on(pica: EntityId) -> bool {
+    NEXT.set(Some(pica));
+    DRAWS.get()
+}
+
 /// Draws a frame, whether the window is on a screen or not.
 fn frame(window: &mut Window, cx: &mut App) {
     window.simulate_next_frame(cx);
+    if let Some(pica) = NEXT.take() {
+        cx.notify(pica);
+    }
     window.draw(cx).clear(cx);
+}
+
+/// How many seconds have gone by. A slideshow doesn't jump where a frame takes long, so as
+/// long as there's one, its own time counts.
+struct Clock {
+    last: Cell<Instant>,
+    show: Cell<Option<f64>>,
+    all: Cell<f64>,
+}
+
+impl Clock {
+    fn new() -> Self {
+        Self {
+            last: Cell::new(Instant::now()),
+            show: Cell::default(),
+            all: Cell::default(),
+        }
+    }
+
+    /// Has to be asked after every frame. Returns how long that took, and all seconds.
+    fn look(&self, pica: &Pica) -> (f64, f64) {
+        let frame = self.last.replace(Instant::now()).elapsed().as_secs_f64();
+        let now = pica.show_clock();
+        let passed = match (self.show.replace(now), now) {
+            (Some(before), Some(now)) => now - before,
+            _ => frame,
+        };
+        self.all.set(self.all.get() + passed);
+        (frame, self.all.get())
+    }
 }
 
 impl Shot {
@@ -341,6 +391,7 @@ impl Shot {
             return;
         }
         COPIED.set(Some(""));
+        DRAWS.set(true);
         system::hide(window);
         // It may have been made to fit the screen, and pictures have to be the same
         // on every one.
@@ -407,26 +458,9 @@ impl Shot {
                 // Quits when it's done.
                 return pass(cx, &|_| false).await;
             };
-            // A slideshow goes on for no more than 0.1 seconds with a frame, even if that
-            // took longer. It gets all of the seconds.
-            let clock = || {
-                let (last, all) = (Cell::new(Instant::now()), Cell::new(0.0));
-                move || {
-                    let frame = last.replace(Instant::now()).elapsed().as_secs_f64();
-                    all.set(all.get() + frame.min(0.1));
-                    (frame, all.get())
-                }
-            };
             let wait = async |cx: &mut AsyncWindowContext, seconds: f64| {
-                let (started, clock) = (Instant::now(), clock());
-                pass(cx, &|pica| {
-                    let (_, played) = clock();
-                    match pica.is_show_moving() {
-                        true => played >= seconds,
-                        false => started.elapsed().as_secs_f64() >= seconds,
-                    }
-                })
-                .await;
+                let clock = Clock::new();
+                pass(cx, &|pica| clock.look(pica).1 >= seconds).await;
             };
             // Until nothing has changed for so many frames. A slideshow that plays
             // never comes to rest, so that gets as many seconds as `moving`.
@@ -434,14 +468,14 @@ impl Shot {
                 let started = Instant::now();
                 still.set((0, 0.0));
                 changes.set(0);
-                let clock = clock();
+                let clock = Clock::new();
                 // How many frames it was busy with each thing.
                 let why = RefCell::new(BTreeMap::<&str, u32>::new());
                 let passed = Cell::new(0);
                 pass(cx, &|pica| {
                     passed.set(passed.get() + 1);
                     let took = started.elapsed().as_secs_f64();
-                    let (frame, played) = clock();
+                    let (frame, played) = clock.look(pica);
                     // Someone who goes on doesn't wait for what a service has to say,
                     // or for a video.
                     let slow = pica.browsing.is_asking()

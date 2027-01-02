@@ -857,6 +857,11 @@ mod tests {
                         assert!(found.iter().all(|&v| v > 10), "{x}, {y}: {found:?}");
                         continue;
                     }
+                    if globe.kind == Kind::Map && here[1].abs() > 0.9994 {
+                        // A pole is in this pixel, and so are all colors around it.
+                        assert!(found.iter().any(|&v| v > 60), "{x}, {y}: {found:?}");
+                        continue;
+                    }
                     // A graphics card, or what stands in for one, may be off by a bit of
                     // a pixel, which is a lot next to a pole.
                     let near = [(0.0, 0.0), (0.4, 0.0), (-0.4, 0.0), (0.0, 0.4), (0.0, -0.4)];
