@@ -78,8 +78,6 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 #[cfg(windows)]
 pub use own::tool;
 
-/// Whether videos and music can be played and written.
-pub const HAS_VIDEOS: bool = cfg!(any(target_os = "macos", windows));
 /// Whether the system itself finds faces, and says how good photos are. Elsewhere, Pica's
 /// own models do, once the user has got them.
 pub const HAS_VISION: bool = cfg!(target_os = "macos");

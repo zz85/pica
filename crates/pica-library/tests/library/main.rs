@@ -17,7 +17,6 @@ mod suggest;
 mod takeout;
 mod update;
 mod upscale;
-#[cfg(any(target_os = "macos", windows))]
 mod videos;
 mod yearly;
 

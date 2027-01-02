@@ -103,6 +103,11 @@ $missing"
     echo "To see HEIC and AVIF photos, install libheif with its decoders. On Ubuntu and Debian:"
     echo "  sudo apt install libheif1 libheif-plugin-libde265 libheif-plugin-aomdec"
   fi
+  if ! ldconfig -p 2>/dev/null | grep -q "libgstapp-1\.0\.so\.0"; then
+    echo "For videos and music, install GStreamer with its plugins. On Ubuntu and Debian:"
+    echo "  sudo apt install gstreamer1.0-plugins-base gstreamer1.0-plugins-good \\"
+    echo "    gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav"
+  fi
 }
 
 # All of it is read before any of it runs, even if the connection breaks.

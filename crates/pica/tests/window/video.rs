@@ -301,8 +301,8 @@ fn a_saved_slideshow_has_its_videos_and_their_sound() {
     assert!(loud(1) < 0.02 && loud(4) > 0.4, "{} {}", loud(1), loud(4));
 }
 
-/// That's how it is for most videos of iPhones while Windows has no extension for them.
-#[cfg(windows)]
+/// That's how it is for most videos of iPhones while Windows has no extension for them, or Linux no plugin.
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_video_in_an_unknown_format_opens_in_another_app() {
     let desk = Desk::with_video("unknown");

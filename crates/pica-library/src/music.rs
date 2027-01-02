@@ -2,7 +2,7 @@
 //! again. They are played, or written into a video.
 
 #[cfg_attr(target_os = "macos", path = "music/mac.rs")]
-#[cfg_attr(windows, path = "music/windows.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "music/other.rs")]
 mod own;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -55,7 +55,7 @@ impl Tape {
     }
 
     /// Forgets what it has, as the song went to another moment.
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     pub(crate) fn begins_at(&mut self, from: f64) {
         self.from = Some(from);
         (self.used, _) = (0, self.rest.clear());

@@ -20,7 +20,7 @@ use gpui::{
     MouseMoveEvent, Pixels, Point, Task, div, prelude::*, px, relative, rgb, rgba,
 };
 use pica_library::{
-    HAS_VIDEOS, Journey, Original,
+    Journey, Original,
     clips::{Clip, Playing},
     media::Unknown,
 };
@@ -46,13 +46,12 @@ pub const LONGEST: u32 = 2560;
 /// How far a press of a key goes, in seconds.
 pub const SKIP: f64 = 5.0;
 
-/// Whether videos play in Pica itself.
+/// Whether videos play in Pica itself. Only tests say no.
 pub fn plays_here() -> bool {
     #[cfg(feature = "shot")]
-    if crate::shot::lends_videos() {
-        return false;
-    }
-    HAS_VIDEOS
+    return !crate::shot::lends_videos();
+    #[cfg(not(feature = "shot"))]
+    true
 }
 
 /// Opens a video in the system's own player.
@@ -249,9 +248,7 @@ impl Pica {
 
     /// Finds out whether the photo that's open is a Live Photo, once somebody stays with it.
     pub fn look_closer(&mut self, cx: &mut Context<Self>) {
-        let open = self
-            .current()
-            .filter(|_| HAS_VIDEOS && self.video().is_none());
+        let open = self.current().filter(|_| self.video().is_none());
         if self.projector.looked.map(|looked| looked.0) == open {
             return;
         }

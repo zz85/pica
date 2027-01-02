@@ -342,7 +342,7 @@ fn videos_in_the_cloud_are_fetched_to_be_watched() {
 }
 
 /// On a Mac, such a video isn't listed, as there's next to nothing that macOS doesn't know.
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 #[test]
 fn a_video_in_an_unknown_format_is_listed() {
     let temp = Temp::new("unknown");

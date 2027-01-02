@@ -1,6 +1,6 @@
-//! Windows reads videos back.
+//! The same decoder that Pica has reads videos back.
 
-use crate::{foundation::Film, movie::Movie};
+use crate::{decoder::Film, movie::Movie};
 use anyhow::{Result, ensure};
 use pica_edit::Pixels;
 use std::path::Path;

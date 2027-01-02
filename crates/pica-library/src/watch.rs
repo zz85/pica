@@ -2,7 +2,7 @@
 //! cameras make, to see whether that's understood.
 
 #[cfg_attr(target_os = "macos", path = "watch/mac.rs")]
-#[cfg_attr(windows, path = "watch/windows.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "watch/other.rs")]
 mod own;
 
 use crate::{

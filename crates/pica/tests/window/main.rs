@@ -6,25 +6,21 @@
 mod albums;
 mod around;
 mod blur;
-#[cfg(any(target_os = "macos", windows))]
 mod clouds;
 mod collage;
 mod export;
 mod faces;
 mod homes;
 mod map;
-#[cfg(any(target_os = "macos", windows))]
 mod movie;
 mod play;
 mod sight;
-#[cfg(any(target_os = "macos", windows))]
 mod sign_in;
 mod suggest;
 mod timeline;
 mod tray;
 mod update;
 mod upscale;
-#[cfg(any(target_os = "macos", windows))]
 mod video;
 mod yearly;
 
@@ -872,7 +868,6 @@ fn is_yellow([r, g, b]: [u8; 3]) -> bool {
 }
 
 /// Whether any file in there has this in it.
-#[cfg(any(target_os = "macos", windows))]
 fn holds(folder: &Path, secret: &str) -> bool {
     let entries = fs::read_dir(folder).into_iter().flatten();
     entries.flatten().any(|entry| {

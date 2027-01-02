@@ -3,6 +3,7 @@
 //! it.
 
 use crate::{
+    frames::Format,
     media::Unknown,
     movie::Movie,
     music::{SAMPLES, Tape, named},
@@ -339,18 +340,6 @@ fn number(kind: &IMFMediaType, name: &GUID) -> Option<u32> {
     unsafe { kind.GetUINT32(name) }.ok()
 }
 
-/// What the pictures of a video are like once they're decoded.
-struct Format {
-    stored: (u32, u32),
-    /// Left, top, width and height.
-    seen: [u32; 4],
-    row: Option<usize>,
-    deep: bool,
-    colors: Colors,
-    /// How wide each of its pixels is, for one that's as high.
-    wide: f64,
-}
-
 impl Format {
     fn new(kind: &IMFMediaType, says: Option<Colors>) -> Result<Self> {
         let stored = pair(kind, &MF_MT_FRAME_SIZE).context("its pictures have no size")?;
@@ -452,33 +441,6 @@ impl Format {
             copied
         }
     }
-
-    /// How many bytes one line needs.
-    fn least(&self) -> usize {
-        self.stored.0.next_multiple_of(2) as usize * if self.deep { 2 } else { 1 }
-    }
-
-    /// `lines` is how many of them there are in the first plane, if that's known.
-    fn copy(&self, all: &[u8], row: usize, lines: Option<usize>, turns: u8) -> Result<Surface> {
-        let (needed, height) = (self.least(), self.stored.1 as usize);
-        ensure!(row >= needed, "its pictures are stored in some other way");
-        let colors = lines.unwrap_or((all.len() / row * 2 / 3).max(height));
-        let half = height.div_ceil(2);
-        let mut bytes = Vec::with_capacity(needed * (height + half));
-        for line in (0..height).chain(colors..colors + half) {
-            let line = all.get(line * row..line * row + needed);
-            bytes.extend_from_slice(line.context("a picture is too short")?);
-        }
-        Ok(Surface {
-            bytes,
-            row: needed,
-            stored: self.stored,
-            seen: self.seen,
-            deep: self.deep,
-            turns,
-            colors: self.colors,
-        })
-    }
 }
 
 /// How many lines there are for a picture on the graphics card, which can be more than it
@@ -542,8 +504,6 @@ impl Film {
             Some(_) if error.is::<Nothing>() => Unknown(NO_WORDS.into()).into(),
             _ => error,
         })?;
-        let [_, _, width, height] = format.seen;
-        let width = (width as f64 * format.wide).round() as u32;
         let source = MF_SOURCE_READER_MEDIASOURCE.0 as u32;
         // SAFETY: only reads what's known about it.
         let (length, has_sound) = unsafe {
@@ -558,16 +518,13 @@ impl Film {
         };
         Ok(Self {
             path: path.to_owned(),
+            size: format.size(movie.turns),
             reader,
             help,
             format,
             colors: movie.colors,
             deep: movie.deep,
             turns: movie.turns,
-            size: match movie.turns % 2 {
-                0 => (width, height),
-                _ => (height, width),
-            },
             seconds: length.map(|length| length as f64 / PARTS),
             has_sound,
             from: 0.0,

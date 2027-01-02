@@ -76,7 +76,7 @@ Priorities, in order: browsing and culling, then filters and curves, then AI and
 - Notice a newer version, if the user wants that, and replace itself after they say so. Nothing about them or their photos is sent for it
 
 **Linux and Windows**
-- The same app, for browsing, culling and editing JPEG and HEIC. Google Photos and iCloud, too, and videos on Windows. What isn't there yet isn't offered, and is in [PARITY.md](PARITY.md)
+- The same app, for browsing, culling and editing JPEG and HEIC. Google Photos and iCloud, too, and videos. What isn't there yet isn't offered, and is in [PARITY.md](PARITY.md)
 - The Mac app doesn't change or get slower for it
 
 ## Targets

@@ -2,6 +2,7 @@
 
 #[cfg_attr(target_os = "macos", path = "video/mac.rs")]
 #[cfg_attr(windows, path = "video/windows.rs")]
+#[cfg_attr(target_os = "linux", path = "video/linux.rs")]
 mod own;
 
 use crate::{
@@ -23,6 +24,7 @@ use std::{
 /// Pictures in a second.
 pub const RATE: u32 = 60;
 /// Up to this many pixels, a video plays on anything there is.
+#[cfg(not(target_os = "linux"))]
 const ANYWHERE: u32 = 1920 * 1080;
 /// Bits for a second of music.
 const SOUND_QUALITY: u32 = 192_000;

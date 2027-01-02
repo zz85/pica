@@ -39,7 +39,8 @@ jobs:
             libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev \
             libheif1 libheif-plugin-libde265 libheif-plugin-aomdec libheif-plugin-x265 \
             mesa-vulkan-drivers xvfb xdotool weston python3-pil fonts-dejavu-core \
-            libwebkit2gtk-4.1-0 dbus gnome-keyring
+            libwebkit2gtk-4.1-0 dbus gnome-keyring pulseaudio \
+            gstreamer1.0-plugins-{base,good,bad,ugly} gstreamer1.0-libav gstreamer1.0-pulseaudio
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -57,6 +58,11 @@ jobs:
           # Out of the way, or a window below another one gets it once that closes.
           for _ in {1..20}; do DISPLAY=:9 xdotool mousemove 1599 999 && break; sleep 0.5; done
           DISPLAY=:9 xdotool getmouselocation
+      - name: Speakers that nobody hears
+        if: ${{ !cancelled() }}
+        run: |
+          pulseaudio --start --exit-idle-time=-1 --load="module-null-sink sink_name=nobody"
+          pactl info | grep -i "sink\|server name"
       - name: "Picture: photo"
         if: ${{ !cancelled() }}
         run: .github/trial/shot.sh photo "right enter"

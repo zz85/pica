@@ -20,9 +20,9 @@ use std::{
 };
 use tempfile::TempDir;
 
-#[cfg(windows)]
-use crate::foundation as decoder;
-#[cfg(not(windows))]
+#[cfg(not(target_os = "macos"))]
+use crate::decoder;
+#[cfg(target_os = "macos")]
 use tests::decoder;
 
 /// See [`super::Screen`].
@@ -63,9 +63,8 @@ pub fn about(path: &Path) -> Result<About> {
 /// A picture from early in a video, no longer than this on either side.
 pub(crate) fn still(path: &Path, longest: u32) -> Result<Picture> {
     let pixels = || {
-        let clip = Clip::new(path, None)?;
-        let mut film = clip.film;
-        let at = EARLY.min(clip.seconds / 3.0);
+        let (mut film, size, seconds) = open(path)?;
+        let at = EARLY.min(seconds / 3.0);
         film.seek(at)?;
         let mut last = None;
         while let Some((time, picture)) = film.picture()? {
@@ -75,10 +74,19 @@ pub(crate) fn still(path: &Path, longest: u32) -> Result<Picture> {
             }
         }
         let picture = last.context("there are no pictures in it")?;
-        film.surface(picture)?.pixels(fit(clip.size, longest))
+        film.surface(picture)?.pixels(fit(size, longest))
     };
     let pixels = pixels().map_err(|error| named(path, error))?;
     Picture::from_pixels(pixels)
+}
+
+/// The pictures of a video, how large they are, and how many seconds it takes.
+fn open(path: &Path) -> Result<(decoder::Film, (u32, u32), f64)> {
+    let movie = Movie::of(path)?;
+    let film = decoder::Film::open(path, &movie)?;
+    let size = movie.size.unwrap_or(film.size());
+    let seconds = movie.seconds.or(film.seconds()).unwrap_or(0.0);
+    Ok((film, size, seconds))
 }
 
 /// A video that's ready to be played. Takes a while to make, on any thread.
@@ -103,11 +111,10 @@ impl Clip {
     }
 
     fn new(path: &Path, on_the_way: Option<Arc<TempDir>>) -> Result<Self> {
-        let movie = Movie::of(path)?;
-        let film = decoder::Film::open(path, &movie)?;
+        let (film, size, seconds) = open(path)?;
         Ok(Self {
-            size: movie.size.unwrap_or(film.size()),
-            seconds: movie.seconds.or(film.seconds()).unwrap_or(0.0),
+            size,
+            seconds,
             has_sound: film.has_sound(),
             film,
             path: path.to_owned(),
@@ -486,7 +493,7 @@ impl Drop for Playing {
     }
 }
 
-#[cfg(all(test, not(windows)))]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
     use crate::watch::{describe, film};

@@ -34,7 +34,7 @@ mod screen;
 use crate::{
     clips,
     export::{Format, Recipe, Says},
-    system::{HAS_VIDEOS, read_at},
+    system::read_at,
     tiles,
 };
 use anyhow::{Context, Result, ensure};
@@ -103,7 +103,7 @@ pub fn kind(path: &Path) -> Option<Kind> {
     if is(&PREVIEWED) || is(&OTHER) || is(&RAW) {
         Some(Kind::Photo)
     } else {
-        (HAS_VIDEOS && is_called_video(path)).then_some(Kind::Video)
+        is_called_video(path).then_some(Kind::Video)
     }
 }
 

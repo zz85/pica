@@ -4,14 +4,11 @@
 //! own threads and says when something changed. Everything the UI calls on it
 //! returns at once, except where noted.
 
-#[cfg(target_os = "linux")]
-mod absent;
 mod advice;
 mod cache;
 mod captions;
 pub mod catalog;
 mod changes;
-#[cfg(any(target_os = "macos", windows))]
 pub mod clips;
 mod closeup;
 mod cloud;
@@ -23,8 +20,12 @@ mod export;
 mod faces;
 #[cfg(windows)]
 mod foundation;
+#[cfg(not(target_os = "macos"))]
+mod frames;
 pub mod glance;
 mod glances;
+#[cfg(target_os = "linux")]
+mod gstreamer;
 mod homes;
 mod ideas;
 mod import;
@@ -36,9 +37,8 @@ pub mod marks;
 pub mod media;
 mod models;
 /// A Mac reads that by itself, but here it can be tried.
-#[cfg(any(windows, all(test, target_os = "macos")))]
+#[cfg(any(test, not(target_os = "macos")))]
 mod movie;
-#[cfg(any(target_os = "macos", windows))]
 pub mod music;
 pub mod people;
 mod photo_set;
@@ -51,7 +51,7 @@ mod sharpen;
 mod sight;
 pub mod similar;
 mod slots;
-#[cfg(any(windows, all(test, target_os = "macos")))]
+#[cfg(any(test, not(target_os = "macos")))]
 mod sound;
 mod stacks;
 pub mod stats;
@@ -66,7 +66,6 @@ mod trash;
 pub mod update;
 mod upscale;
 mod versions;
-#[cfg(any(target_os = "macos", windows))]
 pub mod video;
 mod view;
 #[cfg_attr(target_os = "macos", path = "vision/mac.rs")]
@@ -77,14 +76,18 @@ mod vision;
 #[path = "vision/other.rs"]
 mod vision_elsewhere;
 pub mod volumes;
-#[cfg(all(feature = "watch", any(target_os = "macos", windows)))]
+#[cfg(feature = "watch")]
 pub mod watch;
 mod whereabouts;
 mod why;
 mod yearly;
 
+/// What reads videos and music, and has them heard.
+#[cfg(windows)]
+use foundation as decoder;
 #[cfg(target_os = "linux")]
-pub use absent::{clips, music, video};
+use gstreamer as decoder;
+
 pub use advice::Advice;
 pub use catalog::{Album, Before, Contents, Copy, Description, OpenLink};
 pub use changes::{Did, Done, OWN};
@@ -102,7 +105,7 @@ pub use pica_cloud::{About, Change, Kind, Link, Service};
 pub use pica_models::{Caption, Place, THINGS, Upscaler, files::Model};
 pub use review::{Fault, Faulty, Review, Scope, Search};
 pub use search::{Findings, Found};
-pub use system::{HAS_AMAZON, HAS_VIDEOS, HAS_VISION, TO_TRASH, TRASH, on_disk};
+pub use system::{HAS_AMAZON, HAS_VISION, TO_TRASH, TRASH, on_disk};
 pub use thumbs::Thumbs;
 pub use tiles::TileStore;
 pub use transfers::{Journey, Original};

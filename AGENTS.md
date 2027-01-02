@@ -13,7 +13,7 @@ Pica is a personal photo browser and editor for macOS, and also for Linux and Wi
 - **One of each thing.** Extend the existing renderer, pipeline or store instead of adding a second. No settings for things the app can work out; what's left is in `crates/pica/src/settings.rs`.
 - **Photos never leave the Mac to be understood.** Models run here, and are only downloaded after the user says so, by `crates/pica-cloud/src/fetch.rs`. Tests use pretend models, which only know colors.
 - **Pica only looks for a newer version of itself if the user wants that**, and only replaces itself when they say so. Tests get it from a folder (`--updates`), never from GitHub. `target/release/pica` never replaces itself.
-- **The Mac comes first, and the others keep working.** What a system does in its own way is behind one interface, in `mac.rs`, `linux.rs`, `windows.rs`, and `other.rs` for both of the last. What a system can't do isn't offered there, see `HAS_VIDEOS` and the like in `crates/pica-library/src/system.rs`. Shared code says `system::FILES` or `system::COMPUTER`, not Finder or Mac. GitHub builds and starts both with every push. Their tests run on the branch `feat/linux-windows` (`.github/workflows/tests.yml`), until all of them pass there.
+- **The Mac comes first, and the others keep working.** What a system does in its own way is behind one interface, in `mac.rs`, `linux.rs`, `windows.rs`, and `other.rs` for both of the last. What a system can't do isn't offered there, see `HAS_VISION` and the like in `crates/pica-library/src/system.rs`. Shared code says `system::FILES` or `system::COMPUTER`, not Finder or Mac. GitHub builds and starts both with every push. Their tests run on the branch `feat/linux-windows` (`.github/workflows/tests.yml`), until all of them pass there.
 - **Core code knows nothing about the UI.** Only `crates/pica` depends on GPUI.
 - **Record decisions** in `docs/DECISIONS.md`: date, status, context, decision, alternatives, consequences.
 
@@ -45,7 +45,7 @@ cargo run --release --features shot --bin pica -- test-photos --library /tmp/pic
 # With pretend cloud libraries, which are folders (see crates/pica-cloud/src/pretend.rs).
 # Runs with --shot never connect to real ones. With --today 2026-03-04, it's that day,
 # and --window 1000x560 makes it the smallest window there can be. --videos elsewhere has
-# videos open in another app, as on Windows, and only says which
+# videos open in another app, as those in an unknown format do, and only says which
 cargo run --release --features shot --bin pica -- --library /tmp/pica-try --cloud amazon=/tmp/some-folder --shot /tmp/pica.png
 
 # Speed. The first makes a library of 1,048,576 photos (5.4 GB); add a number for fewer.

@@ -4,15 +4,11 @@
 use super::{ANYWHERE, RATE, SOUND_QUALITY};
 use crate::{
     foundation::{attributes, buffer, kind, reason, sample, set_pair, writer},
+    frames::convert,
     music::SAMPLES,
 };
 use anyhow::{Context, Result, ensure};
-use pica_edit::{
-    color::{decode, encode},
-    elsewhere::for_everyone,
-};
-use rayon::prelude::*;
-use std::{fs, path::Path, sync::LazyLock};
+use std::{fs, path::Path};
 use windows::{Win32::Media::MediaFoundation::*, core::GUID};
 
 /// How good they look, from 1 to 100.
@@ -92,7 +88,7 @@ impl Writer {
         self.room.resize(width * height * 4, 0);
         fill(&mut self.room, width * 4);
         buffer(width * height * 3 / 2, |to| {
-            convert(&self.room, width, height, to);
+            convert(&self.room, width, height, width, to);
         })
     }
 
@@ -270,46 +266,4 @@ impl Open {
         ensure!(self.pictures != self.sound.unwrap_or(u32::MAX), "it's odd");
         Ok(())
     }
-}
-
-/// How much light each number is, and the other way round for this many steps.
-static LIGHT: LazyLock<[f32; 256]> =
-    LazyLock::new(|| std::array::from_fn(|at| decode(at as f32 / 255.0)));
-const STEPS: usize = 8192;
-static NUMBERS: LazyLock<Vec<f32>> = LazyLock::new(|| {
-    let all = 0..=STEPS;
-    all.map(|at| encode(at as f32 / STEPS as f32)).collect()
-});
-
-/// Turns blue, green and red of Display P3 into what's compressed, in colors that every
-/// screen can show.
-fn convert(from: &[u8], width: usize, height: usize, to: &mut [u8]) {
-    let (bright, colorful) = to.split_at_mut(width * height);
-    let (light, numbers) = (&*LIGHT, &*NUMBERS);
-    let lines = bright
-        .par_chunks_mut(2 * width)
-        .zip(colorful.par_chunks_mut(width));
-    lines.enumerate().for_each(|(pair, (bright, colorful))| {
-        let mut last = ([0; 3], [0.0; 3]);
-        for x in (0..width).step_by(2) {
-            let mut sum = [0.0; 2];
-            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                let at = ((2 * pair + dy) * width + x + dx) * 4;
-                let pixel = [from[at + 2], from[at + 1], from[at]];
-                // Most are the same as the one before.
-                if pixel != last.0 {
-                    let seen = for_everyone(pixel.map(|c| light[c as usize]));
-                    let [r, g, b] = seen.map(|c| numbers[(c * STEPS as f32 + 0.5) as usize]);
-                    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-                    last = (pixel, [y, (b - y) / 1.8556, (r - y) / 1.5748]);
-                }
-                let [y, u, v] = last.1;
-                bright[dy * width + x + dx] = (16.0 + 219.0 * y).round() as u8;
-                (sum[0], sum[1]) = (sum[0] + u, sum[1] + v);
-            }
-            for (to, sum) in colorful[x..x + 2].iter_mut().zip(sum) {
-                *to = (128.0 + 224.0 * sum / 4.0).round() as u8;
-            }
-        }
-    });
 }

@@ -7,7 +7,7 @@
 #[allow(dead_code, reason = "the tests only need some of it")]
 mod elsewhere;
 #[cfg_attr(target_os = "macos", path = "clips/mac.rs")]
-#[cfg_attr(windows, path = "clips/other.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "clips/other.rs")]
 mod own;
 
 use crate::{

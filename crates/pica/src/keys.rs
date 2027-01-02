@@ -2,7 +2,7 @@
 
 use crate::{lock, system, upscale, views::Arrangement, window::*};
 use gpui::{Action, KeyBinding, Menu, MenuItem};
-use pica_library::{Auto, Flag, HAS_AMAZON, HAS_VIDEOS, TRASH, Upscaler};
+use pica_library::{Auto, Flag, HAS_AMAZON, TRASH, Upscaler};
 
 /// Keys work in the places named last: the grid, an open photo, or anywhere
 /// that nothing is being typed or asked.
@@ -321,17 +321,7 @@ pub fn keys() -> Vec<KeyBinding> {
 /// Whether this system has what it takes. What it doesn't have is offered nowhere.
 fn is_here(action: &dyn Action) -> bool {
     let is = |others: &[&dyn Action]| others.iter().any(|other| action.partial_eq(*other));
-    let needs_videos: [&dyn Action; 7] = [
-        &SaveShow,
-        &ToggleMusic,
-        &ChooseMusic,
-        &PlayClip,
-        &SkipBack,
-        &SkipOn,
-        &ToggleSound,
-    ];
-    (HAS_VIDEOS || !is(&needs_videos))
-        && (HAS_AMAZON || !is(&[&ConnectAmazon, &ShareLink, &StopSharing]))
+    (HAS_AMAZON || !is(&[&ConnectAmazon, &ShareLink, &StopSharing]))
         // Nobody should hide what they couldn't find again.
         && (lock::ASKS || !is(&[&ShowHidden, &Hide]))
         && (!system::HAS_MENU_BAR || !is(&[&ShowMenu]))

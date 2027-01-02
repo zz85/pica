@@ -1,9 +1,9 @@
-//! Windows reads songs, and plays them.
+//! Songs where the system only decodes them, and has them heard.
 
 use super::Speaker;
-pub(crate) use crate::foundation::Song;
+pub(crate) use crate::decoder::Song;
 use crate::{
-    foundation::{Sound, speakers},
+    decoder::{Sound, speakers},
     sound::Voice,
 };
 use anyhow::Result;

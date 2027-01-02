@@ -1668,7 +1668,6 @@ The files are made in the folder `copied` in the library, in the background, and
 
 **Left out for now**, and offered nowhere instead of failing. [PARITY.md](PARITY.md) has what each takes, and the order:
 - Amazon Photos on Windows, as nobody has looked at where Amazon's app keeps its sign-in there, and on Linux, where there's no such app. Google Photos and iCloud Photos are [there](#technical-signing-in-to-cloud-libraries-on-linux)
-- Videos, music, and slideshows as videos on Linux. On Windows, they're [there](#technical-videos-on-windows)
 - Hidden photos on Linux, as nobody asks who it is
 - RAW without a JPEG in it, other than DNG
 
@@ -1760,10 +1759,33 @@ And 60 photos in four versions each, two of them blurred or dark: the 60 groups 
 - (-) Two ways to play a video have to look the same. Tests compare their colors
 - (-) AV1 and VP9 take extensions, too
 
+## [Technical] Videos on Linux
+
+**Date**: 2027-01-02
+**Status**: Decided. Tests play, hear and save them on GitHub's Linux, with speakers that nobody hears. On a real computer, they still have to be tried
+**Context**: Linux was the last without videos, Live Photos, music in slideshows and slideshows as videos. The player that [Windows got](#technical-videos-on-windows) is Pica's own, and only takes something that decodes.
+**Decision**: GStreamer does that, which GNOME's own apps play videos with, so most desktops have it.
+
+- **It's looked for when it's needed**, as libheif and WebKitGTK are. Without it, Pica starts, and videos are listed as grey pictures and [open in another app](#feature-videos-open-in-another-app-where-pica-has-no-player). Which formats it knows depends on its plugins, and Pica says which are missing.
+- **What it does is a line of text**, such as `filesrc ! decodebin ! videoconvert ! appsink`. It decodes ahead on threads of its own, with the graphics card where there's a plugin for that, and otherwise without. Everything after that is shared with Windows: when a picture is due, its colors, and how sound is brought into one form.
+- **Sound** goes to PulseAudio, which PipeWire also is for apps, or else to ALSA. It's told to keep less than what Pica writes ahead. Otherwise it asks for sound that isn't there yet, and there are gaps.
+- **Saved slideshows** are always H.264, by quality with x264. Where that isn't there, which is so on systems that are careful about patents, it's OpenH264 or the graphics card.
+
+**Alternatives Considered**:
+- FFmpeg: its libraries have another number with every version, and what's in their structures moves, so a program that finds them at run time has to know each. GStreamer's have been the same since 2012. And it only decodes: speakers would be another library
+- To bring either along: 50 MB or more, and patents, as on Windows
+- GStreamer's crates for Rust: they link to it, and Pica wouldn't start without it
+- GStreamer's own player (`playbin`): keeps time by itself, but then Linux would be the only one where nobody can test what happens to a late picture
+
+**Consequences**:
+- (+) One player for Windows and Linux, which is tested on Macs, too
+- (-) Three ways to decode have to look the same. Tests compare their colors
+- (-) What a video can be depends on what's installed, and Pica can only say so
+
 ## [Feature] Videos open in another app where Pica has no player
 
 **Date**: 2027-01-02
-**Status**: Decided. It works on a Mac that pretends to have no player. Since [videos play on Windows](#technical-videos-on-windows), it's for those in a format that Windows doesn't know, also on disks and drives
+**Status**: Decided. It works on a Mac that pretends to have no player. Since videos play on [Windows](#technical-videos-on-windows) and [Linux](#technical-videos-on-linux), it's for those in a format that the system doesn't know, also on disks and drives
 **Context**: On Windows, cloud libraries show their videos, with a picture and how long they are. Both come from the service, so a video looks as if it could be played. Without a player, or without what it takes for that format, it can't.
 **Decision**: The button over such a video, or `Space`, gets the original and opens it in the system's own player. It says so below the button, because another app comes to the front.
 - **Only what's called like a video is opened.** The system looks at a file's name to find an app for it, and in the cloud that can be any name. A `film.mp4.exe` would be started.

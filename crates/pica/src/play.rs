@@ -17,7 +17,7 @@ use gpui::{
     fill, point, prelude::*, px, rgb, rgba, size,
 };
 use pica_edit::Depth;
-use pica_library::{Flag, HAS_VIDEOS, Model, Part, Readiness, Show};
+use pica_library::{Flag, Model, Part, Readiness, Show};
 use std::{
     sync::Arc,
     time::{Duration, SystemTime},
@@ -938,10 +938,10 @@ impl Pica {
                     .child(quiet(number.into()))
                     .children(date.map(|(_, date)| quiet(date.clone()))),
             )
-            .children(HAS_VIDEOS.then(|| {
+            .child(
                 button("save video", "Save Video…")
-                    .on_click(cx.listener(|this, _, _, cx| this.plan_movie(cx)))
-            }))
+                    .on_click(cx.listener(|this, _, _, cx| this.plan_movie(cx))),
+            )
             .child(
                 part("full", "Full Screen", self.wants_full())
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_full(cx))),
@@ -1012,7 +1012,7 @@ impl Pica {
                 self.depth_button()
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_depth(cx)))
             }))
-            .children(HAS_VIDEOS.then(|| self.music_buttons(cx)))
+            .child(self.music_buttons(cx))
             .when(several, |bar| bar.child(group().children(lists)));
         div()
             .id("slideshow")
