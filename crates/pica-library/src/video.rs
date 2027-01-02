@@ -29,10 +29,6 @@ const SOUND_QUALITY: u32 = 192_000;
 /// How long the music takes to fade away at the end, and at most how fast, in seconds.
 const FADE: f64 = 3.0;
 const FADE_LEAST: f64 = 0.5;
-/// How far the music is ahead of the pictures, in seconds. Systems want both at about the
-/// same time.
-const AHEAD: f64 = 1.0;
-
 /// A video that's being written. Without [`finish`](Self::finish), there won't be one.
 pub struct Video {
     /// Gone once it's done.
@@ -197,7 +193,7 @@ impl Video {
     }
 
     fn play_on(&mut self) -> Result<()> {
-        let until = self.seconds() + AHEAD;
+        let until = self.seconds() + own::AHEAD;
         if let Some((sound, writer)) = self.sound.as_mut().zip(self.writer.as_mut()) {
             sound.play(writer, until)?;
         }
@@ -314,7 +310,8 @@ mod tests {
             let mut watch = Watch::open(&path).unwrap();
             let mut seen = 0;
             while let Some((time, picture)) = watch.picture().unwrap() {
-                assert!((time - seen as f64 / 60.0).abs() < 1e-6, "{time}");
+                let is_then = (time - seen as f64 / 60.0).abs() < 1e-6;
+                assert!(is_then, "{size:?}: picture {seen} is at {time}");
                 assert_eq!((picture.width, picture.height), size);
                 let middle = (size.1 / 2 * size.0 + size.0 / 2) as usize;
                 let (_, want) = COLORS[seen / 20];

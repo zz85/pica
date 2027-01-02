@@ -28,6 +28,11 @@ pub struct Gpu {
     pub queue: wgpu::Queue,
 }
 
+/// The one that all tests here share. They run at the same time, and not every system copes
+/// with many of them that come and go.
+#[cfg(test)]
+pub static SHARED: std::sync::LazyLock<Gpu> = std::sync::LazyLock::new(|| Gpu::new().unwrap());
+
 impl Gpu {
     /// What a graphics card has to be able to do.
     pub fn needs() -> (wgpu::Features, wgpu::Limits) {

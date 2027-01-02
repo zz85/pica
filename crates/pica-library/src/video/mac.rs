@@ -25,6 +25,9 @@ use std::{
 /// How good they look, from 0 to 1. Photos keep their detail, and what stands still
 /// takes next to no room.
 const QUALITY: f64 = 0.7;
+/// How far sound has to be ahead of the pictures, in seconds. Otherwise, macOS waits for it
+/// and takes no more of them.
+pub const AHEAD: f64 = 1.0;
 
 pub struct Writer {
     writer: Retained<AVAssetWriter>,

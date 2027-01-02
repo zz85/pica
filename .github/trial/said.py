@@ -12,7 +12,7 @@ text = re.sub(r"\x1b\[[0-9;]*m", "", text)
 lines = text.splitlines()
 kept = []
 for at, line in enumerate(lines):
-    if re.match(r"test result|test .*FAILED|error|\s+Running|ld: |.*undefined", line):
+    if re.match(r"test result|test .*FAILED|error|\s+Running|ld: |.*undefined|.*process didn't exit", line):
         kept.append(line[:300])
     elif "panicked at" in line:
         kept += [part[:400] for part in lines[at : at + 5]]

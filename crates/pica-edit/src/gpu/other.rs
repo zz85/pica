@@ -473,7 +473,7 @@ impl Beamer {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::SHARED, *};
 
     /// A picture as a decoder would hand it out. `paint` says what's red, green and blue at
     /// each place of what's to be seen, from 0 to 1, in the video's own way.
@@ -626,7 +626,7 @@ mod tests {
 
     #[test]
     fn the_graphics_card_draws_what_it_would_be_without_one() {
-        let gpu = Gpu::new().unwrap();
+        let gpu = &*SHARED;
         // Every corner has another color, and it gets brighter to the right.
         let paint = |x: u32, y: u32| {
             let more = x as f32 / 400.0;
@@ -650,7 +650,7 @@ mod tests {
                     for part in [1, 2] {
                         let size = (upright.0 / part, upright.1 / part);
                         let without = surface().pixels(size).unwrap();
-                        let with = drawn(&gpu, surface(), size);
+                        let with = drawn(gpu, surface(), size);
                         // Away from where two of them meet.
                         for (x, y) in [(1, 1), (3, 1), (1, 3), (3, 3)] {
                             let (x, y) = (x * size.0 / 4, y * size.1 / 4);
@@ -667,7 +667,7 @@ mod tests {
             turns: 1,
             ..surface((80, 48), false, Colors::default(), paint)
         };
-        let [r, _, b] = drawn(&gpu, turned, (48, 80)).at(5, 5);
+        let [r, _, b] = drawn(gpu, turned, (48, 80)).at(5, 5);
         assert!(b > 150 && r < 90, "{r} {b}");
     }
 

@@ -19,6 +19,9 @@ use windows::{Win32::Media::MediaFoundation::*, core::GUID};
 const QUALITY: u32 = 75;
 /// Bits for each pixel, for those who only know that.
 const BITS: f64 = 0.12;
+/// How far sound is ahead of the pictures, in seconds. All of it would be written, also what
+/// comes after the last one.
+pub const AHEAD: f64 = 0.0;
 /// Somebody who skips through it waits for this many seconds at most.
 const SKIP: u32 = 2;
 
@@ -232,6 +235,8 @@ impl Open {
             self.pictures = self.writer.AddStream(&into).map_err(reason)?;
             let wishes = attributes()?;
             wishes.SetUINT32(&CODECAPI_AVEncMPVGOPSize, SKIP * RATE)?;
+            // With pictures that need a later one, all of them come a bit late.
+            wishes.SetUINT32(&CODECAPI_AVEncMPVDefaultBPictureCount, 0)?;
             if good {
                 let way = eAVEncCommonRateControlMode_Quality.0 as u32;
                 wishes.SetUINT32(&CODECAPI_AVEncCommonRateControlMode, way)?;

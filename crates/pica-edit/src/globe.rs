@@ -657,7 +657,7 @@ fn onto_globe(away: f32, behind: f32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Developer, Edit, Gpu, Place};
+    use crate::{Developer, Edit, Place, gpu::SHARED};
 
     fn near(a: Vector, b: Vector) -> bool {
         dot(add(a, b, -1.0), add(a, b, -1.0)).sqrt() < 1e-3
@@ -792,7 +792,7 @@ mod tests {
     #[test]
     fn the_gpu_shows_what_is_in_each_direction() {
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-        let developer = Developer::new(&Gpu::new().unwrap(), format);
+        let developer = Developer::new(&SHARED, format);
         let map = Pixels::from_fn(1024, 512, |x, y| {
             let around = ((x as f32 + 0.5) / 1024.0 - 0.5) * std::f32::consts::TAU;
             let high = (0.5 - (y as f32 + 0.5) / 512.0) * std::f32::consts::PI;
