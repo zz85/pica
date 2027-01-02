@@ -13,7 +13,6 @@ use crate::{
 };
 use anyhow::Result;
 use gpui::{Context, Div, PathPromptOptions, SharedString, div, prelude::*, px, rgb};
-use pica_library::{Model, Readiness};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -346,7 +345,9 @@ impl Pica {
         let group = self.play.group.unwrap_or(choice.effect.group());
         let groups = Effect::GROUPS.iter().enumerate();
         let groups = groups.map(|(at, (name, _))| (at, (*name).into()));
-        let effects = Effect::GROUPS[group].1.iter();
+        // It isn't the time for other questions.
+        let there = |effect: &&Effect| **effect != Effect::Perspective || self.has_depth();
+        let effects = Effect::GROUPS[group].1.iter().filter(there);
         let effects = effects.map(|effect| (*effect, effect.name().into()));
         let stays = SECONDS.map(|seconds| (seconds, format!("{seconds} s").into()));
         let shapes = [
@@ -394,9 +395,7 @@ impl Pica {
                 cx,
             ))
             .children(
-                (self.status.model(Model::Depth) == Readiness::Ready
-                    && choice.effect.can_be_deep())
-                .then(|| {
+                (self.has_depth() && choice.effect.has_choice_of_depth()).then(|| {
                     row(
                         "Photos",
                         [(false, "Flat".into()), (true, "In 3D".into())],

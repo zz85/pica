@@ -1,8 +1,8 @@
-Twelve of the ways from one picture to the next in src/mix.wgsl come from GL Transitions,
+Eleven of the ways from one picture to the next in src/mix.wgsl come from GL Transitions,
 https://gl-transitions.com. They were translated from GLSL, and changed to go both ways.
 
 BookFlip by hong. GridFlip by TimDonselaar. CardSwipe, Clothesline, DominoFall, EchoSlide,
-Gliders, Multitude, Photocopy, RainbowLanes, RibbonTwist and SnakeBlockWipe by gre.
+Gliders, Multitude, Photocopy, RibbonTwist and SnakeBlockWipe by gre.
 
 MIT License
 

@@ -1352,13 +1352,14 @@ The files are made in the folder `copied` in the library, in the background, and
 **Date**: 2027-01-01
 **Status**: Decided
 **Context**: The user wants more ways from one photo to the next in a slideshow, and named some: seven of Codrops' WebGL Image Transitions, a grid whose tiles turn over, and ten of GL Transitions, such as a book, a clothesline and dominoes.
-**Decision**: Nineteen more effects, and **Surprise Me**, which takes another one of them each time.
+**Decision**: Eighteen more effects, and **Surprise Me**, which takes another one of them each time.
 - **Both pictures are drawn first**, each on a plate as large as the screen, by what draws slideshows anyway. Edits, videos and slow movement all go on meanwhile. Then one shader makes one picture of two, in `crates/pica-edit/src/mix.wgsl`. At the beginning and at the end, that's exactly the picture that's there without it, and so nothing jumps.
 - **A change can be cut short.** What's seen of it then is kept as a picture, and the next change starts from that. If that isn't one of these, it's a quick dissolve.
-- **Twelve are from GL Transitions**, whose license is MIT. They were translated, go both ways, and have names that fit on a button. **Seven are our own**, after what Codrops shows. Its license doesn't let others publish its code, so none of that was used.
+- **Eleven are from GL Transitions**, whose license is MIT. They were translated, go both ways, and have names that fit on a button. **Seven are our own**, after what Codrops shows. Its license doesn't let others publish its code, so none of that was used.
 - **Photos keep moving slowly** as with Automatic, and one that doesn't fill the screen has itself behind it, blurred and dark. Black bars would turn over and fall with the photo, and look like a mistake.
 - **Choosing one shows it right away**, with the next photo. If the slideshow is paused, the photo that's up becomes itself.
 - **The controls have four groups**: Simple, In Space, Fluid and Playful, and so does the question before a video is saved. `E` still goes through all of them, and `⇧E` back.
+- **No rainbow.** There was a twelfth one from there, in which colored lanes went over the photo. The user found it ugly.
 - **Automatic has none of them.** It's for looking at photos, and these are for fun.
 - **Shaders are made ready on another thread** when a slideshow starts, the chosen one first. Each takes about 0.1 s. One that isn't ready yet is a dissolve instead, and no frame waits. A video waits for it.
 **Measured** on an M4 Pro at 3024 x 1890: 0.4 to 1.9 ms for the change itself. In the app at 2880 x 1800, a slideshow in which they come one after the other takes 0.9 ms per frame, and 99 of 100 frames less than 3 ms.
@@ -1801,13 +1802,15 @@ And 60 photos in four versions each, two of them blurred or dark: the 60 groups 
 **Status**: Decided
 **Context**: The user wants to try models such as Depth Anything in slideshows: photos that become surfaces in space, and a camera that moves past them a little.
 **Decision**:
-- **A switch, not an effect.** "3D" (`D`) goes with every effect but those in which photos turn in space, as those are cards. What's near then moves further than what's far away, by up to 3.2% of the width while a photo is up, and the camera comes or goes a bit. What the photo is of stays in its place. Another way each time: to the right or the left, up or down, closer or away.
+- **A switch for all effects.** "3D" (`D`) goes with every effect but those in which photos turn in space, as those are cards. What's near then moves further than what's far away, by up to 3.2% of the width while a photo is up, and the camera comes or goes a bit. What the photo is of stays in its place. Another way each time: to the right or the left, up or down, closer or away.
+- **And an effect of its own**, "3D Perspective", because the switch is so quiet that the user asked where the 3D was. There, the camera goes around what the photo is of, by 15° to each side, so that what's in front of it and what's behind it move in opposite directions, and walls and the ground turn. It always goes the same way around, and swings on 17° further while one photo fades into the next, so both changes are one movement.
+- **How deep it is depends on what the photo is of.** The farthest is always as far behind that, if there's room. Otherwise, a loudspeaker at the front of a stage makes the singer and the wall one thing.
 - **The mouse looks around.** The view follows it, also while it's paused.
 - **Depth Anything V2, small**, with 8 bits for each number: 27 MB, downloaded after a question, as all models are. It looks at the thumbnail, so edits are in it, for 0.1 s on four threads of the CPU, and ahead of time for the next photos. Nothing of that is kept: it's as fast as reading it would be worth.
 - **The photo isn't a mesh.** A shader follows each line of sight into the photo until something is in the way (24 steps, then 6 halves of one). Before that, once for each photo, depths get the edges of the photo, as the model only sees 500 pixels, and what's near gets 4 of 1536 pixels wider, so that no seam of it stays behind.
 - **What was hidden** goes on like what can be seen next to it, with less detail the further it is.
 - **If depths are late**, a photo is flat and gets them over 1.2 s. Nothing waits for them, and nothing jumps.
-- **The photo is up to a tenth larger** than it would be, so that its edges are never seen.
+- **The photo is up to a tenth larger** than it would be, so that its edges are never seen. Going around it would need half more, which cuts off heads. So it's a fifth at most then, and beyond its edges, it's there once more the other way around, with less detail.
 **Alternatives Considered**:
 - Depth Anything V3, small: newer, but 105 MB, half a second to open, and in the form there is for ONNX its edges were soft and skies were near
 - The full numbers of V2: 99 MB for the same pictures in the same time

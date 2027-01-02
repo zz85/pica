@@ -9,7 +9,7 @@ use pica_edit::Slider;
 use pica_grid::Style;
 use std::time::Instant;
 
-const PHASES: [(&str, f64); 15] = [
+const PHASES: [(&str, f64); 16] = [
     ("scrolling", 3.0),
     ("flicking", 3.0),
     ("zooming", 4.0),
@@ -21,6 +21,7 @@ const PHASES: [(&str, f64); 15] = [
     ("zooming a photo", 3.0),
     ("slideshow", 4.0),
     ("slideshow in 3D", 4.0),
+    ("going around photos", 4.0),
     ("cover flow", 4.0),
     ("photo wall", 4.0),
     ("photo wall from afar", 4.0),
@@ -94,9 +95,15 @@ pub fn step(started: Instant, pica: &mut Pica, cx: &mut Context<Pica>) -> bool {
                 viewer.lens.zoom_by(factor, (width * 0.4, height * 0.6));
             }
         }
-        "slideshow" | "slideshow in 3D" | "cover flow" | "photo wall" | "every change" => {
+        "slideshow"
+        | "slideshow in 3D"
+        | "going around photos"
+        | "cover flow"
+        | "photo wall"
+        | "every change" => {
             let effect = match name {
                 "slideshow" | "slideshow in 3D" => Effect::KenBurns,
+                "going around photos" => Effect::Perspective,
                 "cover flow" => Effect::CoverFlow,
                 "photo wall" => Effect::Wall,
                 _ => Effect::Surprise,
@@ -112,7 +119,7 @@ pub fn step(started: Instant, pica: &mut Pica, cx: &mut Context<Pica>) -> bool {
                     seconds: 1.0,
                     shuffled: false,
                     // Without the model, it's flat.
-                    deep: name == "slideshow in 3D",
+                    deep: matches!(name, "slideshow in 3D" | "going around photos"),
                 };
                 pica.with_show(cx, |show| show.choose(choice));
             }

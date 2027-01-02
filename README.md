@@ -68,7 +68,7 @@ Cloud libraries appear in the sidebar with their albums, people, places and favo
 
 **Who's in photos**: the page of people (`⇧P`) offers a third model, 190 MB. Pica then finds faces and puts everyone's photos together. It doesn't know who they are: give them names with `⇧N`, and search for those. What it knows about faces stays on your Mac, too.
 
-**Photos in 3D**: in slideshows, **3D** (`D`) moves what's near further than what's far away, and the mouse looks around. That's one more model, 27 MB.
+**Photos in 3D**: in slideshows, **In Space → 3D Perspective** has a camera go around what's in each photo, and swing on to the next one. **3D** (`D`) gives the other effects a little of that: what's near moves further than what's far away. With both, the mouse looks around. That's one more model, 27 MB.
 
 ## Keys
 
@@ -172,7 +172,7 @@ Pica is under the [MIT license](LICENSE). What it's built from has its own, whic
 
 Names of places come from [GeoNames](https://www.geonames.org), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). `crates/pica-library/data/pack-places.py` shortens their list for Pica.
 
-Twelve of the changes between photos in slideshows are from [GL Transitions](https://gl-transitions.com), by gre, hong and TimDonselaar, under the [MIT license](crates/pica-edit/LICENSE-gl-transitions). Seven others were written for Pica, after ideas in [WebGL Image Transitions](https://tympanus.net/Development/webGLImageTransitions/) by Yuriy Artyukh.
+Eleven of the changes between photos in slideshows are from [GL Transitions](https://gl-transitions.com), by gre, hong and TimDonselaar, under the [MIT license](crates/pica-edit/LICENSE-gl-transitions). Seven others were written for Pica, after ideas in [WebGL Image Transitions](https://tympanus.net/Development/webGLImageTransitions/) by Yuriy Artyukh.
 
 How to talk to Google Photos comes from [gotohp](https://github.com/xob0t/gotohp) and [google_photos_mobile_client](https://github.com/xob0t/google_photos_mobile_client) by xob0t, under the [MIT license](crates/pica-cloud/src/google/LICENSE-xob0t).
 

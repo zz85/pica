@@ -66,6 +66,39 @@ pub struct View {
     pub closer: f32,
     /// How near is what stays where it is.
     pub pivot: f32,
+    /// How far somebody has gone around the photo, and how far up, in radians. At first its
+    /// right side is further away, and then its bottom.
+    pub turn: [f32; 2],
+    /// The place that stays where it is then, with both parts from 0 to 1.
+    pub around: [f32; 2],
+    /// How far the nearest is from the farthest, in lengths of the photo.
+    pub thick: f32,
+}
+
+/// How far the eye is that goes around a photo, in lengths of the photo.
+const EYE: f32 = 1.35;
+
+impl View {
+    /// Which place of the photo is seen at another one if it's this near there. All of them go
+    /// from 0 to 1. `size` is that of the photo. The shader does the same.
+    pub fn sight(&self, at: [f32; 2], size: [f32; 2], near: f32) -> [f32; 2] {
+        let long = size[0].max(size[1]);
+        let size = size.map(|v| v / long);
+        let from = [0, 1].map(|i| (at[i] - self.around[i]) * size[i]);
+        let ((s, c), (dip, flat)) = (self.turn[0].sin_cos(), self.turn[1].sin_cos());
+        let right = [c, -s * dip, s * flat];
+        let down = [0.0, flat, dip];
+        let away = [-s, -c * dip, c * flat];
+        let ahead = |axis: [f32; 3]| from[0] * axis[0] + from[1] * axis[1] + EYE * axis[2];
+        let slope = [right, down].map(|axis| ahead(axis) / ahead(away));
+        let eye = [right, down].map(|axis| -EYE * axis[2]);
+        [0, 1].map(|i| {
+            let hit = self.around[i] + (eye[i] + slope[i] * EYE * away[2]) / size[i];
+            let turned = (slope[i] - from[i] / EYE) * self.thick / size[i];
+            let moved = self.aside[i] - self.closer * (at[i] - 0.5) - turned;
+            hit + moved * (near - self.pivot)
+        })
+    }
 }
 
 /// The shader's settings.
@@ -78,7 +111,10 @@ struct Seen {
     pivot: f32,
     part: f32,
     step: f32,
-    spare: [f32; 2],
+    turn: [f32; 2],
+    around: [f32; 2],
+    thick: f32,
+    spare: f32,
 }
 
 /// The shaders, which take a moment to get ready. See [`Developer::warm_reliefs`].
@@ -315,7 +351,10 @@ impl Developer {
             pivot: view.pivot,
             part: place.part,
             step: relief.step,
-            spare: [0.0; 2],
+            turn: view.turn,
+            around: view.around,
+            thick: view.thick,
+            spare: 0.0,
         };
         let (settings, bind) = &relief.seats[seat % SEATS];
         let bytes = bytemuck::bytes_of(&seen);

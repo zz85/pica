@@ -29,14 +29,13 @@ pub enum Mix {
     GridFlip,
     Multitude,
     Photocopy,
-    RainbowLanes,
     RibbonTwist,
     SnakeBlocks,
 }
 
 impl Mix {
     /// Without the plain one.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 18] = [
         Self::Rise,
         Self::Bloom,
         Self::Sweep,
@@ -53,7 +52,6 @@ impl Mix {
         Self::GridFlip,
         Self::Multitude,
         Self::Photocopy,
-        Self::RainbowLanes,
         Self::RibbonTwist,
         Self::SnakeBlocks,
     ];
@@ -77,7 +75,6 @@ impl Mix {
             Self::GridFlip => "Tiles",
             Self::Multitude => "Multitude",
             Self::Photocopy => "Photocopy",
-            Self::RainbowLanes => "Rainbow",
             Self::RibbonTwist => "Ribbon",
             Self::SnakeBlocks => "Snake",
         }
@@ -90,7 +87,7 @@ impl Mix {
             Self::CardSwipe | Self::EchoSlide | Self::Stretch => 1.2,
             Self::Rise | Self::Sweep | Self::Melt | Self::FlutedGlass | Self::SnakeBlocks => 1.4,
             Self::Bloom | Self::Liquid | Self::BookFlip | Self::RibbonTwist => 1.5,
-            Self::DominoFall | Self::GridFlip | Self::Photocopy | Self::RainbowLanes => 1.6,
+            Self::DominoFall | Self::GridFlip | Self::Photocopy => 1.6,
             Self::Clothesline | Self::Gliders | Self::Multitude => 1.8,
         }
     }
@@ -115,7 +112,6 @@ impl Mix {
             Self::GridFlip => "grid_flip",
             Self::Multitude => "multitude",
             Self::Photocopy => "photocopy",
-            Self::RainbowLanes => "rainbow_lanes",
             Self::RibbonTwist => "ribbon_twist",
             Self::SnakeBlocks => "snake_blocks",
         }

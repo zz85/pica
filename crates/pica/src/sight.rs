@@ -261,10 +261,7 @@ impl Pica {
         match model {
             Model::Captions => _ = self.library.describe_in_words(&self.targets()),
             Model::Upscalers => self.begin_upscaling(cx),
-            Model::Depth => {
-                self.set_depth(true, cx);
-                self.resume_show(cx);
-            }
+            Model::Depth => self.expect_depth(cx),
             Model::Sight | Model::Faces => {}
         }
         cx.notify();

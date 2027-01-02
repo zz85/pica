@@ -115,7 +115,7 @@ fn what_is_near_grows_when_somebody_comes_closer() {
     let view = View {
         aside: [0.0, 0.05],
         closer: 0.1,
-        pivot: 0.0,
+        ..View::default()
     };
     let seen = seen(&relief, all(), view);
     let (left, right) = reach(&seen, 180, 0);
@@ -157,4 +157,42 @@ fn it_has_the_edit_of_the_photo() {
     let rows: Vec<u32> = (0..300).filter(blue).collect();
     assert!((4..=6).contains(&rows.len()), "{rows:?}");
     assert!(turned.at(100, 150)[0] > 180);
+}
+
+#[test]
+fn somebody_can_go_around_it() {
+    let relief = relief(&Edit::default());
+    let size = [SIZE.0 as f32, SIZE.1 as f32];
+    for turn in [[0.2, 0.0], [-0.2, 0.0], [0.15, -0.1]] {
+        let view = View {
+            turn,
+            around: [0.5, 0.5],
+            thick: 0.3,
+            pivot: 1.0,
+            ..View::default()
+        };
+        // What's on the screen is what the same numbers say here.
+        let seen = seen(&relief, all(), view);
+        let shown = |place: u32, y: u32, near: f32| {
+            let at = [place as f32 + 0.5, y as f32 + 0.5];
+            let at = view.sight([at[0] / size[0], at[1] / size[1]], size, near);
+            at[0] * size[0]
+        };
+        for y in [60, 200, 340] {
+            let (left, right) = reach(&seen, y, 2);
+            let (left, right) = (shown(left, y, 0.0), shown(right, y, 0.0));
+            assert!((left - 100.5).abs() < 1.5, "{turn:?} {y}: {left}");
+            assert!((right - 109.5).abs() < 1.5, "{turn:?} {y}: {right}");
+        }
+        let (left, right) = reach(&seen, 200, 0);
+        let (from, to) = (shown(left, 200, 1.0), shown(right, 200, 1.0));
+        assert!(
+            (from - 220.0).abs() < 3.0 && (to - 380.0).abs() < 3.0,
+            "{from} {to}"
+        );
+        // The side that's further away is less high. The card is as far to both sides.
+        let high = |x: u32| (0..SIZE.1).filter(|y| seen.at(x, *y)[0] > 150).count() as i32;
+        let taller = high(left + 12) - high(right - 12);
+        assert!(taller * turn[0].signum() as i32 > 2, "{turn:?}: {taller}");
+    }
 }

@@ -11,7 +11,10 @@ struct Seen {
     pivot: f32,         // the depth of what stays where it is
     part: f32,          // how much there is of it
     step: f32,          // a pixel of the depths, in photos
-    spare: vec2f,
+    turn: vec2f,        // how far around it somebody is, and how far above, in radians
+    around: vec2f,      // the place on the photo that stays where it is then
+    thick: f32,         // how far the nearest is from the farthest, in lengths of the photo
+    spare: f32,
 }
 
 @group(0) @binding(0) var<uniform> seen: Seen;
@@ -85,25 +88,72 @@ fn spread(@builtin(position) position: vec4f) -> @location(0) vec4f {
 
 // ---- For each picture ----
 
-// Where the photo is hit by a line of sight that's at this depth.
-fn sight(at: vec2f, depth: f32) -> vec2f {
-    let from_pivot = depth - seen.pivot;
-    return (at - 0.5) * (1.0 - seen.closer * from_pivot) + 0.5 + seen.aside * from_pivot;
+// How far the eye is that goes around a photo, in lengths of the photo.
+const EYE = 1.35;
+
+// A line of sight: where it is at the depth that stays where it is, and how much further for
+// what's nearer.
+struct Sight {
+    at: vec2f,
+    slope: vec2f,
 }
 
-fn near_at(at: vec2f) -> f32 { return textureSampleLevel(depths, smooth_clamp, at, 0.0).r; }
+// `View::sight` is the same.
+fn sight_of(at: vec2f) -> Sight {
+    var sight = Sight(at, seen.aside - seen.closer * (at - 0.5));
+    if all(seen.turn == vec2f(0.0)) { return sight; }
+    let size = seen.place.zw / max(seen.place.z, seen.place.w);
+    let apart = (at - seen.around) * size;
+    let s = sin(seen.turn);
+    let c = cos(seen.turn);
+    // The photo's own directions, as seen from there: to the right, down, and away.
+    let right = vec3f(c.x, -s.x * s.y, s.x * c.y);
+    let down = vec3f(0.0, c.y, s.y);
+    let away = vec3f(-s.x, -c.x * s.y, c.x * c.y);
+    let ahead = vec3f(apart, EYE);
+    let slope = vec2f(dot(ahead, right), dot(ahead, down)) / dot(ahead, away);
+    let eye = -EYE * vec3f(right.z, down.z, away.z);
+    sight.at = seen.around + (eye.xy - slope * eye.z) / size;
+    // From the front, it has to be the photo.
+    sight.slope -= (slope - apart / EYE) * seen.thick / size;
+    return sight;
+}
 
-const STEPS = 24;
+fn at_depth(sight: Sight, depth: f32) -> vec2f {
+    return sight.at + sight.slope * (depth - seen.pivot);
+}
+
+// Beyond its edges, a photo is there once more the other way around, which hardly anybody
+// sees while it moves. So it doesn't have to be much larger than the screen.
+fn folded(at: vec2f) -> vec2f { return 1.0 - abs(1.0 - abs(at)); }
+
+fn near_at(at: vec2f) -> f32 {
+    return textureSampleLevel(depths, smooth_clamp, folded(at), 0.0).r;
+}
+
+fn color_at(at: vec2f, level: f32) -> vec3f {
+    // With less detail further out.
+    let beyond = length(max(abs(at - 0.5) - 0.5, vec2f(0.0))) * vec2f(textureDimensions(photo)).x;
+    let least = log2(1.0 + 0.2 * beyond);
+    return textureSampleLevel(photo, smooth_clamp, folded(at), max(level, least)).rgb;
+}
+
+// The fewest and the most steps into a photo, and how many pixels each can be.
+const FEWEST = 24.0;
+const MOST = 72.0;
+const PIXELS = 4.0;
 
 @fragment
 fn relief(@builtin(position) position: vec4f) -> @location(0) vec4f {
     let at = (position.xy - seen.place.xy) / seen.place.zw;
+    let sight = sight_of(at);
+    let steps = i32(clamp(length(sight.slope * seen.place.zw) / PIXELS, FEWEST, MOST));
     // From the eye into the photo, until something is in the way.
     var above = 1.0;
     var below = 0.0;
-    for (var j = 1; j <= STEPS; j++) {
-        let depth = 1.0 - f32(j) / f32(STEPS);
-        if near_at(sight(at, depth)) >= depth {
+    for (var j = 1; j <= steps; j++) {
+        let depth = 1.0 - f32(j) / f32(steps);
+        if near_at(at_depth(sight, depth)) >= depth {
             below = depth;
             break;
         }
@@ -111,18 +161,18 @@ fn relief(@builtin(position) position: vec4f) -> @location(0) vec4f {
     }
     for (var j = 0; j < 6; j++) {
         let depth = 0.5 * (above + below);
-        if near_at(sight(at, depth)) >= depth { below = depth; } else { above = depth; }
+        if near_at(at_depth(sight, depth)) >= depth { below = depth; } else { above = depth; }
     }
     let depth = 0.5 * (above + below);
-    let hit = sight(at, depth);
+    let hit = at_depth(sight, depth);
     // Not by how far its neighbors are on the photo, which can be very far at an edge.
     let size = vec2f(textureDimensions(photo));
     let detail = log2(max(size.x / seen.place.z, 1.0));
-    var color = textureSampleLevel(photo, smooth_clamp, hit, detail).rgb;
+    var color = color_at(hit, detail);
 
     // It's the side of something, which the photo doesn't show, if that's higher further on.
     // What's behind it has to be there instead.
-    let along = sight(at, 1.0) - sight(at, 0.0);
+    let along = sight.slope;
     let far_moves = length(along * seen.place.zw);
     let long = length(along);
     let way = -along / max(long, 1e-6) * seen.step;
@@ -136,7 +186,7 @@ fn relief(@builtin(position) position: vec4f) -> @location(0) vec4f {
         let foot = SPREAD * (depth - low) / max(top - low, 1e-4);
         let level = max(log2(max(blur * seen.step * max(size.x, size.y), 1.0)), detail);
         let next = hit - (foot + blur) * way;
-        color = mix(color, textureSampleLevel(photo, smooth_clamp, next, level).rgb, side);
+        color = mix(color, color_at(next, level), side);
     }
     return vec4f(color * seen.part, select(0.0, 1.0, seen.part >= 1.0));
 }

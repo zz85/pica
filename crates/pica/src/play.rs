@@ -64,6 +64,8 @@ pub struct Playback {
     deep: bool,
     /// It only waits for an answer.
     resumes: bool,
+    /// What the user chose before they were asked.
+    wanted: Option<Effect>,
     waking: Option<Task<()>>,
     /// There's nothing but photos, not even the pointer.
     bare: bool,
@@ -119,11 +121,13 @@ impl Pica {
         let setting = |name| self.library.setting(name).unwrap_or_default();
         let (effect, seconds) = (setting(EFFECT), setting(STAY).parse().ok());
         let known = |effect_of: &Effect| effect_of.name() == effect;
+        let effect = Effect::all().find(known).unwrap_or_default();
+        let deep = self.wants_depth() || effect == Effect::Perspective;
         Choice {
-            effect: Effect::all().find(known).unwrap_or_default(),
+            effect,
             seconds: seconds.filter(|s| SECONDS.contains(s)).unwrap_or(5.0),
             shuffled: setting(SHUFFLED) == "on",
-            deep: self.wants_depth() && self.status.model(Model::Depth) == Readiness::Ready,
+            deep: deep && self.status.model(Model::Depth) == Readiness::Ready,
         }
     }
 
@@ -143,14 +147,9 @@ impl Pica {
     /// the user may not want.
     pub fn toggle_depth(&mut self, cx: &mut Context<Self>) {
         match self.status.model(Model::Depth) {
-            Readiness::Missing => {
-                let mut plays = false;
-                self.with_show(cx, |show| {
-                    plays = show.is_playing();
-                    show.play(false);
-                });
-                self.play.resumes = plays;
-                self.dialog = Some(Dialog::Model(Model::Depth));
+            Readiness::Missing => self.ask_for_depth(None, cx),
+            _ if self.choice().effect == Effect::Perspective => {
+                self.say("This effect is always in 3D", cx);
             }
             Readiness::Coming(_) => {
                 self.library.stop_model(Model::Depth);
@@ -170,8 +169,29 @@ impl Pica {
         }
     }
 
+    /// Asks for the model that knows how near everything is. An effect may need it.
+    fn ask_for_depth(&mut self, effect: Option<Effect>, cx: &mut Context<Self>) {
+        let mut plays = false;
+        self.with_show(cx, |show| {
+            plays = show.is_playing();
+            show.play(false);
+        });
+        (self.play.resumes, self.play.wanted) = (plays, effect);
+        self.dialog = Some(Dialog::Model(Model::Depth));
+    }
+
+    /// The user wants the model, so that's on its way.
+    pub fn expect_depth(&mut self, cx: &mut Context<Self>) {
+        match self.play.wanted.take() {
+            Some(effect) => self.take_effect(effect, cx),
+            None => self.set_depth(true, cx),
+        }
+        self.resume_show(cx);
+    }
+
     /// Goes on with a slideshow that waited for an answer.
     pub fn resume_show(&mut self, cx: &mut Context<Self>) {
+        self.play.wanted = None;
         if std::mem::take(&mut self.play.resumes) {
             self.with_show(cx, |show| show.play(true));
         }
@@ -187,12 +207,29 @@ impl Pica {
         self.with_show(cx, |show| show.choose(choice));
     }
 
-    /// The next effect, or the one before.
+    /// The next effect, or the one before. Nobody is asked anything on the way.
     pub fn turn_effect(&mut self, by: isize, cx: &mut Context<Self>) {
-        self.choose_effect(self.choice().effect.beside(by), cx);
+        let mut effect = self.choice().effect.beside(by);
+        if effect == Effect::Perspective && !self.has_depth() {
+            effect = effect.beside(by);
+        }
+        self.choose_effect(effect, cx);
+    }
+
+    /// Whether the model is there that knows how near everything is.
+    pub fn has_depth(&self) -> bool {
+        self.status.model(Model::Depth) == Readiness::Ready
     }
 
     pub fn choose_effect(&mut self, effect: Effect, cx: &mut Context<Self>) {
+        let model = self.status.model(Model::Depth);
+        if effect == Effect::Perspective && model == Readiness::Missing {
+            return self.ask_for_depth(Some(effect), cx);
+        }
+        self.take_effect(effect, cx);
+    }
+
+    fn take_effect(&mut self, effect: Effect, cx: &mut Context<Self>) {
         self.play.group = None;
         self.choose_slides(cx, |choice| choice.effect = effect);
     }
@@ -663,14 +700,18 @@ impl Pica {
     }
 
     fn depth_button(&self) -> Stateful<Div> {
-        let name = match self.status.model(Model::Depth) {
+        part("depth", self.with_percent("3D"), self.choice().deep)
+    }
+
+    /// How much there is of the model that something needs, while that's on its way.
+    fn with_percent(&self, name: &'static str) -> SharedString {
+        match self.status.model(Model::Depth) {
             Readiness::Coming(bytes) => {
                 let percent = bytes * 100 / Model::Depth.size();
-                format!("3D: {percent} %")
+                format!("{name}: {percent} %").into()
             }
-            _ => "3D".into(),
-        };
-        part("depth", name, self.choice().deep)
+            _ => name.into(),
+        }
     }
 
     fn slide_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -754,7 +795,11 @@ impl Pica {
                 }))
         });
         let effects = Effect::GROUPS[shown].1.iter().map(|&effect| {
-            part(effect.name(), effect.name(), effect == choice.effect)
+            let name = match effect == Effect::Perspective {
+                true => self.with_percent(effect.name()),
+                false => effect.name().into(),
+            };
+            part(effect.name(), name, effect == choice.effect)
                 .on_click(cx.listener(move |this, _, _, cx| this.choose_effect(effect, cx)))
         });
         let effects = div().flex().child(group().children(effects));
@@ -796,7 +841,7 @@ impl Pica {
                 part("shuffle", "Shuffle", choice.shuffled)
                     .on_click(cx.listener(|this, _, _, cx| this.shuffle(cx))),
             )
-            .children((choice.effect.can_be_deep()).then(|| {
+            .children(choice.effect.has_choice_of_depth().then(|| {
                 self.depth_button()
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_depth(cx)))
             }))

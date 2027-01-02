@@ -264,3 +264,43 @@ fn photos_have_depth_if_the_user_gets_a_model() {
     let off = edge("cmd-enter space d wait:2 move:1300,300 wait:1");
     assert_eq!(off, flat);
 }
+
+#[test]
+fn a_photo_is_seen_in_perspective() {
+    let desk = Desk::new("play-perspective");
+    // Where the blue part ends, as above.
+    let edge = |steps: &str| {
+        let picture = desk.after(steps);
+        let is_blue = |x: &u32| {
+            let [red, _, blue] = at(&picture, (*x, 300));
+            blue > red.saturating_add(40)
+        };
+        (200..1400).filter(is_blue).max().unwrap()
+    };
+    // "In Space", and the first one there. It asks first, and no means that nothing changes.
+    let choose = "cmd-enter space move:700,300 click:498,816 click:394,856";
+    let asked = desk.after(choose);
+    assert!(near(at(&asked, (720, 400)), [0x24; 3]), "no question");
+    let flat = edge("cmd-enter space wait:1");
+    assert_eq!(
+        edge(&format!("{choose} escape move:100,300 wait:1.5")),
+        flat
+    );
+    // Nobody is asked on the way to other effects.
+    let passed = desk.after("cmd-enter space e e e e e e wait:1");
+    assert!(blue_and_grey(&passed), "a question, or not a photo");
+    desk.after("cmd-enter space shift-e shift-e shift-e shift-e shift-e shift-e");
+
+    let right = edge(&format!("{choose} enter wait:2 move:1300,300 wait:2"));
+    let left = edge("cmd-enter space move:100,300 wait:2");
+    assert!(left > right + 50, "{left} and {right}, {flat} if flat");
+    // It has nothing to turn off.
+    let still = edge("cmd-enter space d move:100,300 wait:2");
+    assert!(still.abs_diff(left) < 3, "{still} and {left}");
+}
+
+/// Whether a photo is up, and nothing in front of it.
+fn blue_and_grey(picture: &RgbaImage) -> bool {
+    let [red, green, blue] = at(picture, (1000, 450));
+    red == green && green == blue && near(at(picture, (400, 250)), [20, 40, 160])
+}

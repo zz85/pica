@@ -170,6 +170,7 @@ fn depth(models: &Path, folder: &Path, to: &Path) -> Result<()> {
                 aside,
                 closer,
                 pivot: depth.at((0.5, 0.5)),
+                ..View::default()
             };
             let draw = |pass: &mut wgpu::RenderPass| {
                 developer.draw_relief(pass, &relief, 0, Place::all(size.0, size.1), view);

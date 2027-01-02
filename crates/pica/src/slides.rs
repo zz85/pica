@@ -7,7 +7,7 @@
 use crate::{
     motion::Glide,
     pictures::{Detail, Picture, Pictures, Want},
-    relief::{Reliefs, Stand},
+    relief::{Around, Reliefs, Stand},
     space::{BESIDE, Way, standing},
     viewer::{onto, scissor},
     wall::{MOST, Plan, Wall},
@@ -61,6 +61,8 @@ pub enum Effect {
     Cut,
     /// Another [`Mix`] each time.
     Surprise,
+    /// Somebody goes around what's in a photo. That needs to know how near everything is.
+    Perspective,
     /// The next four are in space.
     Swing,
     Cube,
@@ -90,6 +92,7 @@ impl Effect {
         (
             "In Space",
             &[
+                Self::Perspective,
                 Self::Swing,
                 Self::Cube,
                 Self::Flip,
@@ -119,7 +122,6 @@ impl Effect {
             "Playful",
             &[
                 Self::Mix(Mix::EchoSlide),
-                Self::Mix(Mix::RainbowLanes),
                 Self::Mix(Mix::SnakeBlocks),
                 Self::Mix(Mix::Gliders),
                 Self::Mix(Mix::Multitude),
@@ -154,6 +156,7 @@ impl Effect {
             Self::Fade => "Fade",
             Self::Slide => "Slide",
             Self::Cut => "Cut",
+            Self::Perspective => "3D Perspective",
             Self::Swing => "3D Slide",
             Self::Cube => "Cube",
             Self::Flip => "Flip",
@@ -174,12 +177,18 @@ impl Effect {
     }
 
     fn moves(self) -> bool {
-        matches!(self, Self::Automatic | Self::KenBurns) || self.is_mix()
+        let moves = [Self::Automatic, Self::KenBurns, Self::Perspective];
+        moves.contains(&self) || self.is_mix()
     }
 
     /// Whether its photos can have depth. Those that turn in space are cards.
     pub fn can_be_deep(self) -> bool {
         self.way().is_none() && self != Self::Wall
+    }
+
+    /// Whether it's up to the user if they have.
+    pub fn has_choice_of_depth(self) -> bool {
+        self.can_be_deep() && self != Self::Perspective
     }
 
     /// Whether all of the screen becomes the next photo, and not only the photo does.
@@ -193,6 +202,8 @@ impl Effect {
         match self {
             Self::Surprise => first.into_iter().chain(Mix::ALL).collect(),
             Self::Mix(mix) => vec![Mix::Plain, mix],
+            // For what's behind photos.
+            Self::Perspective => first.to_vec(),
             _ => Vec::new(),
         }
     }
@@ -333,7 +344,11 @@ impl Shot {
         };
         let middle = subject.map_or((0.5, 0.5), Subject::middle);
         let (left, burns) = (fit / cover, effect == Effect::KenBurns);
-        let enough = if burns { ENOUGH_TO_MOVE } else { ENOUGH };
+        let around = effect == Effect::Perspective;
+        let enough = match burns || around {
+            true => ENOUGH_TO_MOVE,
+            false => ENOUGH,
+        };
 
         // Along a panorama, to where there's something to see.
         if across < down && left < ENOUGH {
@@ -369,7 +384,12 @@ impl Shot {
                 let wide = aim(all, cover, (middle.0, start));
                 (wide, aim(all, cover * 1.08, middle))
             } else {
-                let closer = if burns { 1.18 } else { 1.1 };
+                // Who goes around it comes closer anyway.
+                let closer = match effect {
+                    Effect::KenBurns => 1.18,
+                    Effect::Perspective => 1.03,
+                    _ => 1.1,
+                };
                 let wide = aim(all, cover, middle);
                 there(wide, aim(all, cover * closer, middle))
             };
@@ -445,6 +465,8 @@ struct Slide {
     pivot: Option<f32>,
     /// Which wall it hangs on.
     wall: Option<u32>,
+    /// How far somebody was who goes around it when the change began, see [`Around`].
+    swung: f64,
 }
 
 impl Slide {
@@ -1423,10 +1445,11 @@ impl Slides {
             offset: 0.0,
             film,
             waited: 0.0,
-            backed: effect.is_mix(),
+            backed: effect.is_mix() || effect == Effect::Perspective,
             deep: Glide::new(DEEPENS),
             pivot: None,
             wall: None,
+            swung: -1.0,
         }
     }
 
@@ -1547,7 +1570,7 @@ impl Slides {
             if *since >= change.seconds() {
                 self.change = None;
                 self.scene.drain(..self.scene.len() - 1);
-                self.scene[0].offset = 0.0;
+                (self.scene[0].offset, self.scene[0].swung) = (0.0, 0.0);
             }
         }
         if self.phase == Phase::Playing {
@@ -1668,10 +1691,10 @@ impl Slides {
         }
         // Those that are here leave from where they are now.
         let now: Vec<_> = (0..self.scene.len())
-            .map(|i| (self.part(i), self.offset(i)))
+            .map(|i| (self.part(i), self.offset(i), self.swing(i)))
             .collect();
-        for (slide, (part, offset)) in self.scene.iter_mut().zip(now) {
-            (slide.part, slide.offset) = (part, offset);
+        for (slide, now) in self.scene.iter_mut().zip(now) {
+            (slide.part, slide.offset, slide.swung) = now;
         }
         self.scene.retain(|slide| slide.part > 0.004);
         // There are three prints of each photo.
@@ -1748,6 +1771,9 @@ impl Slides {
                 let seconds = if asked.now { 0.6 * all } else { up_to(all) };
                 Change::Mix(seconds, mix, way < 0.0)
             }
+            // It goes around quickly, and nobody should miss that.
+            Effect::Perspective if asked.now => Change::Dissolve(0.8),
+            Effect::Perspective => Change::Dissolve(up_to(1.6)),
             _ if asked.now => Change::Dissolve(0.3),
             Effect::Fade => Change::Dissolve(up_to(1.0)),
             Effect::KenBurns => Change::Dissolve(up_to(1.3)),
@@ -1799,6 +1825,20 @@ impl Slides {
         match slide + 1 == self.scene.len() {
             true => coming,
             false => part * leaving,
+        }
+    }
+
+    /// How far somebody is who goes around it, compared to where they'd be between two
+    /// changes. They come from -1, and go to 1.
+    fn swing(&self, slide: usize) -> f64 {
+        let swung = self.scene[slide].swung;
+        let Some((change, since, _)) = self.change else {
+            return swung;
+        };
+        let at = (since / change.seconds().max(1e-6)).clamp(0.0, 1.0);
+        match slide + 1 == self.scene.len() {
+            true => swung * (1.0 - at).powi(2),
+            false => swung + (1.0 - swung) * at.powi(2),
         }
     }
 
@@ -2043,6 +2083,10 @@ impl Slides {
                     part: gone,
                     pivot,
                     deep: slide.deep.value() as f64,
+                    around: (slide.effect == Effect::Perspective).then(|| Around {
+                        middle: slide.middle(),
+                        swing: self.swing(i),
+                    }),
                 };
                 let (which, part) = ((slide.photo, time), part as f32);
                 if self
@@ -2427,9 +2471,10 @@ mod tests {
         for effect in Effect::all().filter(|effect| !effect.is_mix()) {
             let mut room = Room::new((1..9).collect(), 0, choice(effect));
             room.pass(2.0);
-            let look = |room: &Room| -> Vec<(u32, f64, f64)> {
+            let look = |room: &Room| -> Vec<(u32, f64, f64, f64)> {
                 let one = |(i, slide): (usize, &Slide)| {
-                    (slide.photo, room.show.part(i), room.show.offset(i))
+                    let (part, offset) = (room.show.part(i), room.show.offset(i));
+                    (slide.photo, part, offset, room.show.swing(i))
                 };
                 room.show.scene.iter().enumerate().map(one).collect()
             };
@@ -2440,11 +2485,11 @@ mod tests {
                 room.pass(0.02);
                 let after = look(&room);
                 // One that comes back while it leaves is there twice.
-                let all = |looks: &[(u32, f64, f64)], photo| -> f64 {
+                let all = |looks: &[(u32, f64, f64, f64)], photo| -> f64 {
                     let same = looks.iter().filter(|look| look.0 == photo);
                     same.map(|look| look.1).sum()
                 };
-                for (photo, _, offset) in &after {
+                for (photo, _, offset, swing) in &after {
                     let (was, is) = (all(&before, *photo), all(&after, *photo));
                     let goes_by = effect == Effect::Slide || effect.way().is_some();
                     let fades = !goes_by && effect != Effect::Cut;
@@ -2453,18 +2498,24 @@ mod tests {
                         "{effect:?} {is} was {was}"
                     );
                     if goes_by {
-                        let near = |look: &(u32, f64, f64)| (look.2 - offset).abs();
+                        let near = |look: &(u32, f64, f64, f64)| (look.2 - offset).abs();
                         let old = before.iter().filter(|look| look.0 == *photo).map(near);
                         let last = before.last().unwrap();
-                        let new = near(&(0, 0.0, last.2 + by as f64));
+                        let new = near(&(0, 0.0, last.2 + by as f64, 0.0));
                         let jump = old.fold(new, f64::min);
                         assert!(jump < 0.2, "{photo} jumped {jump}");
                     }
+                    // Who goes around one starts from the side, and goes on from where they are.
+                    let old = before.iter().filter(|look| look.0 == *photo);
+                    let old = old.map(|look| look.3).chain([-1.0]);
+                    let jump = old.map(|old| (swing - old).abs()).fold(f64::MAX, f64::min);
+                    let fast = effect == Effect::Perspective && jump > 0.12;
+                    assert!(!fast, "{photo} swung by {jump}");
                 }
                 room.pass(0.1);
             }
             room.pass(0.8);
-            assert_eq!(look(&room), [(2, 1.0, 0.0)]);
+            assert_eq!(look(&room), [(2, 1.0, 0.0, 0.0)]);
         }
     }
 
@@ -2859,7 +2910,7 @@ mod tests {
     fn every_effect_can_be_found() {
         let names: HashSet<_> = Effect::all().map(Effect::name).collect();
         assert_eq!(names.len(), Effect::all().count());
-        assert_eq!(names.len(), 11 + Mix::ALL.len());
+        assert_eq!(names.len(), 12 + Mix::ALL.len());
         let mut effect = Effect::default();
         for other in Effect::all() {
             assert_eq!(effect, other);
@@ -3009,6 +3060,17 @@ mod tests {
             assert!((far - wanted).abs() <= 6, "{x}: {far} from {before}");
         }
 
+        // With an effect of its own, somebody goes around it, and much further.
+        let around = Choice {
+            effect: Effect::Perspective,
+            ..deep
+        };
+        let mut round = Room::new(vec![18, 19], 0, around);
+        round.pass(1.2);
+        let places = lights(&mut round, 15, 0.1);
+        let wide = goes_evenly(&places, 16).abs();
+        assert!(wide > 2 * far, "{wide}, and {far} past it");
+
         // It comes and goes slowly, also if depths are late.
         room.show.choose(choice(Effect::Fade));
         goes_evenly(&lights(&mut room, 70, 0.02), 2);
@@ -3052,6 +3114,9 @@ mod tests {
             assert_eq!(room.show.photo(), Some(19), "{effect:?}");
             most
         };
+        // Going around it is quicker then, but never a jump.
+        let round = most(Effect::Perspective, true);
+        assert!(round < 8.0, "{round}");
         let effects = [Effect::Fade, Effect::Slide, Effect::Mix(Mix::Plain)];
         for effect in effects.into_iter().chain([Effect::Cube]) {
             let (deep, flat) = (most(effect, true), most(effect, false));
