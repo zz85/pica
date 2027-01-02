@@ -19,7 +19,6 @@ mod play;
 mod sight;
 #[cfg(any(target_os = "macos", windows))]
 mod sign_in;
-#[cfg(target_os = "macos")]
 mod suggest;
 mod timeline;
 mod tray;

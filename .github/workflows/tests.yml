@@ -115,13 +115,16 @@ jobs:
             tests: "albums:: around:: collage:: export:: faces:: homes::"
           - part: window 2
             tests: "map:: play:: sight:: timeline:: tray:: yearly::"
-          # All others.
           - part: window 3
+            tests: "movie:: suggest:: update:: video::"
+          # All others.
+          - part: window 4
             tests: >-
               --skip webpage --skip sign_in:: --skip clouds::
               --skip albums:: --skip around:: --skip collage:: --skip export:: --skip faces::
               --skip homes:: --skip map:: --skip play:: --skip sight:: --skip timeline::
-              --skip tray:: --skip yearly::
+              --skip tray:: --skip yearly:: --skip movie:: --skip suggest:: --skip update::
+              --skip video::
     env:
       AWS_LC_SYS_PREBUILT_NASM: 1
     steps:
