@@ -566,7 +566,7 @@ None does all that Pica does with the other clouds, and each keeps a list of its
 
 **Consequences**:
 - (+) Folders and cloud libraries are complete. After an update, videos in the library's folders appear with the next scan. Amazon's list had them all along, and Google's is asked for once more from the start
-- (-) What macOS can't play isn't listed, such as MKV
+- (-) What the system can't play isn't listed, such as MKV. On Windows, that's less, see [Videos on Windows](#technical-videos-on-windows)
 - (-) Pictures are at most 2560 points long, or as large as the window
 - (-) A long video in the cloud takes a while to start. Playing it while it comes would need a go at how each service gives out parts of a file
 - (-) Live Photos are stills in a slideshow
@@ -1662,7 +1662,7 @@ The files are made in the folder `copied` in the library, in the background, and
 
 **Left out for now**, and offered nowhere instead of failing. [PARITY.md](PARITY.md) has what each takes, and the order:
 - Cloud libraries on Linux, as their sign-ins need a page of the web in the window and a safe place, and Amazon Photos on Windows, as nobody has looked at where Amazon's app keeps its sign-in there
-- Videos, music, and slideshows as videos, which AVFoundation does. Videos in cloud libraries [open in another app](#feature-videos-open-in-another-app-where-pica-has-no-player)
+- Videos, music, and slideshows as videos on Linux. On Windows, they're [there](#technical-videos-on-windows)
 - Hidden photos on Linux, as nobody asks who it is
 - HEIC as a format to export
 - RAW without a JPEG in it
@@ -1730,6 +1730,31 @@ And 60 photos in four versions each, two of them blurred or dark: the 60 groups 
 - (-) Closed eyes aren't noticed
 - (-) The phrases know what photos usually are: a messy room looks bad to them, whoever lives there
 
+## [Technical] Videos on Windows
+
+**Date**: 2027-01-02
+**Status**: Decided. Tests play, hear and save them on GitHub's Windows, which has no graphics card and no speakers. On a real computer, they still have to be tried, above all those of iPhones
+**Context**: Videos, Live Photos, music in slideshows and slideshows as videos were only there on a Mac, because AVFoundation does all of that. Half of a trip was missing on Windows.
+**Decision**: Media Foundation does it, which is a part of Windows. What's shown, when and where is the same code as on a Mac: only reading, playing and writing are each system's own.
+
+- **It's loaded when it's needed**, and only from Windows' own folder. Windows N, which is sold in Europe, comes without it. If Pica was linked to it, it wouldn't even start there. Now it says what's missing.
+- **Pica has a player of its own**, because those of Windows draw into a window or a picture of theirs, which would be above the photos and couldn't be zoomed. A thread reads pictures a little ahead, and the sound says what time it is: a picture that comes late is left out, and nobody hears a gap. Without speakers, a clock does.
+- **The graphics card decodes** if it can, and the processor otherwise. Pictures go through memory from there to wgpu, as they're made by another interface. They're small for that: how bright each pixel is, and the colors at half the size.
+- **Colors are those that macOS makes**, which has its own idea of how videos look. That was measured with pictures of every brightness, for usual videos and both kinds of HDR, and a shader does the same. So a video looks the same on both, and next to its photo.
+- **HEVC** is what iPhones and many others film in. Windows only has it with an extension from Microsoft's store, which most new computers come with. Without it, Pica names the one that's missing. Such videos are listed all the same.
+- **When it was filmed**, and what belongs to a Live Photo, Pica reads from the file itself, as Windows only says the world's time.
+- **Saved slideshows** are H.264 up to 1080p and HEVC above, by quality, as on a Mac. Without a part of the graphics card that's made for it, the processor compresses them, and where nothing can write HEVC, it's H.264.
+
+**Alternatives Considered**:
+- FFmpeg or GStreamer: one way for Windows and Linux, and no extension for HEVC. But that's 50 MB or more to pass on and keep safe, and patents on HEVC and H.264 are paid for by Windows, not by those who bring their own decoder
+- `MFPlay` or `IMFMediaEngine`: they'd keep time by themselves, but hand out finished pictures in colors of their own, and can't say when a video was filmed
+- Sharing pictures between the two graphics interfaces without going through memory: possible on Windows, but it takes another way into wgpu for a few milliseconds, on a thread that nobody waits for
+
+**Consequences**:
+- (+) Nearly all of the player is tested on Macs as well, with videos that are made up
+- (-) Two ways to play a video have to look the same. Tests compare their colors
+- (-) AV1 and VP9 take extensions, too
+
 ## [Feature] Videos open in another app where Pica has no player
 
 **Date**: 2027-01-02
@@ -1759,7 +1784,7 @@ And 60 photos in four versions each, two of them blurred or dark: the 60 groups 
 - **The page** is in Edge's web view (WebView2), which comes with Windows, in a window over Pica's. What may open there, when it's done and what's said is the same as on a Mac, in `crates/pica/src/webpage.rs`; only the view is each system's own. It's always a private one: cookies are in memory and gone with the page. Versions that can't do that, or Windows without Edge, get the steps for the user's own browser instead. What else the view writes is in a temporary folder, which goes as soon as Edge lets go of it.
 - **The sign-in** is in Windows' Credential Manager, which encrypts it for the user. An entry has room for 2560 bytes, and iCloud's cookies need more, so one sign-in is in several. A last entry says which, and changes last, so there's always a whole one.
 - **Hidden photos** need somebody who asks whose they are, which is [Windows Hello](#feature-hidden-photos-stay-hidden).
-- **Videos are pictures** that say they can't be played there yet. Nothing is fetched for that.
+- **Videos** are fetched when they're played, as on a Mac.
 **Alternatives Considered**:
 - A file that's encrypted with the same key (DPAPI), as browsers have: as safe, but AGENTS.md says no files, and the user can see and delete entries of the Credential Manager
 - wry, which has a web view for every system: another way to do what's there on the Mac, and most of it isn't needed
