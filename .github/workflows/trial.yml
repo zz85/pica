@@ -1,0 +1,59 @@
+name: Trial
+on:
+  push:
+    branches: ["trial-linux"]
+permissions:
+  contents: read
+concurrency:
+  group: trial-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq --no-install-recommends gstreamer1.0-tools \
+            gstreamer1.0-plugins-{base,good,bad,ugly} gstreamer1.0-libav gstreamer1.0-pulseaudio
+      - name: Look
+        run: |
+          set +e
+          say() { # title, file
+            python3 - "$1" "$2" <<'P'
+          import sys,re
+          t=open(sys.argv[2],errors="replace").read(); t=re.sub(r"\x1b\[[0-9;]*m","",t)
+          s=t.replace("%","%25").replace("\r","").replace("\n","%0A")
+          for i in range(0,min(len(s),11400),3800): print(f"::notice title={sys.argv[1]}::{s[i:i+3800]}")
+          P
+          }
+          export GST_DEBUG_NO_COLOR=1
+          gst-launch-1.0 -q mp4mux name=m ! filesink location=v.mp4 videotestsrc num-buffers=60 ! x264enc ! m.
+          gst-launch-1.0 -q mp4mux name=m ! filesink location=b.mp4 videotestsrc num-buffers=60 ! x264enc ! queue ! m. audiotestsrc num-buffers=90 ! avenc_aac ! queue ! m.
+          ls -l *.mp4 > made.txt; gst-inspect-1.0 --version >> made.txt
+          gst-inspect-1.0 | grep -i "h264\|264" >> made.txt
+          for d in vulkanh264dec avdec_h264 openh264dec; do gst-inspect-1.0 $d | sed -n '/Rank/p;/Klass/p;/Pad Templates/,/Element has/p' | head -40 >> made.txt; done
+          say made made.txt
+          try() { # name, file, rest
+            timeout 10 gst-launch-1.0 -q filesrc location=$2 ! decodebin $3 ! fakesink > out.txt 2>&1; echo "$1 $2: $?  $(grep -v '^$' out.txt | head -8 | cut -c1-250 | tr '\n' '|')" >> tried.txt
+          }
+          V="videoconvert ! video/x-raw,format={NV12,P010_10LE}"
+          A="audioconvert ! audio/x-raw,format=F32LE,layout=interleaved"
+          for f in v.mp4 b.mp4; do
+            try plain $f "! $V"
+            try now $f "expose-all-streams=false caps=video/x-raw ! $V"
+            try any $f "expose-all-streams=false caps=video/x-raw(ANY) ! $V"
+            try all $f "caps=video/x-raw ! $V"
+            try sw $f "expose-all-streams=false caps=video/x-raw force-sw-decoders=true ! $V"
+            try sound $f "expose-all-streams=false caps=audio/x-raw ! $A"
+          done
+          say tried tried.txt
+          GST_DEBUG=decodebin:6 timeout 10 gst-launch-1.0 -q filesrc location=v.mp4 ! decodebin expose-all-streams=false caps=video/x-raw ! $V ! fakesink 2>&1 \
+            | grep -v "query\|lock\|LOCK" | sed -E 's/^[0-9:.]+ +[0-9]+ +0x[0-9a-f]+ //; s/gstdecodebin2.c//' | cut -c1-260 > debug.txt || true
+          grep -n "h264\|final\|Trying\|discard\|abort\|Missing" debug.txt | head -60 > d.txt
+          say debug d.txt
