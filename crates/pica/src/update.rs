@@ -277,7 +277,7 @@ impl Pica {
             return self.say("A video is being saved. Restart after that", cx);
         }
         if let Some((app, _)) = &self.updates.from {
-            cx.set_restart_path(app.path().to_owned());
+            cx.set_restart_path(app.program());
             cx.restart();
         }
     }
@@ -384,7 +384,7 @@ impl Pica {
         // Its signature only says that nothing was changed since it was made, so to macOS
         // each is another app.
         let signed_in = self.status.sources.iter().any(|source| source.connects);
-        let asks = signed_in.then(|| {
+        let asks = (signed_in && cfg!(target_os = "macos")).then(|| {
             let asks = "After that, macOS asks once more whether Pica may use your sign-ins.";
             words(asks.into())
         });

@@ -22,7 +22,6 @@ mod sign_in;
 mod suggest;
 mod timeline;
 mod tray;
-#[cfg(target_os = "macos")]
 mod update;
 mod upscale;
 #[cfg(any(target_os = "macos", windows))]

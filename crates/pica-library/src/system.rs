@@ -75,6 +75,9 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
     own::rename_new(from, to)
 }
 
+#[cfg(windows)]
+pub use own::tool;
+
 /// Whether videos and music can be played and written.
 pub const HAS_VIDEOS: bool = cfg!(any(target_os = "macos", windows));
 /// Whether the system itself finds faces, and says how good photos are. Elsewhere, Pica's
@@ -85,8 +88,6 @@ pub const HAS_VISION: bool = cfg!(target_os = "macos");
 pub const HAS_CLOUDS: bool = cfg!(any(target_os = "macos", windows));
 /// Whether the sign-in of Amazon's own app can be found.
 pub const HAS_AMAZON: bool = cfg!(target_os = "macos");
-/// Whether the app can replace itself with a newer one.
-pub const HAS_UPDATES: bool = cfg!(target_os = "macos");
 
 /// What the Trash is called, and moving something there.
 pub const TRASH: &str = own::TRASH;

@@ -97,7 +97,7 @@ jobs:
       - name: The download
         id: app
         run: |
-          scripts/package.sh linux target/release/pica dist
+          scripts/package.sh linux target/release/pica dist "$GITHUB_RUN_NUMBER"
           name="Pica-linux-${GITHUB_REF_NAME//\//-}-${GITHUB_SHA::7}.tar.gz"
           mv dist/pica.tar.gz "dist/$name"
           echo "file=dist/$name" >> "$GITHUB_OUTPUT"
@@ -155,7 +155,7 @@ jobs:
       - name: The download
         id: app
         run: |
-          scripts/package.sh windows target/release/pica.exe dist \
+          scripts/package.sh windows target/release/pica.exe dist "$GITHUB_RUN_NUMBER" \
             "$VCPKG_INSTALLATION_ROOT/installed/x64-windows-release"
           name="Pica-windows-${GITHUB_REF_NAME//\//-}-${GITHUB_SHA::7}.zip"
           mv dist/pica.zip "dist/$name"
@@ -223,7 +223,7 @@ jobs:
         run: |
           mv "$(find dist -name 'Pica-windows-*.zip')" Pica-windows-x86_64.zip
           mv "$(find dist -name 'Pica-linux-*.tar.gz')" Pica-linux-x86_64.tar.gz
-          # Installed copies replace themselves with this one.
+          # Installed copies replace themselves with these.
           mv "$(find dist -name '*.zip')" Pica.zip
           unzip -l Pica.zip | grep -q " Pica.app/Contents/MacOS/pica$"
           unzip -l Pica-windows-x86_64.zip | grep -q " Pica/pica.exe$"

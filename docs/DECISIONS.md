@@ -1569,19 +1569,21 @@ The files are made in the folder `copied` in the library, in the background, and
 - GitHub says which version is the newest, how large its `Pica.zip` is and what its checksum is. Where it is, only the code says. `fetch.rs`, which gets models, gets it, too, and each download has its own list of hosts.
 - The rules are those of `scripts/install.sh`. The new one is unpacked next to the old one, and has to be whole, signed, called `io.github.zz85.pica`, the version that was promised, and for this macOS. Until then, nothing changes. Nobody is asked for a password: who may not change the folder gets the page of the release instead.
 - Both change places in one step (`RENAME_SWAP`), so there's never a moment without Pica. The old one goes when Pica quits, because macOS wants to see that a program that runs is still the same.
+- **On Linux and Windows**, Pica is a folder of files, and `about.json` in it says what it is. Each new file takes the place of the one with its name, the program last, and if one can't, all go back. Only those files are touched, because the folder is a place where people put things. Windows lets a program that runs be moved, but not deleted or replaced, and its folder not be moved at all. So the old files wait next to it until Pica starts the next time. Both unpack with the system's own `tar`, and on Linux, `ldd` says first if the new one couldn't start.
 - **Restart** opens the new one with the same library. Otherwise, it's there the next time.
-- Only a release does that. One from cargo isn't in an app, and one from `scripts/bundle.sh` has the build number 0.
+- Only a release does that. One from cargo isn't in an app, and one from `scripts/bundle.sh` or `scripts/package.sh` has the build number 0.
 **Measured**: 1.3 s for all of it with a real release of 27 MB.
 **Alternatives Considered**:
 - Sparkle, which most Mac apps use: a second way to download, a framework to bundle and sign, and a list of versions to keep somewhere
 - To look without asking: it's only one request a day, but Pica says that nothing leaves the Mac unasked
 - To install while quitting: nobody would see if it went wrong
+- A folder for each version on Windows, and a small program that starts the newest: nothing would have to be moved, but it's one more program, and shortcuts to the old place would break
 - Signatures with a key of our own, whose private half would be a secret at GitHub: who can change releases there can most likely also start a build that uses it. A key that stays on one Mac would help, but then only that Mac could make releases. Still open; from the first version on that asks for signatures, every release needs one
 **Consequences**:
 - (+) Newer versions reach everybody, with two clicks
 - (-) Only HTTPS and GitHub vouch for what's installed, as with the script
 - (-) To macOS, each version is another app, so it asks again about the Keychain and some folders. A signature from Apple would end that
-- (-) Copies of 0.2.0 and before don't have it, and need the script once more
+- (-) Copies of 0.2.0 and before don't have it, and on Linux and Windows those of 0.5.0 and before. They need the script once more
 
 ## [Feature] Looking around in 360° photos
 
@@ -1666,7 +1668,6 @@ The files are made in the folder `copied` in the library, in the background, and
 - Hidden photos on Linux, as nobody asks who it is
 - HEIC as a format to export
 - RAW without a JPEG in it
-- Pica replacing itself. Running the line that installs it again does, `scripts/install.sh` on Linux and `scripts/install.ps1` on Windows
 
 **How it's checked**: GitHub runs the same tests there as here, those with the real window too, on a screen that nobody sees. So far that's only on the branch `feat/linux-windows`: on 1 January 2027, a third of the window tests still failed on Linux, mostly because they click where a Mac has its buttons, and Windows was too slow to finish them. Without a graphics card, the processor draws. So they say that pictures are right, and nothing about speed. `pica --measure` does, on a computer with a card.
 

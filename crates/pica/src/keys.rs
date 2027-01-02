@@ -2,7 +2,7 @@
 
 use crate::{lock, system, upscale, views::Arrangement, window::*};
 use gpui::{Action, KeyBinding, Menu, MenuItem};
-use pica_library::{Auto, Flag, HAS_AMAZON, HAS_CLOUDS, HAS_UPDATES, HAS_VIDEOS, TRASH, Upscaler};
+use pica_library::{Auto, Flag, HAS_AMAZON, HAS_CLOUDS, HAS_VIDEOS, TRASH, Upscaler};
 
 /// Keys work in the places named last: the grid, an open photo, or anywhere
 /// that nothing is being typed or asked.
@@ -339,7 +339,6 @@ fn is_here(action: &dyn Action) -> bool {
         && (HAS_CLOUDS || !is(&needs_clouds))
         // Those in cloud libraries can at least be opened in another app.
         && (HAS_VIDEOS || HAS_CLOUDS || !is(&[&PlayVideo]))
-        && (HAS_UPDATES || !is(&[&CheckForUpdates]))
         && (HAS_AMAZON || !is(&[&ConnectAmazon, &ShareLink, &StopSharing]))
         // Nobody should hide what they couldn't find again.
         && (lock::ASKS || !is(&[&ShowHidden, &Hide]))

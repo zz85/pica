@@ -80,8 +80,8 @@ cargo run --release -p pica-edit --example edit-bench -- mix test-photos/landsca
 # Cargo.toml, run any cargo command, commit, push, and push a tag with that version.
 # Only when the user asks for one
 git tag v0.2.0 && git push origin v0.2.0
-# Its Pica.zip is also what installed copies replace themselves with, so its name, the
-# tag's form (v0.2.0) and the bundle ID have to stay
+# Its files are also what installed copies replace themselves with, so their names, the
+# tag's form (v0.2.0), the bundle ID and what about.json says have to stay
 # What GitHub builds with every push
 scripts/bundle.sh target/release/pica dist
 ```

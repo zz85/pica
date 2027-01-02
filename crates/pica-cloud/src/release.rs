@@ -16,8 +16,15 @@ const LATEST: &str = "https://api.github.com/repos/zz85/pica/releases/latest";
 /// What people can read about them, and where their files are.
 const RELEASES: &str = "https://github.com/zz85/pica/releases";
 const HOSTS: &[&str] = &["api.github.com", "github.com", ".githubusercontent.com"];
-/// Every release has it. `scripts/install.sh` gets the same one.
-const FILE: &str = "Pica.zip";
+/// Every release has one for each system. `scripts/install.sh` and `install.ps1` get the
+/// same ones.
+pub const FILE: &str = if cfg!(target_os = "macos") {
+    "Pica.zip"
+} else if cfg!(windows) {
+    "Pica-windows-x86_64.zip"
+} else {
+    "Pica-linux-x86_64.tar.gz"
+};
 /// More than that isn't an answer.
 const ANSWER: u64 = 4 << 20;
 

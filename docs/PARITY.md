@@ -11,7 +11,6 @@ In the order they're worked on:
 | Videos: in the library, playing, Live Photos | there | missing | AVFoundation | GStreamer or FFmpeg |
 | Music in slideshows | there | missing | AVFoundation | The same |
 | Slideshows saved as videos | there | missing | AVFoundation | The same, and its encoders |
-| Pica replacing itself with a newer version | missing | missing | its own code | A program that runs can be renamed on Windows, but not replaced |
 | Google Photos and iCloud Photos | there | missing | WebKit, Keychain | On Linux, WebKitGTK and the Secret Service, or only the user's own browser |
 | Amazon Photos | missing | missing | the sign-in of Amazon's app | Somebody has to look at where Amazon's app for Windows keeps it. There's none for Linux |
 | Upscaling on the graphics card | processor | processor | Core ML | DirectML on Windows |

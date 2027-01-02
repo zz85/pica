@@ -44,6 +44,7 @@ use windows_sys::Win32::{
         ProcessStatus::{
             GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
         },
+        SystemInformation::GetSystemDirectoryW,
         Threading::{
             GetCurrentProcess, GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL,
             THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL,
@@ -118,6 +119,15 @@ pub fn resolve(path: &Path) -> io::Result<PathBuf> {
         rest.get(1) == Some(&u16::from(b':'))
     });
     Ok(plain.map_or(full.clone(), |plain| OsString::from_wide(plain).into()))
+}
+
+/// A program that comes with Windows. Looked for by its name alone, it could be another one.
+pub fn tool(name: &str) -> PathBuf {
+    let mut folder = [0; 261];
+    // SAFETY: it has the size that's given.
+    let length = unsafe { GetSystemDirectoryW(folder.as_mut_ptr(), folder.len() as u32) };
+    let folder = folder.get(..length as usize).unwrap_or_default();
+    PathBuf::from(OsString::from_wide(folder)).join(name)
 }
 
 pub fn is_private(path: &Path, info: &Metadata) -> bool {

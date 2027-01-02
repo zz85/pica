@@ -4,7 +4,7 @@
 //! own threads and says when something changed. Everything the UI calls on it
 //! returns at once, except where noted.
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 mod absent;
 mod advice;
 mod cache;
@@ -62,7 +62,6 @@ pub mod thumbs;
 pub mod tiles;
 mod transfers;
 mod trash;
-#[cfg(target_os = "macos")]
 pub mod update;
 mod upscale;
 mod versions;
@@ -83,8 +82,6 @@ mod whereabouts;
 mod why;
 mod yearly;
 
-#[cfg(not(target_os = "macos"))]
-pub use absent::update;
 #[cfg(target_os = "linux")]
 pub use absent::{clips, music, video};
 pub use advice::Advice;
@@ -104,9 +101,7 @@ pub use pica_cloud::{About, Change, Kind, Link, Service};
 pub use pica_models::{Caption, Place, THINGS, Upscaler, files::Model};
 pub use review::{Fault, Faulty, Review, Scope, Search};
 pub use search::{Findings, Found};
-pub use system::{
-    HAS_AMAZON, HAS_CLOUDS, HAS_UPDATES, HAS_VIDEOS, HAS_VISION, TO_TRASH, TRASH, on_disk,
-};
+pub use system::{HAS_AMAZON, HAS_CLOUDS, HAS_VIDEOS, HAS_VISION, TO_TRASH, TRASH, on_disk};
 pub use thumbs::Thumbs;
 pub use tiles::TileStore;
 pub use transfers::{Journey, Original};

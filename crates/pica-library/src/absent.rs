@@ -1,16 +1,13 @@
-//! What isn't everywhere so far: videos and music on Linux, and replacing the app with a
-//! newer one anywhere but on a Mac. Nobody is offered any of that there, see
-//! [`crate::HAS_VIDEOS`] and [`update::App::this`].
+//! What Linux doesn't have yet: videos and music. Nobody is offered any of that there, see
+//! [`crate::HAS_VIDEOS`].
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use std::convert::Infallible as Never;
 
-#[cfg(target_os = "linux")]
 fn nothing<T>() -> Result<T> {
-    anyhow::bail!("videos and music can't be used here yet")
+    bail!("videos and music can't be used here yet")
 }
 
-#[cfg(target_os = "linux")]
 pub mod clips {
     use super::*;
     use crate::media::{Details, Picture};
@@ -119,7 +116,6 @@ pub mod clips {
     }
 }
 
-#[cfg(target_os = "linux")]
 pub mod music {
     use super::*;
     use std::path::PathBuf;
@@ -154,7 +150,6 @@ pub mod music {
     }
 }
 
-#[cfg(target_os = "linux")]
 pub mod video {
     use super::{music::Songs, *};
     use std::path::{Path, PathBuf};
@@ -195,53 +190,6 @@ pub mod video {
         }
 
         pub fn finish(self) -> Result<PathBuf> {
-            match self.0 {}
-        }
-    }
-}
-
-pub mod update {
-    use super::*;
-    pub use pica_cloud::{
-        Stop,
-        release::{Release, Releases, Version},
-    };
-    use std::path::Path;
-
-    #[derive(Clone, Debug)]
-    pub struct App(Never);
-
-    #[derive(Debug)]
-    pub struct Replaced(#[allow(dead_code)] Never);
-
-    impl App {
-        pub fn this() -> Option<Self> {
-            None
-        }
-
-        pub fn path(&self) -> &Path {
-            match self.0 {}
-        }
-
-        pub fn folder(&self) -> &Path {
-            match self.0 {}
-        }
-
-        pub fn can_change(&self) -> bool {
-            match self.0 {}
-        }
-
-        pub fn replace(
-            &self,
-            _: &Releases,
-            _: &Release,
-            _: &Stop,
-            _: impl FnMut(u64),
-        ) -> Result<Replaced> {
-            match self.0 {}
-        }
-
-        pub fn sweep(&self) {
             match self.0 {}
         }
     }
