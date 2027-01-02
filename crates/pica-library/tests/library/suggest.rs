@@ -3,9 +3,22 @@
 use super::*;
 use image::imageops::{self, FilterType};
 use pica_library::{
-    Auto, Change, Did, Done, Fault, Filter, Idea, Kind, OWN, Part, Review, Scope, Search, Share,
-    Stack, Why,
+    Auto, Change, Did, Done, Fault, Filter, HAS_VISION, Idea, Kind, Model, OWN, Part, Readiness,
+    Review, Scope, Search, Share, Stack, Why,
 };
+
+/// A library with what it takes to look at photos. On a Mac, nothing.
+fn seeing(dir: &Path) -> Library {
+    let library = open(dir);
+    if !HAS_VISION {
+        library.get_model(Model::Sight);
+        wait("a model", || {
+            let is_there = library.status().judge() == Readiness::Ready;
+            is_there.then_some(())
+        });
+    }
+    library
+}
 
 /// What came of the last thing the user asked for.
 fn done(library: &Library) -> Done {
@@ -92,7 +105,6 @@ fn shot_at(from: &Path, to: &Path, (width, height): (u32, u32), taken: &str) {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "macos"), ignore = "nothing looks at photos here")]
 fn duplicates_are_looked_for_by_their_time_first() {
     let temp = Temp::new("same-time");
     let (photos, dir) = (temp.folder("photos"), temp.folder("library"));
@@ -108,7 +120,7 @@ fn duplicates_are_looked_for_by_their_time_first() {
             fs::copy(&drawn, at("1 sent.png")).unwrap();
         }
     }
-    let library = open(&dir);
+    let library = seeing(&dir);
     library.look_at(&photos);
     settled(&library, "looking", |view, _| view.photos.len() == 8);
     let (find, scope) = (
@@ -142,7 +154,7 @@ fn duplicates_are_looked_for_by_their_time_first() {
     assert!(search(Search::SameTime(0)).is_thorough);
     // What's known now is still known the next time.
     drop((find, library));
-    let library = open(&dir);
+    let library = seeing(&dir);
     library.look_at(&photos);
     settled(&library, "looking again", |view, _| view.photos.len() == 8);
     let again = library.reviewer()(&scope, Search::SameTime(0)).unwrap();
@@ -151,12 +163,11 @@ fn duplicates_are_looked_for_by_their_time_first() {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "macos"), ignore = "nothing looks at photos here")]
 fn photos_that_could_go_are_found_and_can_stay() {
     let temp = Temp::new("review");
     let (photos, dir) = (mess(&temp), temp.folder("library"));
     let before = snapshot(&photos);
-    let library = open(&dir);
+    let library = seeing(&dir);
     library.look_at(&photos);
     settled(&library, "looking", |view, _| view.photos.len() == 7);
     let found = review(&library);
@@ -228,7 +239,7 @@ fn photos_that_could_go_are_found_and_can_stay() {
     drop(library);
 
     // Everything is remembered, and nothing has touched the files.
-    let library = open(&dir);
+    let library = seeing(&dir);
     library.look_at(&photos);
     settled(&library, "looking again", |view, _| view.photos.len() == 7);
     let again = review(&library);
@@ -310,7 +321,7 @@ fn pica_has_albums_of_its_own() {
             day.into(),
         );
     }
-    let library = open(&dir);
+    let library = seeing(&dir);
     library.look_at(&photos);
     settled(&library, "looking", |view, _| view.photos.len() == 4);
     library.keep(library.view().source.unwrap());
@@ -356,7 +367,7 @@ fn pica_has_albums_of_its_own() {
     library.dismiss_error();
     drop(library);
 
-    let library = open(&dir);
+    let library = seeing(&dir);
     settled(&library, "opening again", |view, status| {
         view.photos.len() == 4 && status.albums == 1
     });
@@ -381,7 +392,7 @@ fn own_albums_get_another_name_and_go() {
             day.into(),
         );
     }
-    let library = open(&dir);
+    let library = seeing(&dir);
     library.look_at(&photos);
     settled(&library, "looking", |view, _| view.photos.len() == 3);
     library.keep(library.view().source.unwrap());
@@ -463,7 +474,7 @@ fn own_albums_get_another_name_and_go() {
     library.remove_albums(vec![lisbon], true, false);
     done(&library);
     drop(library);
-    let library = open(&dir);
+    let library = seeing(&dir);
     list(&library, &[boats]);
     library.remove_albums(vec![lisbon], false, true);
     said(&library);
@@ -471,7 +482,6 @@ fn own_albums_get_another_name_and_go() {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "macos"), ignore = "nothing looks at photos here")]
 fn albums_are_suggested_until_the_user_says_no() {
     let temp = Temp::new("ideas");
     let (photos, dir) = (temp.folder("photos/Lisbon"), temp.folder("library"));
@@ -484,7 +494,7 @@ fn albums_are_suggested_until_the_user_says_no() {
         );
         scene(&photos.join(name), shot + 1, 0);
     }
-    let library = open(&dir);
+    let library = seeing(&dir);
     library.look_at(&temp.folder("photos"));
     settled(&library, "looking", |view, _| view.photos.len() == 48);
     let source = library.view().source;
@@ -535,7 +545,6 @@ fn albums_are_suggested_until_the_user_says_no() {
 }
 
 #[test]
-#[cfg_attr(not(target_os = "macos"), ignore = "nothing looks at photos here")]
 fn what_pica_would_pick_and_reject_are_filters() {
     let temp = Temp::new("picks");
     let (photos, dir) = (temp.folder("photos"), temp.folder("library"));
@@ -552,7 +561,7 @@ fn what_pica_would_pick_and_reject_are_filters() {
         let name = format!("2026-04-01_16-50-0{second}_000.jpg");
         scene(&photos.join(name), 48, second * 9);
     }
-    let library = open(&dir);
+    let library = seeing(&dir);
     library.look_at(&photos);
     settled(&library, "looking", |view, _| view.photos.len() == 50);
     let advise = library.adviser();
@@ -660,7 +669,7 @@ fn stacks_bring_their_other_photos() {
             shot * 9,
         );
     }
-    let library = open(&dir);
+    let library = seeing(&dir);
     library.look_at(&photos);
     settled(&library, "looking", |view, _| view.photos.len() == 6);
     library.fetch(&library.view().photos);

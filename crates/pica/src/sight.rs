@@ -9,7 +9,7 @@ use crate::{
     window::{ACCENT, Pica, SECONDARY, button, overlay},
 };
 use gpui::{Context, Div, IntoElement, SharedString, Stateful, div, prelude::*, px, rgb};
-use pica_library::{Description, Found, Kind, Model, Part, Readiness, Show, THINGS};
+use pica_library::{Description, Found, HAS_VISION, Kind, Model, Part, Readiness, Show, THINGS};
 use std::sync::Arc;
 
 /// The settings for whether searches and the page of people say what they could do with
@@ -326,11 +326,17 @@ pub fn title(model: Model) -> (&'static str, String) {
 
 pub fn explain(model: Model) -> Div {
     let does = match model {
-        Model::Sight => format!(
-            "Pica can look for {} things in your photos, such as dogs, boats and sunsets. It \
-             can find others that look like one, and whatever you search for.",
-            THINGS.len()
-        ),
+        Model::Sight => {
+            let does = format!(
+                "Pica can look for {} things in your photos, such as dogs, boats and sunsets. \
+                 It can find others that look like one, and whatever you search for.",
+                THINGS.len()
+            );
+            match HAS_VISION {
+                true => does,
+                false => does + " Auto Picks and Clean Up need it, too.",
+            }
+        }
         Model::Captions => "Pica can write a sentence about a photo, and some words for what's \
                             in it. Searches look into those, too. Each photo takes a second or \
                             two."
@@ -344,6 +350,17 @@ pub fn explain(model: Model) -> Div {
                              The original stays as it is, and you can always go back to it."
             .to_owned(),
     };
+    explain_with(model, does)
+}
+
+/// What the same model says about how good photos are, for systems that can't.
+pub fn explain_judge() -> Div {
+    let does = "Pica can say which of your photos are the best, which could go, and what would \
+                make an album. The same model finds photos by what's in them.";
+    explain_with(Model::Sight, does.to_owned())
+}
+
+fn explain_with(model: Model, does: String) -> Div {
     let by = match model {
         Model::Sight => "Google",
         Model::Captions => "Liquid AI",

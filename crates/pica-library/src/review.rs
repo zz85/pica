@@ -855,7 +855,7 @@ impl Shared {
         if photos.iter().any(|photo| new(&photo)) {
             self.glances.start(photos.to_vec());
         }
-        self.stacks.is_busy() || self.glances.is_busy()
+        self.stacks.is_busy() || self.is_looking()
     }
 
     /// Splits the photos that nobody has looked at yet: how many are up soon, and
@@ -902,7 +902,7 @@ impl Shared {
         // What's found out after this isn't in the answer.
         let mut is_busy = match is_thorough && search != Search::Known {
             true => self.look_closer(&photos),
-            false => self.stacks.is_busy() || self.glances.is_busy(),
+            false => self.stacks.is_busy() || self.is_looking(),
         };
         let (shots, papers) = self.shots(scope.source, &all)?;
         let mounted: HashSet<i64> = {

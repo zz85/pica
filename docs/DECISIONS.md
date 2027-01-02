@@ -1631,12 +1631,11 @@ The files are made in the folder `copied` in the library, in the background, and
 - **Keys** have `Ctrl` for `⌘`, and what Pica says about them does, too.
 - **The menu** is behind a button in the corner, because windows there have none of their own. Some desktops, such as GNOME, draw no title either. Then Pica does, with buttons to close, shrink and grow the window.
 
-**Left out for now**, and offered nowhere instead of failing:
+**Left out for now**, and offered nowhere instead of failing. [PARITY.md](PARITY.md) has what each takes, and the order:
 - Cloud libraries on Linux, as their sign-ins need a page of the web in the window and a safe place, and Amazon Photos on Windows, as nobody has looked at where Amazon's app keeps its sign-in there
 - Videos, music, and slideshows as videos, which AVFoundation does
 - Hidden photos, as nobody asks who it is
 - HEIC as a format to export
-- What Apple's Vision knows: sharpness, looks, and so Auto Picks, Auto Rejects, Clean Up and suggested albums. Search by content, captions and people work, as their models are Pica's own
 - Undeveloped photos (RAW) and AVIF
 - On Windows, moving rejects to the Recycle Bin, as nothing says where something went, and so there'd be no way back
 - Pica replacing itself. Running the line that installs it again does, `scripts/install.sh` on Linux and `scripts/install.ps1` on Windows
@@ -1656,6 +1655,49 @@ The files are made in the folder `copied` in the library, in the background, and
 - (-) Copies of GPUI's renderers are 13,500 lines in this repository that aren't Pica's
 - (-) On Windows, space from removed photos only comes back in pieces of 64 KB
 - (-) The mouse stays visible in slideshows there
+
+## [Feature] Auto Picks and Clean Up without Apple's Vision
+
+**Date**: 2027-01-01
+**Status**: Decided, working. On Windows and Linux only
+**Context**: On a Mac, Vision says how good a photo looks, whether it's a note, how people came out, and which photos show the same. Auto Picks, Auto Rejects, Clean Up, suggested albums and what Pica says on photos go by that, so Windows and Linux had none of them.
+**Decision**: There, the model that finds photos by what's in them says all of it. It looks at every photo once anyway, and keeps 768 numbers for each.
+
+| What Vision says | What it is there |
+|---|---|
+| How good it looks | How much closer those numbers are to six phrases for good photos ("high quality photo", "sharp focus, shallow depth of field") than to six for bad ones ("low quality photo", "a cluttered messy scene"). Pica's own measure of sharpness takes up to .6 off, as the model sees photos so small that it hardly notices blur |
+| Whether it's a note | It has **Documents** or **Screens** in it, as on the page of things |
+| What it looks like | 256 bits that say which side of 256 random directions the numbers are on, as with Vision's own |
+| How people came out | How clear and how large the faces are that [Pica has found](#feature-pica-knows-whos-in-photos), if it may look for people |
+| Where people are, for slideshows and collages | The same faces, turned and cropped with the photo. Without any, it's the middle |
+
+- **The model is a download of 690 MB**, so the first click on any of these asks for it, and then goes on with what was clicked. Nothing is suggested before. With it, search by content works, too.
+- **The Mac keeps Vision**: it's there already, a bit better, and nothing has to be downloaded.
+- Photos that somebody waits for are looked at first.
+- All limits are the same on all systems, as the numbers are on Vision's scale.
+
+**Measured** with 5,000 public photos from COCO, next to what Vision says about them:
+
+| | |
+|---|---|
+| How good photos look, in the same order (Spearman) | .65 |
+| A blurred version of a photo is worse / a shaken one / a dark one | 100% / 96% / 98% of 400. Vision: 100% each |
+| A tilted one is worse | 49%, so it doesn't notice. Vision: 85% |
+| Bits that differ between two shots of one thing, in the middle | 18. Vision: 18 |
+| The same for two photos that have nothing in common | 78. Vision: 90. The limits are 36 and 40 |
+| The middle of the people, next to Vision's | 2.4% of the photo away for half of them |
+
+And 60 photos in four versions each, two of them blurred or dark: the 60 groups were found, and all picks were among the better ones.
+**Alternatives Considered**:
+- To learn from Vision's answers: .77 instead of .65, but this would be a copy of Apple's work in a public repository
+- A model made for judging photos: one more download, and those with a free license are for other image encoders than this one
+- Clean Up without the model, for copies, duplicates and blurry photos only: two kinds of Clean Up to explain
+- Simple ways to find what stands out in a photo, for slideshows: contrast and color were further from Vision's answer than the middle is
+**Consequences**:
+- (+) Tests of all this run on all three systems
+- (-) About 25 ms for each photo on an M4 Pro, so 100,000 take 40 minutes there, and longer on most computers. Vision needs 13 ms
+- (-) Closed eyes aren't noticed
+- (-) The phrases know what photos usually are: a messy room looks bad to them, whoever lives there
 
 ## [Technical] Signing in to cloud libraries on Windows
 

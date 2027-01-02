@@ -1,7 +1,7 @@
 //! Asks Apple's Vision about pictures. It runs on this Mac.
 
 use crate::{
-    glance::{Glance, Print},
+    glance::{Glance, Hearsay, Print},
     subject::Subject,
 };
 use anyhow::{Context as _, Result, anyhow, ensure};
@@ -16,6 +16,7 @@ use objc2_vision::{
     VNDetectFaceRectanglesRequest, VNElementType, VNGenerateAttentionBasedSaliencyImageRequest,
     VNGenerateImageFeaturePrintRequest, VNImageRequestHandler, VNRequest,
 };
+use pica_models::Place;
 use std::sync::{Condvar, LazyLock, Mutex};
 
 /// How many threads may ask Vision at once. With as many as there are cores, all of
@@ -48,8 +49,8 @@ fn request_error(error: Retained<NSError>) -> anyhow::Error {
     anyhow!("Vision says: {}", error.localizedDescription())
 }
 
-/// What it says about a photo in general.
-pub fn glance(jpeg: &[u8]) -> Result<Glance> {
+/// What it says about a photo in general. Nobody else has to.
+pub fn glance(jpeg: &[u8], _: f32, _: &Hearsay) -> Result<Glance> {
     autoreleasepool(|_| {
         // SAFETY: these are made and used on this thread only, and Vision has set
         // their results by the time it returns.
@@ -116,8 +117,8 @@ fn print_of(features: &[f32]) -> Print {
     Print(bits)
 }
 
-/// What a photo is of.
-pub fn subject(picture: &[u8]) -> Result<Option<Subject>> {
+/// What a photo is of. Nobody else has to say where people are.
+pub fn subject(picture: &[u8], _: &[Place]) -> Result<Option<Subject>> {
     autoreleasepool(|_| {
         // SAFETY: both are made and used on this thread only, and Vision has set
         // their results by the time it returns.
@@ -129,10 +130,7 @@ pub fn subject(picture: &[u8]) -> Result<Option<Subject>> {
 
             let faces = faces.results().into_iter().flatten();
             let faces: Vec<_> = faces.map(|face| part(face.boundingBox(), true)).collect();
-            // People further away just happen to be there.
-            let tallest = faces.iter().map(|face| face.height).fold(0.0, f64::max);
-            let close = faces.into_iter().filter(|f| f.height > tallest * 0.4);
-            if let Some(people) = close.reduce(Subject::with) {
+            if let Some(people) = Subject::of_people(faces) {
                 return Ok(Some(people));
             }
             let sights = sights.results().into_iter().flatten();

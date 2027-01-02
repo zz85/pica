@@ -70,6 +70,11 @@ impl Lookout {
         state.needed || state.busy
     }
 
+    /// Whether a photo can't be opened.
+    pub fn has_failed(&self, photo: u32) -> bool {
+        self.state.lock().unwrap().failed.contains(&photo)
+    }
+
     /// Somebody has asked a model something, so it stays for a while.
     pub fn asked(&self) {
         self.state.lock().unwrap().asked = Some(Instant::now());

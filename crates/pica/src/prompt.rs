@@ -14,7 +14,7 @@ use gpui::{
     Animation, AnimationExt as _, AppContext as _, Context, Div, ElementId, FontWeight,
     IntoElement, MouseButton, Pixels, Point, Stateful, Task, div, prelude::*, px, rgb, rgba,
 };
-use pica_library::{Advice, Among, Auto, Flag, Mark, Part, Scope, Search, Show, Stack};
+use pica_library::{Advice, Among, Auto, Flag, Mark, Part, Readiness, Scope, Search, Show, Stack};
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 /// How long the mouse has to be on a photo.
@@ -147,7 +147,7 @@ impl Pica {
         if is_elsewhere || part.is_suggested() || *part == Part::Trash {
             return None;
         }
-        if !self.has(Setting::Prompts) {
+        if !self.has(Setting::Prompts) || self.status.judge() != Readiness::Ready {
             return None;
         }
         let stage = self.stage.borrow();

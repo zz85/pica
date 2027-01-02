@@ -5,7 +5,8 @@
 //! models-bench captions <models> <photos>   what it writes about them
 //! models-bench look <models> <photos> <to>  what each photo means, as a file
 //! models-bench read <models> <lines> <to>   the same for each line of a text
-//! models-bench things <models>              what THINGS mean, for the assets
+//! models-bench things <models>              what THINGS and good photos mean, for the
+//!                                            assets
 //! models-bench faces <models> <photos> <to> all faces in photos, as a file of lines
 //! models-bench upscale <models> <photo> <to> makes it larger in every way, and draws
 //!                                            meanwhile, as the app would
@@ -13,7 +14,7 @@
 
 use anyhow::{Context as _, Result, bail};
 use pica_edit::{Developer, Edit, Gpu, Pixels, Place};
-use pica_models::{Enlarger, Eye, Faces, Meaning, Reader, THINGS, Upscaler, Writer};
+use pica_models::{Enlarger, Eye, Faces, Meaning, Reader, THINGS, Upscaler, Writer, taste};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
@@ -138,7 +139,11 @@ fn read(models: &Path, lines: &Path, to: &Path) -> Result<()> {
     let mut reader = Reader::open(models, 4)?;
     let mut all: Vec<u8> = Vec::new();
     for line in std::fs::read_to_string(lines)?.lines() {
-        all.extend(reader.read(line)?.0.map(|number| number as u8));
+        let meaning = match line.strip_prefix('=') {
+            Some(words) => reader.read_all(words)?,
+            None => reader.read(line)?,
+        };
+        all.extend(meaning.0.map(|number| number as u8));
     }
     Ok(std::fs::write(to, all)?)
 }
@@ -151,8 +156,21 @@ fn things(models: &Path) -> Result<()> {
         let meaning = Meaning::of_all(&phrases.collect::<Result<Vec<_>>>()?)?;
         all.extend(meaning.0.map(|number| number as u8));
     }
-    let to = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/things.i8");
-    Ok(std::fs::write(to, all)?)
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    std::fs::write(assets.join("things.i8"), all)?;
+    let mut sum = |words: &[&str]| -> Result<Vec<f32>> {
+        let mut sum = vec![0.0; Meaning::SIZE];
+        for words in words {
+            let own = reader.read_all(words)?.0.into_iter();
+            let own = own.map(|number| f32::from(number) / words.len() as f32);
+            sum.iter_mut().zip(own).for_each(|(sum, own)| *sum += own);
+        }
+        Ok(sum)
+    };
+    let better = sum(&taste::GOOD)?.into_iter().zip(sum(&taste::BAD)?);
+    let better: Vec<f32> = better.map(|(good, bad)| good - bad).collect();
+    let better = Meaning::new(&better)?.0.map(|number| number as u8);
+    Ok(std::fs::write(assets.join("beauty.i8"), better)?)
 }
 
 /// For each face its photo, place, how sure and how clear it is, and what it looks like.

@@ -1,7 +1,7 @@
 //! Cleaning up, what to pick, and suggested albums.
 
 use super::*;
-use pica_library::OWN;
+use pica_library::{HAS_VISION, OWN};
 
 /// The mark of what could go, on the second photo of the first two groups.
 const MARKS: [(u32, u32); 2] = [(492, 108), (492, 337)];
@@ -22,6 +22,21 @@ fn scene(path: &Path, color: [u8; 3], kind: u32, across: u32) {
 }
 
 impl Desk {
+    /// An empty folder, and what it takes to look at photos. On a Mac, that's nothing.
+    fn seeing(name: &str) -> (Self, PathBuf) {
+        let (desk, photos) = Self::empty(name);
+        desk.see();
+        (desk, photos)
+    }
+
+    fn see(&self) {
+        let models = self.dir.join("library/models");
+        if !HAS_VISION {
+            fs::create_dir_all(&models).unwrap();
+            fs::write(models.join("pretend"), "").unwrap();
+        }
+    }
+
     /// How many photos are rejected, and how many are picked.
     fn decided(&self, count: usize) -> (usize, usize) {
         let library = self.remembers(count);
@@ -46,7 +61,7 @@ fn marked(picture: &RgbaImage) -> [bool; 2] {
 
 #[test]
 fn similar_shots_are_cleaned_up_one_group_after_another() {
-    let (desk, photos) = Desk::empty("clean-up");
+    let (desk, photos) = Desk::seeing("clean-up");
     for (day, color) in [(1, [230, 90, 70]), (2, [80, 190, 90]), (3, [80, 110, 230])] {
         for shot in 0..2 {
             let name = format!("2026-04-0{day}_10-00-0{}_000.jpg", shot * 4);
@@ -79,6 +94,27 @@ fn similar_shots_are_cleaned_up_one_group_after_another() {
     assert!(!near(at(&out, (300, 110)), [26; 3]));
 }
 
+#[test]
+#[cfg(not(target_os = "macos"))]
+fn the_model_is_asked_for_before_anything_is_suggested() {
+    let (desk, photos) = Desk::empty("clean-first");
+    for shot in 0..2 {
+        let name = format!("2026-04-01_10-00-0{}_000.jpg", shot * 4);
+        scene(&photos.join(name), [230, 90, 70], 1, shot * 9);
+    }
+    let models = desk.dir.join("library/models");
+    for open in ["shift-x", "alt-shift-p", "shift-b"] {
+        let no = desk.after(&format!("{open} escape"));
+        assert!(!models.exists(), "{open}");
+        // The photos are still there.
+        assert!(!near(at(&no, (300, 110)), [26; 3]), "{open}");
+    }
+    // After a yes, it's what was asked for.
+    assert!(marked(&desk.after("shift-x enter"))[0]);
+    assert!(models.exists());
+    assert!(marked(&desk.after("shift-x"))[0]);
+}
+
 /// How much is written in white and in orange in an area.
 fn written(picture: &RgbaImage, left: u32, top: u32, width: u32, height: u32) -> (usize, usize) {
     let spots = (top..top + height).flat_map(|y| (left..left + width).map(move |x| (x, y)));
@@ -92,7 +128,7 @@ fn written(picture: &RgbaImage, left: u32, top: u32, width: u32, height: u32) ->
 
 #[test]
 fn photos_that_could_go_say_why() {
-    let (desk, photos) = Desk::empty("clean-why");
+    let (desk, photos) = Desk::seeing("clean-why");
     let at_day = |day: u32| photos.join(format!("2026-04-0{day}_10-00-00_000.jpg"));
     let save = |picture: image::DynamicImage, name: &str| {
         picture.to_rgb8().save(photos.join(name)).unwrap();
@@ -153,7 +189,7 @@ fn photos_that_could_go_say_why() {
 fn everything_is_looked_at_once_the_user_asks() {
     /// More than Pica looks at without a question.
     const MANY: u32 = 510;
-    let (desk, photos) = Desk::empty("clean-many");
+    let (desk, photos) = Desk::seeing("clean-many");
     std::thread::scope(|scope| {
         for part in 0..6 {
             let photos = &photos;
@@ -191,7 +227,7 @@ fn everything_is_looked_at_once_the_user_asks() {
 
 #[test]
 fn everything_suggested_goes_or_comes_back_at_once() {
-    let (desk, photos) = Desk::empty("clean-all");
+    let (desk, photos) = Desk::seeing("clean-all");
     for day in 1..=3 {
         for shot in 0..2 {
             let name = format!("2026-04-0{day}_10-00-0{}_000.jpg", shot * 4);
@@ -203,6 +239,7 @@ fn everything_suggested_goes_or_comes_back_at_once() {
     assert_eq!(marked(&seen), [false; 2]);
     assert_eq!(desk.decided(6), (3, 0));
     fs::remove_dir_all(desk.dir.join("library")).unwrap();
+    desk.see();
     let seen = desk.after(&format!("{open} cmd-shift-x cmd-z"));
     assert_eq!(marked(&seen), [true; 2]);
     assert_eq!(desk.decided(6), (0, 0));
@@ -218,7 +255,7 @@ fn everything_suggested_goes_or_comes_back_at_once() {
 
 #[test]
 fn extra_copies_go_to_the_trash_after_a_question() {
-    let (desk, photos) = Desk::empty("clean-copies");
+    let (desk, photos) = Desk::seeing("clean-copies");
     // Names that nothing else in the Trash has.
     let ours = |day: u32| format!("2026-04-0{day}_pica-{}.jpg", std::process::id());
     fs::create_dir(photos.join("backup")).unwrap();
@@ -258,7 +295,7 @@ fn extra_copies_go_to_the_trash_after_a_question() {
 const PHOTOS: u32 = 48;
 
 fn a_day_in_lisbon(name: &str) -> (Desk, PathBuf) {
-    let (desk, photos) = Desk::empty(name);
+    let (desk, photos) = Desk::seeing(name);
     let folder = photos.join("Lisbon");
     fs::create_dir(&folder).unwrap();
     for shot in 0..PHOTOS {
@@ -355,7 +392,7 @@ fn the_best_are_picked_once_the_user_says_so() {
 
 /// Two shots of the same thing on each of three days, and another photo on a fourth.
 fn two_of_each(name: &str) -> Desk {
-    let (desk, photos) = Desk::empty(name);
+    let (desk, photos) = Desk::seeing(name);
     for (day, shots) in [(1, 2), (2, 2), (3, 2), (4, 1)] {
         for shot in 0..shots {
             let name = format!("2026-04-0{day}_10-00-0{}_000.jpg", shot * 4);
@@ -373,6 +410,7 @@ fn what_pica_would_do_is_a_filter_in_every_view() {
         desk.after(&format!("{apart} {keys}"));
         assert_eq!(desk.decided(7), wanted, "{keys}");
         fs::remove_dir_all(desk.dir.join("library")).unwrap();
+        desk.see();
     };
     for view in ["", "v", "v v v"] {
         decides(&format!("{view} alt-shift-x cmd-a x"), (3, 0));
@@ -458,6 +496,7 @@ fn a_photo_says_what_pica_would_do_with_it() {
 
     // Without any of that.
     fs::remove_dir_all(desk.dir.join("library")).unwrap();
+    desk.see();
     let off = ["prompts", "stacks"].map(switch).join(" ");
     desk.after(&format!("v cmd-, {off} enter"));
     assert_eq!((seen(&best), seen("right right")), ((0, 0), (0, 0)));

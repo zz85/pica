@@ -7,7 +7,7 @@ use crate::{
     window::{ACCENT, BORDER, HOVER, PANEL, Pica, SECONDARY, button},
 };
 use gpui::{AnyElement, Context, Div, SharedString, Stateful, div, prelude::*, px, relative, rgb};
-use pica_library::{Auto, EVERYTHING, HAS_VISION, Part, Progress, Source};
+use pica_library::{Auto, EVERYTHING, Part, Progress, Source};
 
 impl Pica {
     pub fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -93,26 +93,22 @@ impl Pica {
                                             this.show_today(cx);
                                         })),
                                 )
-                                .children(HAS_VISION.then(|| {
+                                .child(
                                     row("clean up", "Clean Up", page == Some(Page::CleanUp))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             if this.page() != Some(Page::CleanUp) {
                                                 this.clean_up(cx);
                                             }
-                                        }))
-                                }))
-                                .children(HAS_VISION.then(|| {
-                                    row("auto picks", "Auto Picks", is_picks).on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.show_auto(Auto::Best, cx);
-                                        },
-                                    ))
-                                }))
-                                .children(HAS_VISION.then(|| {
-                                    row("ideas", "Albums", is_idea).on_click(
-                                        cx.listener(|this, _, _, cx| this.suggest_albums(cx)),
-                                    )
-                                }))
+                                        })),
+                                )
+                                .child(row("auto picks", "Auto Picks", is_picks).on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.show_auto(Auto::Best, cx);
+                                    }),
+                                ))
+                                .child(row("ideas", "Albums", is_idea).on_click(
+                                    cx.listener(|this, _, _, cx| this.suggest_albums(cx)),
+                                ))
                         },
                     )
                     .when(!clouds.is_empty(), |list| {

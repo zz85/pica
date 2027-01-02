@@ -3,7 +3,7 @@
 use crate::{lock, system, upscale, views::Arrangement, window::*};
 use gpui::{Action, KeyBinding, Menu, MenuItem};
 use pica_library::{
-    Auto, Flag, HAS_AMAZON, HAS_CLOUDS, HAS_TRASH, HAS_UPDATES, HAS_VIDEOS, HAS_VISION, Upscaler,
+    Auto, Flag, HAS_AMAZON, HAS_CLOUDS, HAS_TRASH, HAS_UPDATES, HAS_VIDEOS, Upscaler,
 };
 
 /// Keys work in the places named last: the grid, an open photo, or anywhere
@@ -324,18 +324,6 @@ fn is_here(action: &dyn Action) -> bool {
         &SkipOn,
         &ToggleSound,
     ];
-    let needs_vision: [&dyn Action; 10] = [
-        &CleanUp,
-        &SuggestAlbums,
-        &AutoPick,
-        &ShowAuto(Auto::Best),
-        &ShowAuto(Auto::Rejects),
-        &RejectAll,
-        &KeepSuggested,
-        &NextSuggestions,
-        &PreviousSuggestions,
-        &LookAtEverything,
-    ];
     let needs_clouds: [&dyn Action; 9] = [
         &ConnectGoogle,
         &ConnectICloud,
@@ -348,7 +336,6 @@ fn is_here(action: &dyn Action) -> bool {
         &DownloadTo,
     ];
     (HAS_VIDEOS || !is(&needs_videos))
-        && (HAS_VISION || !is(&needs_vision))
         && (HAS_CLOUDS || !is(&needs_clouds))
         && (HAS_TRASH || !is(&[&TrashRejected]))
         && (HAS_UPDATES || !is(&[&CheckForUpdates]))

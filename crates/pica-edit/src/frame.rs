@@ -57,6 +57,15 @@ impl Affine {
             self.right[1] * x + self.down[1] * y + self.origin[1],
         )
     }
+
+    /// The other way round: takes a place in the original to the one in the result, which
+    /// may be outside of that.
+    pub fn undo(&self, x: f32, y: f32) -> (f32, f32) {
+        let ([a, c], [b, d]) = (self.right, self.down);
+        let (x, y) = (x - self.origin[0], y - self.origin[1]);
+        let whole = a * d - b * c;
+        ((d * x - b * y) / whole, (a * y - c * x) / whole)
+    }
 }
 
 impl Frame {
@@ -258,6 +267,9 @@ mod tests {
             ..Default::default()
         };
         let middle = |frame: &Frame| frame.to_original(PHOTO).apply(0.5, 0.5);
+        let there = frame.to_original(PHOTO);
+        let (x, y) = there.apply(0.2, 0.9);
+        assert!(near(there.undo(x, y), (0.2, 0.9)));
         for _ in 0..4 {
             assert!(near(middle(&frame), (0.3, 0.4)), "{frame:?}");
             frame.mirror();

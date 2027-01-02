@@ -6,17 +6,19 @@
 
 use crate::{
     catalog::{Before, Catalog, Face, Person},
+    glance::came_out,
     library::{Progress, Shared},
     lookout::{self, BATCH, Lookout, Next, THREADS},
     media,
     people::{self, Known, Loose, News, Sum},
     priority,
     slots::Slots,
+    system::HAS_VISION,
     view::is_same_name,
 };
 use anyhow::{Context as _, Result, ensure};
 use pica_cloud::Kind;
-use pica_edit::Pixels;
+use pica_edit::{Frame, Pixels};
 use pica_models::{self as models, Look, Place, files::Model};
 use rayon::ThreadPool;
 use std::{
@@ -507,6 +509,14 @@ impl Faces {
         faces
     }
 
+    /// Where faces are in a photo as the camera saw it, and how clear they are.
+    pub fn clear(&self, photo: u32) -> Vec<(Place, f32)> {
+        let known = self.known.read().unwrap();
+        let faces = known.of_photo.get(&photo).into_iter().flatten();
+        let faces = faces.filter_map(|number| known.face(*number));
+        faces.map(|face| (face.place, face.clear)).collect()
+    }
+
     /// Compares new faces with all others, and everyone with each other. Returns
     /// whether that has changed anything.
     fn group(&self, shared: &Shared, threads: &ThreadPool) -> Result<bool> {
@@ -711,6 +721,10 @@ fn look(shared: &Shared, threads: &ThreadPool, finder: &mut Option<models::Faces
                     // If somebody did before, it's up again.
                     if catalog.thumbs(*photo)?.0 == Some(*place) {
                         new += faces.add(catalog, *photo, found)?;
+                        if !HAS_VISION {
+                            let clear = came_out(&faces.clear(*photo));
+                            shared.glances.know_faces(catalog, *photo, clear)?;
+                        }
                     }
                 }
                 Ok(new)
@@ -729,7 +743,56 @@ fn look(shared: &Shared, threads: &ThreadPool, finder: &mut Option<models::Faces
     group()
 }
 
+/// Where a part of a photo is once that's turned and cropped. None if most of it is gone.
+fn within(frame: &Frame, shape: f32, place: Place) -> Option<Place> {
+    const WIDTH: f32 = 10_000.0;
+    let size = (WIDTH as u32, ((WIDTH / shape.max(0.01)) as u32).max(1));
+    let to = frame.to_original(size);
+    let (right, bottom) = (place.left + place.width, place.top + place.height);
+    let (x, y) = to.undo((place.left + right) / 2.0, (place.top + bottom) / 2.0);
+    if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+        return None;
+    }
+    let corners = [
+        (place.left, place.top),
+        (right, place.top),
+        (place.left, bottom),
+        (right, bottom),
+    ];
+    let corners = corners.map(|(x, y)| to.undo(x, y));
+    let (mut low, mut high) = ((1.0f32, 1.0f32), (0.0f32, 0.0f32));
+    for (x, y) in corners {
+        low = (low.0.min(x.max(0.0)), low.1.min(y.max(0.0)));
+        high = (high.0.max(x.min(1.0)), high.1.max(y.min(1.0)));
+    }
+    Some(Place {
+        left: low.0,
+        top: low.1,
+        width: high.0 - low.0,
+        height: high.1 - low.1,
+    })
+}
+
 impl Shared {
+    /// Where faces are in a photo as it's shown, if they were looked for.
+    pub fn faces_shown(&self, photo: u32) -> Vec<Place> {
+        let faces = self.faces.clear(photo).into_iter().map(|face| face.0);
+        let Some(edit) = self.edit(photo) else {
+            return faces.collect();
+        };
+        let shape = self
+            .columns
+            .read()
+            .unwrap()
+            .shapes
+            .get(photo as usize)
+            .copied();
+        let shape = shape.filter(|shape| *shape > 0.0).unwrap_or(1.0);
+        faces
+            .filter_map(|face| within(&edit.frame, shape, face))
+            .collect()
+    }
+
     /// Notes how many people there are.
     pub fn count_people(&self) -> Result<()> {
         let count = self
@@ -933,4 +996,36 @@ fn cut_out(picture: &Pixels, (left, top, side): (u32, u32, u32), size: u32) -> P
         }
         sum.map(|sum| (sum / (fine * fine) as f32).round() as u8)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn faces_go_with_the_frame() {
+        let face = Place {
+            left: 0.2,
+            top: 0.1,
+            width: 0.1,
+            height: 0.2,
+        };
+        let is_at = |frame: &Frame, [left, top, width, height]: [f32; 4]| {
+            let found = within(frame, 1.5, face).unwrap();
+            let found = [found.left, found.top, found.width, found.height];
+            let pairs = found.into_iter().zip([left, top, width, height]);
+            pairs.into_iter().all(|(a, b)| (a - b).abs() < 1e-3)
+        };
+        let mut frame = Frame::default();
+        assert!(is_at(&frame, [0.2, 0.1, 0.1, 0.2]));
+        frame.turn_right();
+        assert!(is_at(&frame, [0.7, 0.2, 0.2, 0.1]));
+        frame.turn_left();
+        // In the left half, it's twice as wide, and the right half has nothing of it.
+        frame.crop.width = 0.5;
+        frame.crop.x = 0.25;
+        assert!(is_at(&frame, [0.4, 0.1, 0.2, 0.2]));
+        frame.crop.x = 0.75;
+        assert!(within(&frame, 1.5, face).is_none());
+    }
 }

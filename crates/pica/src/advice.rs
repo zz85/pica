@@ -8,7 +8,7 @@
 use crate::{
     dialog::chip,
     editing::Step,
-    suggest::{FEW, bar_of},
+    suggest::{FEW, Wish, bar_of},
     text,
     window::{Pica, button},
 };
@@ -47,6 +47,9 @@ impl Pica {
     /// Shows only what Pica would pick or reject, or everything again.
     pub fn show_auto(&mut self, auto: Auto, cx: &mut Context<Self>) {
         let is_on = is_same_kind(self.auto(), auto);
+        if !is_on && self.lacks_judge(Wish::Auto(auto), cx) {
+            return;
+        }
         self.leave_suggestions(cx);
         self.change_filter(cx, |filter| {
             (filter.auto, filter.flag) = ((!is_on).then_some(auto), None);
@@ -66,6 +69,9 @@ impl Pica {
             if self.view.filter.auto == self.library.filter().auto {
                 self.agree(cx);
             }
+            return;
+        }
+        if self.lacks_judge(Wish::Auto(auto), cx) {
             return;
         }
         let chosen = match self.is_choice() && !self.is_overview() && self.current().is_none() {
@@ -206,7 +212,7 @@ impl Pica {
     pub fn nothing_advised(&self) -> Option<&'static str> {
         let advice = self.view.advice.as_ref()?;
         Some(match self.view.filter.auto? {
-            _ if self.is_still_looking() => "Looking at your photos…",
+            _ if self.is_still_looking() => self.still_looking(),
             Auto::Rejects if !advice.review.is_thorough => {
                 "Nothing was taken twice at the same time"
             }

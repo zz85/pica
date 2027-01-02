@@ -10,6 +10,7 @@ mod picture;
 pub mod pretend;
 mod runtime;
 mod sight;
+pub mod taste;
 mod things;
 mod upscale;
 

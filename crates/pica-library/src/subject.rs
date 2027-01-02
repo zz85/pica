@@ -1,10 +1,12 @@
 //! Finds what a photo is of, so that a slideshow keeps it in view.
 //!
-//! Apple's Vision looks for faces, and otherwise for what people would look at
-//! first. It runs on this Mac and nothing it finds is kept.
+//! On a Mac, Apple's Vision looks for faces, and otherwise for what people would look at
+//! first. It runs there and nothing it finds is kept. Elsewhere, it's the faces that
+//! Pica's own model has found, if it may look for those.
 
 use crate::vision;
 use anyhow::Result;
+use pica_models::Place;
 
 /// A part of a photo: left, top, width and height, each from 0 to 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -18,8 +20,15 @@ pub struct Subject {
 }
 
 impl Subject {
+    /// Those of some faces that matter, and what's between. People further away just
+    /// happen to be there.
+    pub(crate) fn of_people(faces: Vec<Self>) -> Option<Self> {
+        let tallest = faces.iter().map(|face| face.height).fold(0.0, f64::max);
+        let close = faces.into_iter().filter(|f| f.height > tallest * 0.4);
+        close.reduce(Self::with)
+    }
+
     /// Both of them, and what's between.
-    #[cfg(target_os = "macos")]
     pub(crate) fn with(self, other: Self) -> Self {
         let (x, y) = (self.x.min(other.x), self.y.min(other.y));
         let right = (self.x + self.width).max(other.x + other.width);
@@ -39,9 +48,10 @@ impl Subject {
 }
 
 /// Looks at an encoded picture, which should be small. Takes some 10 ms, but much
-/// longer the first time. Knows nothing about people but where they are.
-pub fn find(picture: &[u8]) -> Result<Option<Subject>> {
-    vision::subject(picture)
+/// longer the first time. Knows nothing about people but where they are. `faces` are those
+/// that are known already, for systems that can't find them.
+pub fn find(picture: &[u8], faces: &[Place]) -> Result<Option<Subject>> {
+    vision::subject(picture, faces)
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -66,7 +76,7 @@ mod tests {
     #[test]
     fn what_stands_out_is_the_subject() {
         for (x, y) in [(0.2, 0.3), (0.8, 0.7)] {
-            let found = find(&ball(x, y)).unwrap().expect("there's a ball");
+            let found = find(&ball(x, y), &[]).unwrap().expect("there's a ball");
             // What it calls that can be larger, but not the other half.
             let (left, top) = found.middle();
             assert!(
@@ -77,6 +87,6 @@ mod tests {
             let down = found.y..found.y + found.height;
             assert!(across.contains(&x) && down.contains(&y), "{found:?}");
         }
-        assert!(find(b"not a picture").is_err());
+        assert!(find(b"not a picture", &[]).is_err());
     }
 }

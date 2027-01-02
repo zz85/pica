@@ -207,6 +207,11 @@ impl Alike {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn ordinary() -> &'static [Meaning] {
+    &PHOTOS
+}
+
 /// An ordinary photo that shows one of [`THINGS`] as clearly as possible, or as few
 /// of them as possible.
 pub(crate) fn example(name: Option<&str>) -> Meaning {

@@ -1,12 +1,14 @@
 //! What a photo is worth at a glance: whether it's sharp, how good it looks, and
 //! what it looks like in general.
 //!
-//! Apple's Vision says most of that. It runs on this Mac, and only numbers are
+//! On a Mac, Apple's Vision says most of that. Elsewhere, it comes from what Pica's own
+//! models have said about a photo. Either runs on this computer, and only numbers are
 //! kept: nothing about who is in a photo.
 
 use crate::{similar::Sketch, view::Looks, vision, why::Why};
 use anyhow::Result;
 use pica_edit::Pixels;
+use pica_models::{Meaning, Place};
 
 /// What was found out about a photo.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -142,13 +144,39 @@ impl Print {
     }
 }
 
+/// What Pica's own models have said about a photo already, for systems that have
+/// nothing else to ask.
+#[derive(Clone, Debug, Default)]
+pub struct Hearsay {
+    pub meaning: Option<[i8; Meaning::SIZE]>,
+    /// Where faces are, and how clear. Only if Pica may look for people.
+    pub faces: Vec<(Place, f32)>,
+}
+
+/// How well people came out, as [`Glance::faces`] has it.
+pub(crate) fn came_out(faces: &[(Place, f32)]) -> Option<f32> {
+    /// Nobody could be recognized from this, and hardly any face is clearer than that.
+    const CLEAR: (f32, f32) = (12.0, 30.0);
+    /// A part of the photo's height. Larger ones aren't better.
+    const LARGE: f32 = 0.5;
+    let (mut sum, mut weight) = (0.0, 0.0);
+    for (place, clear) in faces {
+        let clear = (clear - CLEAR.0) / (CLEAR.1 - CLEAR.0);
+        let large = (place.height / LARGE).clamp(0.0, 1.0).sqrt();
+        sum += clear.clamp(0.0, 1.0) * large * place.height;
+        weight += place.height;
+    }
+    (weight > 0.0).then(|| sum / weight)
+}
+
 /// Looks at a thumbnail, given as it's stored and as pixels.
-pub fn look(jpeg: &[u8], pixels: &Pixels) -> Result<Glance> {
-    let seen = vision::glance(jpeg)?;
+pub fn look(jpeg: &[u8], pixels: &Pixels, heard: &Hearsay) -> Result<Glance> {
     let grey = Grey::new(pixels);
+    let sharp = grey.sharpness();
+    let seen = vision::glance(jpeg, sharp, heard)?;
     Ok(Glance {
         hash: Sketch::new(pixels).hash(),
-        sharp: grey.sharpness(),
+        sharp,
         light: grey.light(),
         ..seen
     })
@@ -320,7 +348,7 @@ mod tests {
     fn vision_says_what_a_photo_is_worth() {
         let glance = |pixels: &Pixels| {
             let jpeg = crate::media::from_pixels(pixels.clone()).unwrap().1;
-            look(&jpeg, pixels).unwrap()
+            look(&jpeg, pixels, &Hearsay::default()).unwrap()
         };
         let (first, same) = (glance(&street(0)), glance(&street(0)));
         assert_eq!(first, same);

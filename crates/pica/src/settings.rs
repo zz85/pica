@@ -9,7 +9,6 @@ use crate::{
 };
 use gpui::{Context, Div, Stateful, div, prelude::*, px, rgb};
 use pica_edit::Group;
-use pica_library::HAS_VISION;
 use std::time::Duration;
 
 /// How long taking all shots of a stack can have lasted, in seconds: a burst, a
@@ -112,7 +111,6 @@ impl Setting {
     /// Whether this system has what it's about.
     fn is_here(self) -> bool {
         match self {
-            Self::Prompts => HAS_VISION,
             Self::Hidden => lock::ASKS,
             _ => true,
         }

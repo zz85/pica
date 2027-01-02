@@ -10,6 +10,7 @@ use crate::{
     lookout::{self, BATCH, Lookout, Next, THREADS},
     priority,
     slots::{SEGMENT, Slots},
+    system::HAS_VISION,
 };
 use anyhow::Result;
 use pica_cloud::Kind;
@@ -71,6 +72,11 @@ impl Sight {
     fn meaning(&self, photo: u32) -> Option<[i8; Meaning::SIZE]> {
         let (all, _) = self.store.get(1, photo)?.as_chunks::<{ Meaning::SIZE }>();
         Some(all.first()?.map(|byte| byte as i8))
+    }
+
+    /// What a photo means, if somebody has looked at it.
+    pub fn seen(&self, photo: u32) -> Option<[i8; Meaning::SIZE]> {
+        self.meaning(photo).filter(|_| self.has_seen(photo))
     }
 
     /// Looks for things again if Pica knows others now.
@@ -206,7 +212,7 @@ impl Sight {
     /// Photos that look like another one, which comes first. None if nobody has
     /// looked at that yet.
     pub fn alike(&self, photo: u32, among: impl Fn(u32) -> bool + Sync) -> Option<Vec<u32>> {
-        let meaning = self.meaning(photo).filter(|_| self.has_seen(photo))?;
+        let meaning = self.seen(photo)?;
         let alike = Alike::new(meaning);
         let others = |other: u32| other != photo && among(other);
         let mut found = self.best(others, LIKE, |other| alike.with(other));
@@ -236,7 +242,15 @@ pub fn run(shared: &Shared) {
                     eye = None;
                     shared.report(&error.context("Pica can't look into your photos"));
                 }
-                shared.status.lock().unwrap().recognize = None;
+                {
+                    let mut status = shared.status.lock().unwrap();
+                    status.recognize = None;
+                    if !HAS_VISION {
+                        status.look = None;
+                    }
+                }
+                // Before this rests, or it would seem that there's no more to come.
+                shared.glances.look_again();
                 sight.lookout.done();
                 (shared.changed)();
             }
@@ -267,19 +281,38 @@ fn look(shared: &Shared, threads: &rayon::ThreadPool, eye: &mut Option<Eye>) -> 
     };
     let mut told = Instant::now();
     while !todo.is_empty() && !shared.closing() {
+        let ahead = shared.glances.take_ahead();
+        if !ahead.is_empty() {
+            // Stays in order otherwise, so the newest of both still come first.
+            todo.sort_by_key(|photo| ahead.contains(photo));
+        }
         let photos = todo.split_off(todo.len().saturating_sub(BATCH));
         look_at(shared, threads, eye, &photos)?;
         progress.done += photos.len() as u32;
-        if progress.total as usize > MANY {
-            shared.status.lock().unwrap().recognize = Some(progress.clone());
-            (shared.changed)();
-        }
+        tell(shared, &progress);
         if told.elapsed() > NEWS || todo.is_empty() {
             shared.show_kind(Kind::Thing);
+            shared.glances.look_again();
             told = Instant::now();
         }
     }
     Ok(())
+}
+
+/// Says how far it is, if anybody waits for it or it's long.
+fn tell(shared: &Shared, progress: &Progress) {
+    let is_awaited = !HAS_VISION && shared.glances.is_on();
+    {
+        let mut status = shared.status.lock().unwrap();
+        if is_awaited {
+            (status.look, status.recognize) = (Some(progress.clone()), None);
+        } else if progress.total as usize > MANY {
+            status.recognize = Some(progress.clone());
+        } else {
+            return;
+        }
+    }
+    (shared.changed)();
 }
 
 fn look_at(

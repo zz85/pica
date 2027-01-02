@@ -8,13 +8,17 @@
 use crate::{
     catalog::Catalog,
     edits,
-    glance::{self, Glance},
+    glance::{self, Glance, Hearsay},
     library::{Progress, Shared},
-    media, priority,
+    media,
+    models::Readiness,
+    priority,
     similar::{SAME, Sketch},
+    system::HAS_VISION,
     view::Looks,
 };
 use anyhow::{Context as _, Result};
+use pica_models::files::Model;
 use rayon::prelude::*;
 use std::{
     collections::{HashMap, HashSet},
@@ -24,7 +28,7 @@ use std::{
 
 /// Photos to look at before saving what was seen.
 const BATCH: usize = 96;
-/// Vision gets no faster with more. See `library-bench glance`.
+/// Apple's Vision gets no faster with more. See `library-bench glance`.
 const THREADS: usize = 3;
 /// Photos come in one after another, so this waits for some more.
 const PATIENCE: Duration = Duration::from_millis(400);
@@ -63,7 +67,9 @@ struct State {
     urgent: bool,
     /// Those that the user waits for.
     first: Vec<u32>,
-    /// Vision can't make anything of these.
+    /// The same, for a model that has to look at them before.
+    ahead: HashSet<u32>,
+    /// Nobody can make anything of these.
     failed: HashSet<u32>,
 }
 
@@ -86,6 +92,9 @@ impl Glances {
     /// Looks at all photos from now on, beginning with these.
     pub fn start(&self, first: Vec<u32>) {
         let mut state = self.state.lock().unwrap();
+        if !HAS_VISION {
+            state.ahead.extend(&first);
+        }
         state.first = first;
         (state.all, state.needed, state.urgent) = (true, true, true);
         self.ready.notify_all();
@@ -98,8 +107,32 @@ impl Glances {
         state.some.extend(photos);
         if state.some.len() > known {
             (state.needed, state.urgent) = (true, true);
+            if !HAS_VISION {
+                state.ahead.extend(photos);
+            }
             self.ready.notify_all();
         }
+    }
+
+    /// Photos that the user waits for since somebody last asked. Only if they're of no use
+    /// before a model has looked at them.
+    pub fn take_ahead(&self) -> HashSet<u32> {
+        std::mem::take(&mut self.state.lock().unwrap().ahead)
+    }
+
+    /// Whether anybody wants to know what photos are worth.
+    pub fn is_on(&self) -> bool {
+        self.state.lock().unwrap().is_on()
+    }
+
+    /// Somebody has looked for faces in a photo after it was looked at.
+    pub fn know_faces(&self, catalog: &Catalog, photo: u32, faces: Option<f32>) -> Result<()> {
+        let mut all = self.all.write().unwrap();
+        if let Some(glance) = all.get_mut(&photo).filter(|glance| glance.faces != faces) {
+            glance.faces = faces;
+            catalog.set_glance(photo, glance)?;
+        }
+        Ok(())
     }
 
     /// Whether every photo is looked at, and not only some.
@@ -182,6 +215,31 @@ impl Glances {
     }
 }
 
+impl Shared {
+    /// Whether more may be found out soon about what photos are worth.
+    pub(crate) fn is_looking(&self) -> bool {
+        // In this order, as the model tells the others before it rests.
+        let has_model = || match self.status.lock().unwrap().model(Model::Sight) {
+            Readiness::Missing => false,
+            Readiness::Coming(_) => true,
+            Readiness::Ready => self.sight.lookout.is_busy(),
+        };
+        let is_coming = !HAS_VISION && self.glances.is_on() && has_model();
+        is_coming || self.glances.is_busy()
+    }
+
+    /// What models have said about a photo, if that's needed.
+    fn heard(&self, photo: u32) -> Hearsay {
+        if HAS_VISION {
+            return Hearsay::default();
+        }
+        Hearsay {
+            meaning: self.sight.seen(photo),
+            faces: self.faces.clear(photo),
+        }
+    }
+}
+
 pub fn run(shared: &Shared) {
     priority::background();
     let threads = rayon::ThreadPoolBuilder::new()
@@ -194,7 +252,9 @@ pub fn run(shared: &Shared) {
     };
     while shared.glances.wait(shared) {
         let looked = look(shared, &threads);
-        shared.status.lock().unwrap().look = None;
+        if HAS_VISION {
+            shared.status.lock().unwrap().look = None;
+        }
         shared.glances.state.lock().unwrap().busy = false;
         (shared.changed)();
         if let Err(error) = looked {
@@ -217,6 +277,17 @@ fn look(shared: &Shared, threads: &rayon::ThreadPool) -> Result<()> {
         todo.retain(|photo| state.all || state.some.contains(photo));
     }
     todo.retain(|photo| !glances.is_done(*photo));
+    if !HAS_VISION {
+        // The model comes first, and tells this whenever it has looked at some more.
+        let lookout = &shared.sight.lookout;
+        let (blind, rest) = todo
+            .into_iter()
+            .partition(|photo| lookout.has_failed(*photo));
+        let blind: Vec<u32> = blind;
+        glances.state.lock().unwrap().failed.extend(blind);
+        todo = rest;
+        todo.retain(|photo| shared.sight.has_seen(*photo));
+    }
     let mut progress = Progress {
         name: String::new(),
         done: 0,
@@ -233,8 +304,10 @@ fn look(shared: &Shared, threads: &rayon::ThreadPool) -> Result<()> {
             let first: HashSet<u32> = first.into_iter().collect();
             todo.sort_by_key(|photo| first.contains(photo));
         }
-        shared.status.lock().unwrap().look = Some(progress.clone());
-        (shared.changed)();
+        if HAS_VISION {
+            shared.status.lock().unwrap().look = Some(progress.clone());
+            (shared.changed)();
+        }
         let batch = todo.split_off(todo.len().saturating_sub(BATCH));
         look_at(shared, threads, &batch)?;
         progress.done += batch.len() as u32;
@@ -259,7 +332,7 @@ fn look_at(shared: &Shared, threads: &rayon::ThreadPool, photos: &[u32]) -> Resu
     let look = |(photo, place): &(u32, Option<_>)| {
         let seen = place.context("no thumbnail").and_then(|place| {
             let jpeg = shared.thumbs.read_at(place)?;
-            glance::look(&jpeg, &media::open_thumb(&jpeg)?)
+            glance::look(&jpeg, &media::open_thumb(&jpeg)?, &shared.heard(*photo))
         });
         (*photo, *place, seen)
     };

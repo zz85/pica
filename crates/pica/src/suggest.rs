@@ -7,7 +7,7 @@
 
 use crate::{
     advice::Left,
-    dialog::chip,
+    dialog::{Dialog, chip},
     editing::Step,
     text,
     window::{Pica, SECONDARY, button, overlay},
@@ -16,7 +16,8 @@ use gpui::{
     AppContext as _, Context, Div, IntoElement, SharedString, Stateful, Task, div, prelude::*, px,
 };
 use pica_library::{
-    Advice, Auto, Fault, Filter, Idea, Ideas, Kind, Part, Review, Scope, Search, Share, Show, dates,
+    Advice, Auto, Fault, Filter, Idea, Ideas, Kind, Part, Readiness, Review, Scope, Search, Share,
+    Show, dates,
 };
 use std::{
     sync::Arc,
@@ -36,6 +37,14 @@ pub enum Page {
     Albums,
     /// One of them.
     Idea,
+}
+
+/// What the user wants to see that only comes from looking at photos.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wish {
+    CleanUp,
+    Albums,
+    Auto(Auto),
 }
 
 /// What's suggested, and for which photos.
@@ -118,7 +127,32 @@ impl Pica {
         page_of(&self.library.shown().1)
     }
 
+    /// Whether nobody can say what photos are worth, because that takes a model that isn't
+    /// there. Asks for it then.
+    pub fn lacks_judge(&mut self, wish: Wish, cx: &mut Context<Self>) -> bool {
+        let lacks = self.status.judge() == Readiness::Missing;
+        if lacks {
+            self.dialog = Some(Dialog::Judge(wish));
+            cx.notify();
+        }
+        lacks
+    }
+
+    /// The model is on its way.
+    pub fn grant(&mut self, wish: Wish, cx: &mut Context<Self>) {
+        // The window only hears of that in a moment.
+        self.status.models = self.library.status().models;
+        match wish {
+            Wish::CleanUp => self.clean_up(cx),
+            Wish::Albums => self.suggest_albums(cx),
+            Wish::Auto(auto) => self.follow_auto(auto, cx),
+        }
+    }
+
     pub fn suggest_albums(&mut self, cx: &mut Context<Self>) {
+        if self.lacks_judge(Wish::Albums, cx) {
+            return;
+        }
         if self.page() != Some(Page::Albums) {
             self.show_page(Part::Ideas([].into()), Show::Albums(Kind::Album), cx);
         }
@@ -590,10 +624,18 @@ impl Pica {
             Page::Idea => (false, "No photos here"),
         };
         Some(if is_busy {
-            "Looking at your photos…"
+            self.still_looking()
         } else {
             nothing
         })
+    }
+
+    /// Why there's nothing yet.
+    pub fn still_looking(&self) -> &'static str {
+        match self.status.judge() {
+            Readiness::Coming(_) => "Getting the model that looks at your photos…",
+            _ => "Looking at your photos…",
+        }
     }
 
     /// What's suggested, and what to do with that. It's there while nothing is

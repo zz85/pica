@@ -54,8 +54,34 @@ fn shows(photo: &Pixels) -> Option<&'static str> {
     Some(name).filter(|name| !name.is_empty())
 }
 
+/// Goes by the color, and a bit by where it's light and dark, so that not all photos of
+/// one color are the same.
 pub fn look(photo: &Pixels) -> Meaning {
-    things::example(shows(photo))
+    const PARTS: (usize, usize) = (8, 5);
+    const COUNT: usize = PARTS.0 * PARTS.1;
+    let (width, height) = (photo.width as usize, photo.height as usize);
+    let mut light = [(0.0f32, 0.0f32); COUNT];
+    for (at, pixel) in photo.rgba.as_chunks::<4>().0.iter().enumerate() {
+        let (x, y) = (at % width * PARTS.0 / width, at / width * PARTS.1 / height);
+        let (sum, count) = &mut light[y * PARTS.0 + x];
+        *sum += pixel[..3].iter().map(|c| f32::from(*c)).sum::<f32>() / 3.0;
+        *count += 1.0;
+    }
+    let light = light.map(|(sum, count)| sum / f32::max(count, 1.0));
+    let usual = light.iter().sum::<f32>() / COUNT as f32;
+    let mut numbers = things::example(shows(photo)).0.map(f32::from);
+    let mut state = 1u32;
+    for light in light {
+        for number in &mut numbers {
+            // Xorshift, for a direction that no other part has.
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            let sign = if state >> 31 == 0 { 1.0 } else { -1.0 };
+            *number += sign * (light - usual) / 16.0;
+        }
+    }
+    Meaning::new(&numbers).expect("these are numbers")
 }
 
 pub fn read(words: &str) -> Meaning {
@@ -127,6 +153,21 @@ pub fn upscale(piece: &[f32], side: usize, times: usize) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn light_and_dark_make_a_difference() {
+        let scene = |across: u32, kind: u32| {
+            look(&Pixels::from_fn(450, 300, |x, y| {
+                let block = ((x + across) / 60 * 7 + y / 60 * 5) * kind % 11;
+                [120 + block as u8 * 10, 90, 70]
+            }))
+        };
+        // Cosines, as of any two photos: of the same a bit later, and of something else.
+        assert!(scene(0, 3).like(&scene(4, 3)) > 0.97);
+        assert!(scene(0, 3).like(&scene(0, 4)) < 0.9);
+        let plain = Pixels::from_fn(20, 20, |_, _| [40, 90, 200]);
+        assert_eq!(look(&plain), things::example(Some("Sea")));
+    }
 
     #[test]
     fn every_color_is_someone() {

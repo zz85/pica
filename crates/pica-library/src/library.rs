@@ -155,6 +155,14 @@ impl Status {
     pub fn model(&self, model: Model) -> Readiness {
         self.models[model as usize]
     }
+
+    /// Whether there's somebody who can say what photos are worth.
+    pub fn judge(&self) -> Readiness {
+        match HAS_VISION {
+            true => Readiness::Ready,
+            false => self.model(Model::Sight),
+        }
+    }
 }
 
 /// Signing in to a service on a page of its own, from where the user brings
@@ -1648,7 +1656,13 @@ impl Library {
     /// Finds what a photo is of, looking at its thumbnail, on another thread.
     pub fn subject_finder(&self) -> impl Fn(u32) -> Result<Option<Subject>> + Send + 'static {
         let shared = self.shared.clone();
-        move |photo| subject::find(&shared.thumbs.read(photo)?)
+        move |photo| {
+            let faces = match HAS_VISION {
+                true => Vec::new(),
+                false => shared.faces_shown(photo),
+            };
+            subject::find(&shared.thumbs.read(photo)?, &faces)
+        }
     }
 
     /// Collages that can be gone on with, the one that was changed last first. Those
@@ -1868,9 +1882,7 @@ impl Shared {
             }
             let to_import = import.clone();
             scope.spawn(|| crate::stacks::run(self));
-            if HAS_VISION {
-                scope.spawn(|| glances::run(self));
-            }
+            scope.spawn(|| glances::run(self));
             scope.spawn(|| sight::run(self));
             scope.spawn(|| faces::run(self));
             scope.spawn(|| captions::run(self));

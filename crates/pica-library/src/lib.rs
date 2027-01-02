@@ -65,6 +65,10 @@ mod view;
 #[cfg_attr(target_os = "macos", path = "vision/mac.rs")]
 #[cfg_attr(not(target_os = "macos"), path = "vision/other.rs")]
 mod vision;
+/// Other systems' way, which can be tried here, too.
+#[cfg(all(test, target_os = "macos"))]
+#[path = "vision/other.rs"]
+mod vision_elsewhere;
 pub mod volumes;
 #[cfg(all(feature = "watch", target_os = "macos"))]
 pub mod watch;

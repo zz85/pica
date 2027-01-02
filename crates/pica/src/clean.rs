@@ -6,7 +6,7 @@
 use crate::{
     dialog::Dialog,
     editing::Step,
-    suggest::Page,
+    suggest::{Page, Wish},
     text,
     window::{ACCENT, BORDER, Pica, SECONDARY, button},
 };
@@ -67,7 +67,7 @@ impl Pica {
     pub fn clean_up(&mut self, cx: &mut Context<Self>) {
         if self.page() == Some(Page::CleanUp) {
             self.reject_suggested(cx);
-        } else {
+        } else if !self.lacks_judge(Wish::CleanUp, cx) {
             self.show_page(Part::Faulty(Arc::default()), Show::Photos, cx);
         }
     }

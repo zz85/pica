@@ -7,7 +7,9 @@ use crate::{
     links::Linking,
     movie::Plan,
     people::Naming,
-    sight, trash,
+    sight,
+    suggest::Wish,
+    trash,
     window::{ACCENT, BACKGROUND, BORDER, PANEL, Pica, SECONDARY, button},
 };
 use gpui::{
@@ -48,6 +50,8 @@ pub enum Dialog {
     Link(Linking),
     /// Whether to download it.
     Model(Model),
+    /// The same for the one that says what photos are worth, and what was asked for.
+    Judge(Wish),
     /// Who somebody is.
     Person(Naming),
     /// What to call one of Pica's own albums.
@@ -113,6 +117,10 @@ impl Pica {
             Some(Dialog::Collages) => self.open_draft(cx),
             Some(Dialog::Update) => self.update_pica(cx),
             Some(Dialog::Model(model)) => self.get_model(model, cx),
+            Some(Dialog::Judge(wish)) => {
+                self.get_model(Model::Sight, cx);
+                self.grant(wish, cx);
+            }
             Some(Dialog::Link(linking)) => self.finish_link(linking, cx),
             Some(Dialog::Upload(source)) => self.library.upload(self.targets(), source),
             Some(album @ Dialog::Album(_)) => {
@@ -169,6 +177,10 @@ impl Pica {
                 (title, get) = sight::title(*model);
                 (title.into(), get.as_str())
             }
+            Dialog::Judge(_) => {
+                get = sight::title(Model::Sight).1;
+                ("Let Pica Look at Your Photos".into(), get.as_str())
+            }
             Dialog::Person(naming) => (Self::naming_title(naming), "Done"),
             Dialog::Rename(_) => ("Rename the Album".into(), "Rename"),
             Dialog::Update => self.update_title(),
@@ -194,6 +206,7 @@ impl Pica {
             Dialog::Upload(source) => self.upload_choices(*source, cx),
             Dialog::Link(linking) => self.link_choices(linking, cx),
             Dialog::Model(model) => sight::explain(*model),
+            Dialog::Judge(_) => sight::explain_judge(),
             Dialog::Person(naming) => self.naming(naming, cx),
             Dialog::Rename(_) => self.album_name_field(),
             Dialog::Update => self.explain_update(),

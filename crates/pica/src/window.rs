@@ -44,8 +44,8 @@ use gpui::{
 use pica_edit::{Curve, auto::Fix};
 use pica_grid::{Style, Touch};
 use pica_library::{
-    Auto, Change, Description, Door, EVERYTHING, Flag, HAS_VISION, Library, Part, Service, Show,
-    Source, Stack, Status, Upscaler, View,
+    Auto, Change, Description, Door, EVERYTHING, Flag, Library, Part, Service, Show, Source, Stack,
+    Status, Upscaler, View,
 };
 use std::{
     cell::RefCell,
@@ -1619,7 +1619,7 @@ impl Pica {
             room >= 0.0
         };
         let has_autos = !self.view.part.is_suggested() && self.albums_shown().is_none();
-        let autos = HAS_VISION && has_autos && fits(200.0);
+        let autos = has_autos && fits(200.0);
         let stars = fits(95.0) || filter.stars > 0;
         let long = count.chars().count() as f32 * 6.5;
         let (count, zoom) = (fits(long.max(160.0)).then_some(count), fits(70.0));

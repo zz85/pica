@@ -310,7 +310,10 @@ fn similar(dir: &Path) -> Result<()> {
 /// What photos are worth, how much that changes when they're blurred, and how
 /// close prints of the same things are.
 fn glance(dir: &Path) -> Result<()> {
-    use pica_library::{glance::look, media};
+    use pica_library::{
+        glance::{Hearsay, look},
+        media,
+    };
     use rayon::prelude::*;
     let library = open(dir)?;
     show_something(&library);
@@ -322,13 +325,13 @@ fn glance(dir: &Path) -> Result<()> {
     };
     let all: Vec<_> = view.photos.par_iter().filter_map(load).collect();
     let some = &all[..all.len().min(200)];
-    look(&some[0].1, &some[0].2)?;
+    look(&some[0].1, &some[0].2, &Hearsay::default())?;
     for threads in [1, 2, 3, 12] {
         let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
         let started = Instant::now();
         pool.build()?.install(|| {
             some.par_iter()
-                .for_each(|(_, jpeg, pixels)| drop(look(jpeg, pixels)))
+                .for_each(|(_, jpeg, pixels)| drop(look(jpeg, pixels, &Hearsay::default())))
         });
         let each = started.elapsed().as_secs_f64() * 1e3 / some.len() as f64;
         println!("{each:.1} ms per photo with {threads} threads");
@@ -345,7 +348,7 @@ fn glance(dir: &Path) -> Result<()> {
     println!("percentiles 0, 1, 2, 5, 10, 25, 50, 75, 90, 98, 100:");
     let see = |all: &[(i64, Vec<u8>, Pixels)]| -> Vec<_> {
         let look = |(taken, jpeg, pixels): &(i64, Vec<u8>, Pixels)| {
-            Some((*taken, look(jpeg, pixels).ok()?))
+            Some((*taken, look(jpeg, pixels, &Hearsay::default()).ok()?))
         };
         all.par_iter().filter_map(look).collect()
     };

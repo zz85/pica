@@ -77,7 +77,8 @@ pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Whether videos and music can be played and written.
 pub const HAS_VIDEOS: bool = cfg!(target_os = "macos");
-/// Whether there's something that finds faces, and says how good photos are.
+/// Whether the system itself finds faces, and says how good photos are. Elsewhere, Pica's
+/// own models do, once the user has got them.
 pub const HAS_VISION: bool = cfg!(target_os = "macos");
 /// Whether there's a safe place for the sign-ins of cloud libraries, and a page to sign in
 /// on.

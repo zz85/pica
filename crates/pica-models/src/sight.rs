@@ -30,7 +30,7 @@ impl Meaning {
     /// larger, so all of them fit into 8 bits.
     const LENGTH: f32 = 200.0;
 
-    fn new(numbers: &[f32]) -> Result<Self> {
+    pub fn new(numbers: &[f32]) -> Result<Self> {
         ensure!(
             numbers.len() == NUMBERS && numbers.iter().all(|n| n.is_finite()),
             "the model said nothing that makes sense"
@@ -114,15 +114,19 @@ impl Reader {
 
     /// Says what a phrase means, such as "two dogs on a beach".
     pub fn read(&mut self, words: &str) -> Result<Meaning> {
+        // It was trained with photos and what's written about them.
+        self.read_all(&format!("this is a photo of {}.", words.trim()))
+    }
+
+    /// The same for what could be written below a photo, as it is.
+    pub fn read_all(&mut self, words: &str) -> Result<Meaning> {
         /// Ends every text, and fills up what's left after it.
         const END: i64 = 1;
         const NOTHING: i64 = 0;
         let Some((model, tokenizer)) = &mut self.0 else {
             return Ok(pretend::read(words));
         };
-        // It was trained with photos and what's written about them.
-        let words = format!("this is a photo of {}.", words.trim().to_lowercase());
-        let tokens = runtime::tokens(tokenizer, &words)?.into_iter();
+        let tokens = runtime::tokens(tokenizer, &words.to_lowercase())?.into_iter();
         let mut input: Vec<i64> = tokens.take(TOKENS - 1).chain([END]).collect();
         input.resize(TOKENS, NOTHING);
         let input = Tensor::from_array(([1, TOKENS], input))?;
