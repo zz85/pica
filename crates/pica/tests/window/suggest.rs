@@ -120,10 +120,10 @@ fn written(picture: &RgbaImage, left: u32, top: u32, width: u32, height: u32) ->
     let spots = (top..top + height).flat_map(|y| (left..left + width).map(move |x| (x, y)));
     let colors: Vec<[u8; 3]> = spots.map(|spot| at(picture, spot)).collect();
     let white = colors.iter().filter(|color| color.iter().all(|c| *c > 190));
-    (
-        white.count(),
-        colors.iter().filter(|color| is_orange(**color)).count(),
-    )
+    // Thin letters are never all orange, and only have a tint of it.
+    let tinted = |[r, g, b]: [u8; 3]| r > 120 && r > g.saturating_add(r / 5) && g > b + 20;
+    let orange = colors.iter().filter(|color| tinted(**color));
+    (white.count(), orange.count())
 }
 
 #[test]

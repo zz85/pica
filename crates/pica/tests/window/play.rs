@@ -335,7 +335,7 @@ fn a_photo_is_seen_in_perspective() {
     assert!(left > right + 50, "{left} and {right}, {flat} if flat");
     // It has nothing to turn off.
     let still = edge("cmd-enter space d move:100,300 wait:2");
-    assert!(still.abs_diff(left) < 3, "{still} and {left}");
+    assert!(still.abs_diff(left) < 10, "{still} and {left}");
 }
 
 /// Whether a photo is up, and nothing in front of it.

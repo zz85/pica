@@ -51,7 +51,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python3 .github/trial/photos.py photos
-          Xvfb :9 -screen 0 1600x1000x24 -nolisten tcp &
+          Xvfb :9 -screen 0 1600x1000x24 -nolisten tcp -noreset &
           echo "DISPLAY=:9" >> "$GITHUB_ENV"
           # Out of the way, or a window below another one gets it once that closes.
           for _ in {1..20}; do DISPLAY=:9 xdotool mousemove 1599 999 && break; sleep 0.5; done
@@ -98,6 +98,12 @@ jobs:
       - name: "Picture: failed test 4"
         if: ${{ failure() }}
         run: .github/trial/failed.sh 4
+      - name: "Picture: failed test 5"
+        if: ${{ failure() }}
+        run: .github/trial/failed.sh 5
+      - name: "Picture: failed test 6"
+        if: ${{ failure() }}
+        run: .github/trial/failed.sh 6
       - name: Tests
         if: ${{ !cancelled() }}
         run: |

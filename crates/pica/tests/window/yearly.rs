@@ -85,7 +85,8 @@ fn other_days_are_next_to_this_one() {
     let nothing = desk.after("shift-t");
     assert_eq!(seen(&nothing), [false; 3]);
     let words = (640..980).filter(|x| (440..496).any(|y| at(&nothing, (*x, y))[0] > 70));
-    assert!(words.count() > 60);
+    let words = words.count();
+    assert!(words > 60, "{words}");
     assert_eq!(
         seen(&desk.after("shift-t click:1350,874")),
         [true, true, false]

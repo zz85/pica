@@ -153,7 +153,7 @@ impl Player {
     }
 
     /// How far it is and how long, in seconds.
-    fn place(&self) -> (f64, f64) {
+    pub fn place(&self) -> (f64, f64) {
         let playing = self.playing.as_ref();
         playing.map_or((0.0, 0.0), |playing| {
             (self.next.unwrap_or(playing.at()), playing.seconds())

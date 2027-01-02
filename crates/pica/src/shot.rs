@@ -291,11 +291,11 @@ fn frame(window: &mut Window, cx: &mut App) {
     window.draw(cx).clear(cx);
 }
 
-/// How many seconds have gone by. A slideshow doesn't jump where a frame takes long, so as
-/// long as there's one, its own time counts.
+/// How many seconds have gone by. A slideshow doesn't jump where a frame takes long, and a
+/// video takes a moment to begin. So as long as there's one, its own time counts.
 struct Clock {
     last: Cell<Instant>,
-    show: Cell<Option<f64>>,
+    other: Cell<Option<f64>>,
     all: Cell<f64>,
 }
 
@@ -303,7 +303,7 @@ impl Clock {
     fn new() -> Self {
         Self {
             last: Cell::new(Instant::now()),
-            show: Cell::default(),
+            other: Cell::default(),
             all: Cell::default(),
         }
     }
@@ -311,9 +311,9 @@ impl Clock {
     /// Has to be asked after every frame. Returns how long that took, and all seconds.
     fn look(&self, pica: &Pica) -> (f64, f64) {
         let frame = self.last.replace(Instant::now()).elapsed().as_secs_f64();
-        let now = pica.show_clock();
-        let passed = match (self.show.replace(now), now) {
-            (Some(before), Some(now)) => now - before,
+        let now = pica.show_clock().or_else(|| pica.video_clock());
+        let passed = match (self.other.replace(now), now) {
+            (Some(before), Some(now)) => (now - before).max(0.0),
             _ => frame,
         };
         self.all.set(self.all.get() + passed);
@@ -459,8 +459,9 @@ impl Shot {
                 return pass(cx, &|_| false).await;
             };
             let wait = async |cx: &mut AsyncWindowContext, seconds: f64| {
-                let clock = Clock::new();
-                pass(cx, &|pica| clock.look(pica).1 >= seconds).await;
+                let (started, clock) = (Instant::now(), Clock::new());
+                let late = || started.elapsed().as_secs_f64() > LONGEST;
+                pass(cx, &|pica| clock.look(pica).1 >= seconds || late()).await;
             };
             // Until nothing has changed for so many frames. A slideshow that plays
             // never comes to rest, so that gets as many seconds as `moving`.

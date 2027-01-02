@@ -137,6 +137,14 @@ impl Pica {
         stage.show.as_ref().map(|show| show.clock)
     }
 
+    /// The video that's open and how far it is, if it plays.
+    #[cfg(feature = "shot")]
+    pub fn video_clock(&self) -> Option<f64> {
+        let stage = self.stage.borrow();
+        let player = stage.player.as_ref().filter(|player| player.is_playing());
+        player.map(|player| player.place().0)
+    }
+
     /// Whether a slideshow plays, and isn't paused.
     #[cfg(feature = "shot")]
     pub fn is_show_moving(&self) -> bool {
