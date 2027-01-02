@@ -51,6 +51,12 @@ struct Settings {
 }
 
 
+// What a photo may need that most don't. Reads that aren't wanted are done for each pixel
+// anyway on some systems, so there are pipelines without, see `Needs`.
+override GLOBES = true;
+override TURNS = true;
+override EDITS = true;
+
 const LIGHT = 1u;
 const LOCAL = 2u;
 const CURVES = 4u;
@@ -113,36 +119,45 @@ fn read(at: vec2f, level: f32) -> vec3f {
     return textureSampleLevel(original, smooth_clamp, at, level).rgb;
 }
 
+// Four pixels next to each other, from one left of `at`.
+fn read_row(at: vec2i, weights: vec4f) -> vec3f {
+    let last = vec2i(settings.original) - 1;
+    let x = clamp(at.x + vec4i(-1, 0, 1, 2), vec4i(0), vec4i(last.x));
+    let y = clamp(at.y, 0, last.y);
+    return textureLoad(original, vec2i(x.x, y), 0).rgb * weights.x
+        + textureLoad(original, vec2i(x.y, y), 0).rgb * weights.y
+        + textureLoad(original, vec2i(x.z, y), 0).rgb * weights.z
+        + textureLoad(original, vec2i(x.w, y), 0).rgb * weights.w;
+}
+
 // Catmull-Rom, which keeps edges crisp when enlarging or turning. Exact where
-// pixels line up. Sixteen pixels in nine reads.
+// pixels line up. Nine reads between pixels would do, but without a graphics card, those
+// take several times as long as these sixteen.
 fn read_sharp(at: vec2f) -> vec3f {
-    let size = settings.original;
-    let pixel = at * size;
-    let middle = floor(pixel - 0.5) + 0.5;
-    let f = pixel - middle;
+    let pixel = at * settings.original - 0.5;
+    let f = fract(pixel);
+    let first = vec2i(floor(pixel));
     let w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
     let w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
     let w2 = f * (0.5 + f * (2.0 - 1.5 * f));
     let w3 = f * f * (-0.5 + 0.5 * f);
-    let w12 = w1 + w2;
-    let x = vec3f(middle.x - 1.0, middle.x + w2.x / w12.x, middle.x + 2.0) / size.x;
-    let y = vec3f(middle.y - 1.0, middle.y + w2.y / w12.y, middle.y + 2.0) / size.y;
-    let wx = vec3f(w0.x, w12.x, w3.x);
-    let wy = vec3f(w0.y, w12.y, w3.y);
-    var sum = vec3f(0.0);
-    for (var j = 0; j < 3; j++) {
-        for (var i = 0; i < 3; i++) {
-            sum += read(vec2f(x[i], y[j]), 0.0) * wx[i] * wy[j];
-        }
-    }
+    let across = vec4f(w0.x, w1.x, w2.x, w3.x);
+    let sum = read_row(first + vec2i(0, -1), across) * w0.y
+        + read_row(first, across) * w1.y
+        + read_row(first + vec2i(0, 1), across) * w2.y
+        + read_row(first + vec2i(0, 2), across) * w3.y;
     return clamp(sum, vec3f(0.0), vec3f(1.0));
 }
 
 // `at` is a place in the result.
 fn read_original(at: vec2f) -> vec3f {
     let place = settings.origin + at.x * settings.right + at.y * settings.down;
-    if settings.detail < 0.01 {
-        return read_sharp(place);
+    var sharp = vec3f(0.0);
+    if settings.detail < NEARLY {
+        sharp = read_sharp(place);
+        if settings.detail < 0.01 {
+            return sharp;
+        }
     }
     // Four reads from a sharper copy, spread over the pixel.
     let level = max(settings.detail - 1.0, 0.0);
@@ -156,7 +171,7 @@ fn read_original(at: vec2f) -> vec3f {
         return soft;
     }
     // From one to the other bit by bit, or a slow zoom would show where it changes.
-    return mix(read_sharp(place), soft, settings.detail / NEARLY);
+    return mix(sharp, soft, settings.detail / NEARLY);
 }
 
 // ---- Developing ----
@@ -498,6 +513,10 @@ fn outside(from_middle: vec2f) -> f32 {
 
 @fragment
 fn fragment(in: Vertex) -> @location(0) vec4f {
+    // How far it is to the next pixels. Windows has everything around these done for each
+    // pixel, whether it's wanted or not, so they're here.
+    let steps = mat2x2f(dpdx(in.at), dpdy(in.at));
+    let apart = mat2x2f(dpdx(in.from_middle), dpdy(in.from_middle));
     var at = in.at;
     var from_middle = in.from_middle;
     var inside = 1.0;
@@ -511,15 +530,15 @@ fn fragment(in: Vertex) -> @location(0) vec4f {
     } else {
         // How large one pixel is on the photo there.
         var pixel = vec2f(1.0);
-        if settings.steep > 0.0 {
+        if TURNS && settings.steep > 0.0 {
             pixel = vec2f(
-                length(vec2f(dpdx(in.from_middle.x), dpdy(in.from_middle.x))),
-                length(vec2f(dpdx(in.from_middle.y), dpdy(in.from_middle.y))),
+                length(vec2f(apart[0].x, apart[1].x)),
+                length(vec2f(apart[0].y, apart[1].y)),
             );
         }
         let bottom = 0.5 * settings.place.w;
         let below = from_middle.y - bottom;
-        if settings.mirror > 0.0 {
+        if TURNS && settings.mirror > 0.0 {
             // On the floor it gets darker the further down it is.
             let sides = clamp(0.5 - (abs(from_middle.x) - 0.5 * settings.place.z) / pixel.x, 0.0, 1.0);
             let top = clamp(0.5 - (-from_middle.y - bottom) / pixel.y, 0.0, 1.0);
@@ -529,7 +548,7 @@ fn fragment(in: Vertex) -> @location(0) vec4f {
             if below > 0.0 {
                 at.y = 2.0 * (settings.seen.y + settings.seen.w) - at.y;
             }
-        } else if settings.steep > 0.0 {
+        } else if TURNS && settings.steep > 0.0 {
             // Each edge by itself, because pixels are wider than high or the other way.
             let beyond = (abs(from_middle) - 0.5 * settings.place.zw) / pixel;
             inside = clamp(0.5 - beyond.x, 0.0, 1.0) * clamp(0.5 - beyond.y, 0.0, 1.0);
@@ -539,20 +558,20 @@ fn fragment(in: Vertex) -> @location(0) vec4f {
     }
     var source: vec3f;
     var place = to_original(at);
-    if settings.globe != 0u {
+    if GLOBES && settings.globe != 0u {
         let seen = look_around(at);
         source = seen.light;
         place = seen.place;
-    } else if settings.steep > 0.0 {
-        source = read_steep(at, mat2x2f(dpdx(in.at), dpdy(in.at)));
+    } else if TURNS && settings.steep > 0.0 {
+        source = read_steep(at, steps);
     } else {
         source = read_original(at);
     }
-    if (settings.flags & HAZE) != 0u {
+    if EDITS && (settings.flags & HAZE) != 0u {
         source = blurred(source, place);
     }
     var light = source;
-    if settings.flags != 0u {
+    if EDITS && settings.flags != 0u {
         // A little noise hides the steps that stretched tones would have.
         let noise = random(vec3u(vec2u(in.position.xy), 0u));
         let dither = (noise.x + noise.y - 1.0) / 255.0;

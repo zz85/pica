@@ -15,6 +15,7 @@ use crate::{
 use anyhow::{Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use half::f16;
+use std::sync::OnceLock;
 use wgpu::util::{TextureBlitter, TextureBlitterBuilder};
 
 pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
@@ -140,6 +141,15 @@ impl Settings {
             gaze_down: [0.0; 4],
             gaze_ahead: [0.0; 4],
             glasses: [[0.0; 4]; 2],
+        }
+    }
+
+    fn needs(&self) -> Needs {
+        match self {
+            Self { globe: 1.., .. } => Needs::Globes,
+            _ if self.steep > 0.0 || self.mirror > 0.0 => Needs::Turns,
+            _ if self.flags != 0 => Needs::Edits,
+            _ => Needs::Nothing,
         }
     }
 
@@ -291,6 +301,22 @@ pub struct Print {
     drawn: Option<(Edit, Recipe)>,
 }
 
+/// What a photo needs to be drawn. Each has all of those before it, and a pipeline of its
+/// own: without a graphics card, or with Windows' compiler, a photo would also take the time
+/// for what it doesn't need.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Needs {
+    Nothing,
+    Edits,
+    /// It's turned in space, or seen again on the floor.
+    Turns,
+    Globes,
+}
+
+impl Needs {
+    const ALL: [Self; 4] = [Self::Nothing, Self::Edits, Self::Turns, Self::Globes];
+}
+
 pub struct Developer {
     pub(crate) gpu: Gpu,
     pub(crate) shader: wgpu::ShaderModule,
@@ -300,7 +326,9 @@ pub struct Developer {
     /// For those that go on at the other side.
     round_sampler: wgpu::Sampler,
     pub(crate) format: wgpu::TextureFormat,
-    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    /// In the order of [`Needs::ALL`]. See [`Developer::warm_up`].
+    pipelines: [OnceLock<wgpu::RenderPipeline>; Needs::ALL.len()],
     shrinker: TextureBlitter,
     pub(crate) mixes: Mixes,
     pub(crate) reliefs: Reliefs,
@@ -316,9 +344,20 @@ pub(crate) fn covering(
     shader: &wgpu::ShaderModule,
     format: wgpu::TextureFormat,
 ) -> wgpu::RenderPipeline {
+    covering_with(device, label, (shader, &[]), None, format)
+}
+
+/// The same with values for the shader's constants, and a layout that doesn't depend on those.
+fn covering_with(
+    device: &wgpu::Device,
+    label: &str,
+    (shader, constants): (&wgpu::ShaderModule, &[(&str, f64)]),
+    layout: Option<&wgpu::PipelineLayout>,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
-        layout: None,
+        layout,
         vertex: wgpu::VertexState {
             module: shader,
             entry_point: Some("vertex"),
@@ -334,7 +373,10 @@ pub(crate) fn covering(
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some("fragment"),
-            compilation_options: Default::default(),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants,
+                ..Default::default()
+            },
             targets: &[Some(wgpu::ColorTargetState {
                 format,
                 blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
@@ -352,13 +394,46 @@ pub(crate) fn shrinker(device: &wgpu::Device, format: wgpu::TextureFormat) -> Te
         .build()
 }
 
+/// What [`Developer::bind`] binds to draw.
+fn layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let picture = wgpu::BindingType::Texture {
+        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+        view_dimension: wgpu::TextureViewDimension::D2,
+        multisampled: false,
+    };
+    let settings = wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Uniform,
+        has_dynamic_offset: false,
+        min_binding_size: None,
+    };
+    let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+    let entries = [
+        (0, settings),
+        (1, sampler),
+        (2, picture),
+        (3, picture),
+        (4, picture),
+        (6, sampler),
+        (7, sampler),
+        (8, picture),
+    ];
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("develop"),
+        entries: &entries.map(|(binding, ty)| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+            ty,
+            count: None,
+        }),
+    })
+}
+
 impl Developer {
     /// For drawing to targets of one format, which must convert to sRGB's curve.
     pub fn new(gpu: &Gpu, format: wgpu::TextureFormat) -> Self {
         assert!(format != format.remove_srgb_suffix());
         let device = &gpu.device;
         let shader = device.create_shader_module(wgpu::include_wgsl!("develop.wgsl"));
-        let pipeline = covering(device, "develop", &shader, format);
         let sampler = |anisotropy_clamp: u16, address_mode_u: wgpu::AddressMode| {
             device.create_sampler(&wgpu::SamplerDescriptor {
                 address_mode_u,
@@ -380,20 +455,50 @@ impl Developer {
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
-        Self {
+        let developer = Self {
             gpu: gpu.clone(),
             shader,
             sampler: sampler(1, wgpu::AddressMode::ClampToEdge),
             steep_sampler: sampler(16, wgpu::AddressMode::ClampToEdge),
             round_sampler: sampler(16, wgpu::AddressMode::Repeat),
             format,
-            pipeline,
+            layout: layout(device),
+            pipelines: Default::default(),
             shrinker: shrinker(device, FORMAT),
             mixes: Mixes::default(),
             reliefs: Reliefs::default(),
             blur: Blur::default(),
             no_haze: no_haze.create_view(&Default::default()),
+        };
+        developer.pipeline(Needs::Nothing);
+        developer
+    }
+
+    /// Gets the shaders ready for all that photos may need, which takes more than a second
+    /// on Windows. Any thread can do that ahead.
+    pub fn warm_up(&self) {
+        for needs in Needs::ALL {
+            self.pipeline(needs);
         }
+    }
+
+    fn pipeline(&self, needs: Needs) -> &wgpu::RenderPipeline {
+        self.pipelines[needs as usize].get_or_init(|| {
+            let device = &self.gpu.device;
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("develop"),
+                bind_group_layouts: &[Some(&self.layout)],
+                immediate_size: 0,
+            });
+            let has = |what: Needs| (needs as usize >= what as usize) as u32 as f64;
+            let constants = [
+                ("EDITS", has(Needs::Edits)),
+                ("TURNS", has(Needs::Turns)),
+                ("GLOBES", has(Needs::Globes)),
+            ];
+            let shader = (&self.shader, &constants[..]);
+            covering_with(device, "develop", shader, Some(&layout), self.format)
+        })
     }
 
     pub fn gpu(&self) -> &Gpu {
@@ -579,7 +684,7 @@ impl Developer {
             wgpu::TextureUsages::empty(),
         );
         let bind = self.bind(
-            &self.pipeline.get_bind_group_layout(0),
+            &self.layout,
             &settings,
             [&original.picture, &original.surroundings, &self.no_haze],
             &tables,
@@ -661,7 +766,7 @@ impl Developer {
         if !hazy {
             settings.flags &= !recipe::HAZE;
         }
-        self.draw_with(pass, print, &settings);
+        self.draw_with(pass, print, &settings, settings.needs());
     }
 
     /// Draws what somebody sees who looks around in a photo, whatever its frame is. It
@@ -684,7 +789,7 @@ impl Developer {
         let mut settings = Settings::new(original, all, recipe, place);
         settings.look_around(globe, gaze);
         settings.flags &= !recipe::HAZE;
-        self.draw_with(pass, print, &settings);
+        self.draw_with(pass, print, &settings, settings.needs());
     }
 
     /// Blurs what isn't in focus, if there's any. Returns whether there is.
@@ -697,7 +802,7 @@ impl Developer {
         let haze = print.haze.get_or_insert_with(|| {
             let haze = self.haze(&print.picture, sounded);
             print.bind = self.bind(
-                &self.pipeline.get_bind_group_layout(0),
+                &self.layout,
                 &print.settings,
                 [&print.picture, &print.surroundings, &haze.picture],
                 &print.tables,
@@ -709,11 +814,17 @@ impl Developer {
         true
     }
 
-    fn draw_with(&self, pass: &mut wgpu::RenderPass, print: &Print, settings: &Settings) {
+    fn draw_with(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        print: &Print,
+        settings: &Settings,
+        needs: Needs,
+    ) {
         self.gpu
             .queue
             .write_buffer(&print.settings, 0, bytemuck::bytes_of(settings));
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(self.pipeline(needs));
         pass.set_bind_group(0, &print.bind, &[]);
         pass.draw(0..4, 0..1);
     }
@@ -903,11 +1014,42 @@ pub(crate) fn send_tables(queue: &wgpu::Queue, to: &wgpu::Texture, recipe: &Reci
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn shader_parses() {
         let source = include_str!("develop.wgsl");
         if let Err(error) = wgpu::naga::front::wgsl::parse_str(source) {
             panic!("{}", error.emit_to_string(source));
+        }
+    }
+
+    #[test]
+    fn what_a_photo_does_not_need_changes_nothing() {
+        let gpu = Gpu::new().unwrap();
+        let developer = Developer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+        developer.warm_up();
+        let photo = Pixels::from_fn(60, 40, |x, y| [(x * 4) as u8, (y * 6) as u8, 90]);
+        let original = developer.load(&photo).unwrap();
+        let print = developer.print(&original);
+        let edit = Edit::default();
+        let area = edit.frame.to_original((60, 40));
+        // Larger, as large, a bit smaller, and much smaller.
+        for size in [(150, 100), (60, 40), (51, 34), (24, 16)] {
+            let place = Place::all(size.0, size.1);
+            let settings = Settings::new((60, 40), area, &Recipe::new(&edit), place);
+            assert_eq!(settings.needs(), Needs::Nothing);
+            let drawn = Needs::ALL.map(|needs| {
+                let draw = |pass: &mut wgpu::RenderPass| {
+                    developer.draw_with(pass, &print, &settings, needs);
+                };
+                developer.picture(size, draw).unwrap().rgba
+            });
+            assert!(drawn[0].iter().any(|&value| value > 200));
+            for (needs, other) in Needs::ALL.iter().zip(&drawn) {
+                let far = other.iter().zip(&drawn[0]).map(|(a, b)| a.abs_diff(*b));
+                assert!(far.max() <= Some(1), "{needs:?} {size:?}");
+            }
         }
     }
 }

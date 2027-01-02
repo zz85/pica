@@ -164,6 +164,11 @@ impl Stage {
             (1, 1, window.scale_factor() as f64),
         );
         let developer = Arc::new(Developer::new(&gpu, FORMAT));
+        let ahead = developer.clone();
+        std::thread::spawn(move || {
+            priority::loading();
+            ahead.warm_up();
+        });
         Ok(Self {
             grid,
             viewer: None,

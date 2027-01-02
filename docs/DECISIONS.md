@@ -1929,6 +1929,23 @@ And 60 photos in four versions each, two of them blurred or dark: the 60 groups 
 - (-) None in 360° photos while looking around
 - (-) The catalog has version 16, which older versions of Pica don't open
 
+## [Performance] A pipeline for what each photo needs
+
+**Date**: 2027-01-02
+**Status**: Decided
+**Context**: On Windows without a graphics card, as on GitHub, drawing an open photo took 400 to 550 ms, and getting its shader ready 1.3 s at every start. Everything a photo could need is in one shader, which asks for each pixel what's wanted. Microsoft's compiler, and what stands in for a graphics card, do most of the rest anyway: a photo that fills the window was also read as if it were tilted, and as if it were a 360° photo.
+**Decision**:
+- **Still one shader, with four pipelines**: for a photo as it is, one with edits, one that's turned in space, and one to look around in. Each can do all that those before it can, and they only differ in three constants.
+- **Only the first is made at the start**, the others right after that on another thread. Whoever needs one earlier makes it, or waits for it.
+- **Sixteen pixels are read one by one** when a photo is shown larger than it is, instead of nine reads between pixels. The result is the same.
+**Alternatives Considered**:
+- Microsoft's newer compiler: 170 ms instead of 410 ms for the old shader, but a file of its own to ship, and no better than the old one for the new shader
+- Fewer reads for photos that are shown larger: faster, but not as crisp
+**Consequences**:
+- (+) 90 ms instead of 520 ms without a graphics card for a photo that's shown larger, and 95 ms instead of 380 ms for one that's smaller. The shader for the first photo is ready in 60 ms instead of 1.3 s
+- (+) Also faster on a Mac: 0.9 ms instead of 1.6 ms for a photo that's shown larger on a 5K screen, with an M4 Pro
+- (-) A test has to make sure that all four draw the same
+
 ## [Technical] Everything is a command
 
 **Date**: 2026-12-28
