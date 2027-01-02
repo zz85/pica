@@ -527,7 +527,7 @@ fn a_photo_that_was_found_leads_to_its_album_and_library() {
         assert!(green > 90 && blue > 200, "{steps}");
     };
     // Below the photos, next to its name.
-    let (library, album) = ("click:375,874", "click:442,874");
+    let (library, album) = ("click:375,874", "click:437,874");
     shows(&format!("{found} right {library}"), "red green blue", 1);
     let trip = format!("{found} right {album}");
     shows(&trip, "green blue", 0);

@@ -285,11 +285,13 @@ fn only_a_copy_with_the_same_bytes_goes_to_the_trash() {
     let before = snapshot(&trip);
 
     let trashed = InTrash(library.trasher()(found));
+    // Windows has two ways to write where that is.
+    let real = |path: &Path| path.ends_with("trip/copies/2026-05-01.jpg");
     let went: Vec<PathBuf> = trashed.0.iter().map(|file| file.was.clone()).collect();
-    assert_eq!(went, [trip.join("copies/2026-05-01.jpg")]);
+    assert!(went.len() == 1 && real(&went[0]), "{went:?}");
     assert!(trashed.0[0].now.exists() && !went[0].exists());
     let mut left = before.clone();
-    left.retain(|file| file.0 != went[0]);
+    left.retain(|file| !real(&file.0));
     assert_eq!(snapshot(&trip), left);
     // The photo is still there, and has only one file now.
     let one = trashed.0[0].photo;

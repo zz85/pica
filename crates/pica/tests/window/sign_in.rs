@@ -264,10 +264,10 @@ fn apples_page_signs_in_with_all_its_cookies() {
 
 #[test]
 fn what_to_do_on_another_device_is_said_until_its_done() {
-    let (_site, desk) = Site::apple("/accountLogin", "sign-in-locked", Some(4000));
+    let (_site, desk) = Site::apple("/accountLogin", "sign-in-locked", Some(8000));
     // Where that it's signed in would be too short to reach.
     let words = |picture: &RgbaImage| has_words(picture, 600, 818, 100, 24);
-    let waiting = desk.after(&format!("{CONNECT} wait:2 now:"));
+    let waiting = desk.after(&format!("{CONNECT} wait:4 now:"));
     assert!(words(&waiting), "it doesn't say that it waits");
     assert_eq!(name(at(&waiting, PHOTOS[0])), "nothing");
     let (_site, desk) = Site::apple("/accountLogin", "sign-in-unlocked", Some(1000));

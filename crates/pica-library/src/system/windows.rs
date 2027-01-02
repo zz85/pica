@@ -583,23 +583,25 @@ mod tests {
         let time = of(&path);
         // What's left from another time stays as it is.
         fs::write(folder.path().join("a.jpg.pica-1"), "old").unwrap();
-        let copy = || {
+        let linked = || spare(&path).unwrap();
+        let copied = || {
             let other = folder.path().join("copy");
             copy_new(&path, &other).unwrap();
             other
         };
+        let ways: [&dyn Fn() -> PathBuf; 2] = [&linked, &copied];
         let delete = |path: &Path| -> Result<PathBuf> {
             fs::remove_file(path)?;
             Ok(folder.path().join("nowhere"))
         };
-        for spare in [spare(&path).unwrap(), copy()] {
-            assert!(with_spare(&path, spare, delete).is_err());
+        for spare in ways {
+            assert!(with_spare(&path, spare(), delete).is_err());
             assert_eq!((fs::read(&path).unwrap(), of(&path)), (b"one".into(), time));
             assert_eq!(names(folder.path()), ["a.jpg", "a.jpg.pica-1"]);
         }
         // It may also do nothing at all.
-        for spare in [spare(&path).unwrap(), copy()] {
-            assert!(with_spare(&path, spare, |_| bail!("no")).is_err());
+        for spare in ways {
+            assert!(with_spare(&path, spare(), |_| bail!("no")).is_err());
             assert_eq!(names(folder.path()), ["a.jpg", "a.jpg.pica-1"]);
         }
         assert!(copy_new(&path, &folder.path().join("a.jpg.pica-1")).is_err());

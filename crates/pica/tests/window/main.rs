@@ -47,7 +47,6 @@ const PHOTO: (u32, u32) = (574, 435);
 const EXPOSURE: (u32, u32) = (1295, 546);
 
 /// What can be switched in the settings, from the top.
-#[cfg(target_os = "macos")]
 const SWITCHES: &[&str] = &[
     "edit at once",
     "film strip",
@@ -57,19 +56,9 @@ const SWITCHES: &[&str] = &[
     "all looks",
     "all sections",
     "fisheye",
+    // Linux has no way to ask who somebody is.
+    #[cfg(not(target_os = "linux"))]
     "hidden",
-    "stacks",
-];
-/// The others have nobody who knows what could go, or whose photos are hidden.
-#[cfg(not(target_os = "macos"))]
-const SWITCHES: &[&str] = &[
-    "edit at once",
-    "film strip",
-    "scroll through",
-    "docked info",
-    "all looks",
-    "all sections",
-    "fisheye",
     "stacks",
 ];
 
