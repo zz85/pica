@@ -4,7 +4,7 @@
 use crate::{
     pictures::Pictures,
     play::ALONE,
-    player::LONGEST,
+    player::{LONGEST, plays_here},
     slides::{Film, heard},
     stage::Stage,
     window::Pica,
@@ -123,6 +123,15 @@ impl Pica {
             let show = stage.show.as_ref();
             show.map_or(Vec::new(), |show| stage.films.missing(&show.films()))
         };
+        if !plays_here() {
+            // Nobody should wait for what can't be played, or pay for getting it.
+            if let Some(show) = &mut self.stage.borrow_mut().show {
+                missing
+                    .into_iter()
+                    .for_each(|photo| show.stand_still(photo));
+            }
+            return;
+        }
         for photo in missing {
             let journey = Arc::new(Journey::default());
             let (open, on_it) = (self.library.projector(), journey.clone());

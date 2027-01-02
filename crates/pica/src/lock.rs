@@ -113,6 +113,7 @@ impl Pica {
     pub fn lock_hidden(&mut self, cx: &mut Context<Self>) {
         self.lock.open = None;
         self.places.retain(|(_, part, _), _| *part != Part::Hidden);
+        self.take_video_back(cx);
         if self.shows_hidden() {
             self.go_out(cx);
         }

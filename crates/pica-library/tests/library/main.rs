@@ -10,6 +10,7 @@ mod export;
 mod faces;
 mod heic;
 mod homes;
+mod lent;
 mod map;
 mod sight;
 mod suggest;

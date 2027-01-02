@@ -530,6 +530,17 @@ pub fn moving(shared: &Shared, photo: u32, journey: &Journey) -> Result<Original
     Ok(original)
 }
 
+/// A video for another app. The system looks at the name of a file to find one, and in the
+/// cloud that can be any name, also one of a program that would be started.
+pub fn lend(shared: &Shared, photo: u32, journey: &Journey) -> Result<Original> {
+    let original = moving(shared, photo, journey)?;
+    ensure!(
+        media::is_called_video(&original.file),
+        "This file isn't called like a video, so it wasn't opened"
+    );
+    Ok(original)
+}
+
 /// Whether a photo on a disk or in the cloud is a Live Photo whose moving part can be had.
 pub fn moves(shared: &Shared, photo: u32) -> Result<bool> {
     let (files, nodes) = {

@@ -2,7 +2,10 @@
 
 use super::*;
 use pica_cloud::pretend::{self, Photo, Pretend};
-use pica_library::Service;
+use pica_library::{
+    Service,
+    stats::{Measure, Since},
+};
 use std::{collections::BTreeMap, sync::Arc};
 
 pub const RED: [u8; 3] = [190, 40, 40];
@@ -576,40 +579,75 @@ fn hidden_photos_leave_the_tray() {
     assert_eq!(desk.colors(&format!("{open} cmd-a q"), tray), "blue");
 }
 
-#[cfg(windows)]
 #[test]
-fn a_video_says_that_it_cannot_be_played_here() {
-    let video = Photo {
-        id: "film".into(),
-        name: "film.mp4".into(),
-        file: "film.mp4".into(),
-        taken: "2026-02-01T12:00:00".into(),
+fn a_video_opens_in_another_app_where_pica_has_no_player() {
+    let video = |id: &str, name: &str, taken: &str| Photo {
+        id: id.into(),
+        name: name.into(),
+        file: id.into(),
+        taken: taken.into(),
         seconds: Some(3.0),
         ..Photo::default()
     };
     let google = pretend::Library {
         owner: "me".into(),
-        photos: vec![video],
+        photos: vec![
+            video("film", "film.mp4", "2026-02-02T12:00:00"),
+            // Another app would be this one itself.
+            video("trap", "film.mp4.exe", "2026-02-01T12:00:00"),
+        ],
         ..pretend::Library::default()
     };
-    let desk = Desk::with_clouds(
-        "no-video",
-        &[("google", &google, &[("still film.mp4.png", BLUE, 960)])],
-    );
+    let stills = [("still film.png", BLUE, 960), ("still trap.png", RED, 960)];
+    let mut desk = Desk::with_clouds("lent", &[("google", &google, &stills)]);
+    desk.videos_elsewhere = true;
     let home = desk.dir.join("google");
-    fs::rename(home.join("still film.mp4.png"), home.join("still film.mp4")).unwrap();
-    fs::write(home.join("film.mp4"), "what a video has in it").unwrap();
-    // The service's picture is there, and no button over it. Nothing is fetched in vain.
-    let open = desk.after(&format!("{CONNECT} right enter"));
-    let tried = desk.after("cmd-0 right enter click:720,435 wait:1");
-    for picture in [&open, &tried] {
-        let [r, _, b] = at(picture, (720, 435));
-        assert!(b > 150 && r < 80, "{r} {b}");
+    for id in ["film", "trap"] {
+        let still = home.join(format!("still {id}"));
+        fs::rename(still.with_extension("png"), still).unwrap();
+        fs::write(home.join(id), format!("what the {id} has in it")).unwrap();
     }
-    assert!(!holds(&desk.dir.join("library"), "what a video has in it"));
-    // What's said about that is in the middle, at the bottom.
-    let (words, other) = (at(&open, (635, 785)), at(&open, (400, 785)));
-    assert!(words[2] < 80 && other[2] > 150, "{words:?} {other:?}");
+    // What another app was given after some steps, and how often something was fetched.
+    let opened = |steps: &str| {
+        let (output, picture) = desk.run(steps);
+        let told = String::from_utf8(output.stdout).unwrap();
+        let files = told
+            .lines()
+            .filter_map(|line| line.strip_prefix("opened: "));
+        let files: Vec<PathBuf> = files.map(PathBuf::from).collect();
+        (files, image::open(picture).unwrap().to_rgba8())
+    };
+    let fetched = || {
+        let library = Library::open(&desk.dir.join("library"), || {}).unwrap();
+        let timings = library.reporter()(Since::Ever).unwrap().timings;
+        timings.of(Measure::Download).count()
+    };
+
+    let newest = "right left left left enter";
+    // The service's picture is there, with a button over it. Nothing is fetched yet.
+    let (files, open) = opened(&format!("{CONNECT} {newest}"));
+    assert!(files.is_empty() && fetched() == 0);
+    let [r, _, b] = at(&open, (400, 700));
+    assert!(b > 150 && r < 80, "{r} {b}");
+    let button = (680..760).filter(|x| at(&open, (*x, 417)).iter().all(|c| *c > 200));
+    assert!(button.count() > 5);
+    // Nor does a slideshow fetch what it couldn't play. It shows the picture.
+    let (files, show) = opened("cmd-0 cmd-enter e e e e space");
+    assert!(files.is_empty() && fetched() == 0);
+    let [r, _, b] = at(&show, (720, 450));
+    assert!(r.abs_diff(b) > 70, "{r} {b}");
+
+    for (play, times) in [("click:720,417", 1), ("space", 2)] {
+        let (files, _) = opened(&format!("cmd-0 {newest} {play} wait:1"));
+        assert_eq!(files.len(), 1, "{play}");
+        assert!(files[0].is_absolute() && files[0].ends_with("film.mp4"));
+        assert_eq!(fetched(), times);
+    }
+    // A program isn't started, whatever the service calls it.
+    let (files, _) = opened("cmd-0 right right right enter space wait:1");
+    assert_eq!((files, fetched()), (Vec::new(), 3));
+    // Nothing of them stays once Pica has quit.
+    assert!(!holds(&desk.dir.join("library"), "has in it"));
 }
 
 impl Desk {

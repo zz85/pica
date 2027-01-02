@@ -100,7 +100,7 @@ pub use system::{
 };
 pub use thumbs::Thumbs;
 pub use tiles::TileStore;
-pub use transfers::Journey;
+pub use transfers::{Journey, Original};
 pub use trash::{Rejects, Trashed};
 pub use upscale::{Upscaled, Upscaling};
 pub use view::{Among, EVERYTHING, Event, Folder, Month, Part, Show, Stack, View, thing_of};

@@ -314,11 +314,10 @@ pub fn keys() -> Vec<KeyBinding> {
 /// Whether this system has what it takes. What it doesn't have is offered nowhere.
 fn is_here(action: &dyn Action) -> bool {
     let is = |others: &[&dyn Action]| others.iter().any(|other| action.partial_eq(*other));
-    let needs_videos: [&dyn Action; 8] = [
+    let needs_videos: [&dyn Action; 7] = [
         &SaveShow,
         &ToggleMusic,
         &ChooseMusic,
-        &PlayVideo,
         &PlayClip,
         &SkipBack,
         &SkipOn,
@@ -337,6 +336,8 @@ fn is_here(action: &dyn Action) -> bool {
     ];
     (HAS_VIDEOS || !is(&needs_videos))
         && (HAS_CLOUDS || !is(&needs_clouds))
+        // Those in cloud libraries can at least be opened in another app.
+        && (HAS_VIDEOS || HAS_CLOUDS || !is(&[&PlayVideo]))
         && (HAS_UPDATES || !is(&[&CheckForUpdates]))
         && (HAS_AMAZON || !is(&[&ConnectAmazon, &ShareLink, &StopSharing]))
         // Nobody should hide what they couldn't find again.

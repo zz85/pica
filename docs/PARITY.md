@@ -8,7 +8,7 @@ In the order they're worked on:
 |---|---|---|---|---|
 | Hidden photos | there | missing | Touch ID | Something to ask that's the same on every desktop. Polkit needs a file that only an installer may write |
 | RAW without a JPEG in it, as from a few phones | missing | missing | ImageIO | Something that develops what the sensor saw. rawler does, under the LGPL |
-| Videos: in the library, playing, Live Photos, and those in cloud libraries | missing | missing | AVFoundation | Media Foundation on Windows. GStreamer or FFmpeg on Linux |
+| Videos: in the library, playing, Live Photos, and those in cloud libraries | those in cloud libraries open in the system's own player | missing | AVFoundation | Media Foundation on Windows. GStreamer or FFmpeg on Linux |
 | Music in slideshows | missing | missing | AVFoundation | The same |
 | Slideshows saved as videos | missing | missing | AVFoundation | The same, and its encoders |
 | Pica replacing itself with a newer version | missing | missing | its own code | A program that runs can be renamed on Windows, but not replaced |

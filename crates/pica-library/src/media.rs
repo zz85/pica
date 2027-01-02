@@ -76,6 +76,11 @@ pub fn is_video(path: &Path) -> bool {
     kind(path) == Some(Kind::Video)
 }
 
+/// The same where videos can't be played, so that they're nothing that can be shown.
+pub fn is_called_video(path: &Path) -> bool {
+    VIDEO.contains(&extension(path).as_str())
+}
+
 /// What a file is, going by its name. None if it's nothing that can be shown here.
 pub fn kind(path: &Path) -> Option<Kind> {
     let extension = extension(path);
@@ -83,7 +88,7 @@ pub fn kind(path: &Path) -> Option<Kind> {
     if is(&PREVIEWED) || is(&OTHER) || is(&RAW) {
         Some(Kind::Photo)
     } else {
-        (HAS_VIDEOS && is(&VIDEO)).then_some(Kind::Video)
+        (HAS_VIDEOS && is_called_video(path)).then_some(Kind::Video)
     }
 }
 

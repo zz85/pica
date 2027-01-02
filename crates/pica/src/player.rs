@@ -1,5 +1,6 @@
 //! Playing a video that's open, or a Live Photo. It's drawn like any other photo, only that
-//! its picture changes. [`pica_library::clips`] reads it.
+//! its picture changes. [`pica_library::clips`] reads it. Where that can't be done, videos are
+//! opened in the system's own player.
 
 use crate::{
     culling::part,
@@ -14,12 +15,13 @@ use crate::{
     window::{ACCENT, BORDER, Pica, SECONDARY},
 };
 use gpui::{
-    AnyElement, AppContext as _, Bounds, Context, IntoElement, MouseButton, MouseDownEvent,
+    AnyElement, App, AppContext as _, Bounds, Context, IntoElement, MouseButton, MouseDownEvent,
     MouseMoveEvent, Pixels, Point, Task, div, prelude::*, px, relative, rgb, rgba,
 };
-use pica_library::{HAS_VIDEOS, Journey, clips::Playing};
+use pica_library::{HAS_VIDEOS, Journey, Original, clips::Playing};
 use std::{
     cell::Cell,
+    path::Path,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -38,6 +40,25 @@ const TELLING: Duration = Duration::from_millis(250);
 pub const LONGEST: u32 = 2560;
 /// How far a press of a key goes, in seconds.
 pub const SKIP: f64 = 5.0;
+
+/// Whether videos play in Pica itself.
+pub fn plays_here() -> bool {
+    #[cfg(feature = "shot")]
+    if crate::shot::lends_videos() {
+        return false;
+    }
+    HAS_VIDEOS
+}
+
+/// Opens a video in the system's own player.
+fn hand_over(video: &Path, cx: &App) {
+    // While the app works by itself, nothing else may come to the front.
+    if cfg!(feature = "shot") {
+        println!("opened: {}", video.display());
+    } else {
+        cx.open_with_system(video);
+    }
+}
 
 /// The video that's open, once somebody wanted to see it.
 pub struct Player {
@@ -177,6 +198,8 @@ pub struct Projector {
     /// Shows how far it is.
     telling: Option<Task<()>>,
     awake: Option<Awake>,
+    /// The one that another app has now. It may only be there as long as this is.
+    lent: Option<Original>,
     /// The user wants none of them to be heard.
     quiet: bool,
 }
@@ -254,10 +277,57 @@ impl Pica {
         if self.stage.borrow().player.is_some() {
             return self.with_player(cx, |player| player.play(!player.is_playing()));
         }
-        self.start_player(photo, false, cx);
+        match plays_here() {
+            true => self.start_player(photo, false, cx),
+            false => self.lend_video(photo, cx),
+        }
     }
 
-    fn start_player(&mut self, photo: u32, live: bool, cx: &mut Context<Self>) {
+    /// Opens a video in the system's own player, once all of it is there.
+    fn lend_video(&mut self, photo: u32, cx: &mut Context<Self>) {
+        let journey = self.await_video(photo, false, cx);
+        let lend = self.library.lender();
+        let (on_it, wanted) = (journey.clone(), journey);
+        let lent = cx.background_spawn(async move { lend(photo, &on_it) });
+        self.projector.opening = Some(cx.spawn(async move |this, cx| {
+            let lent = lent.await;
+            let _ = this.update(cx, |this, cx| {
+                if !this.is_awaited(&wanted) {
+                    return;
+                }
+                this.stage.borrow_mut().player = None;
+                match lent {
+                    Ok(original) => {
+                        hand_over(&original.file, cx);
+                        this.take_video_back(cx);
+                        this.projector.lent = Some(original);
+                        this.say("Opening it in your video player", cx);
+                    }
+                    Err(error) => this.library.warn(format!("{error:#}.")),
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Lets go of the video that another app was given. What came from the cloud for that is
+    /// deleted, unless the app still has it open. Then that happens when Pica starts again.
+    pub fn take_video_back(&mut self, cx: &mut Context<Self>) {
+        // That's work for the disk.
+        let lent = self.projector.lent.take();
+        cx.background_spawn(async move { drop(lent) }).detach();
+    }
+
+    /// Whether somebody still waits for a video. They may have moved on.
+    fn is_awaited(&self, journey: &Arc<Journey>) -> bool {
+        let stage = self.stage.borrow();
+        let player = stage.player.as_ref();
+        player.is_some_and(|player| Arc::ptr_eq(&player.journey, journey))
+    }
+
+    /// Shows how far a video is that's on its way.
+    fn await_video(&mut self, photo: u32, live: bool, cx: &mut Context<Self>) -> Arc<Journey> {
         let journey = {
             let mut stage = self.stage.borrow_mut();
             let player = stage.player.insert(Player::new(photo, live));
@@ -277,19 +347,22 @@ impl Pica {
                 }
             }
         }));
+        journey
+    }
+
+    fn start_player(&mut self, photo: u32, live: bool, cx: &mut Context<Self>) {
+        let journey = self.await_video(photo, live, cx);
         let open = self.library.projector();
         let (on_it, wanted) = (journey.clone(), journey);
         let opened = cx.background_spawn(async move { open(photo, &on_it) });
         self.projector.opening = Some(cx.spawn(async move |this, cx| {
             let opened = opened.await;
             let _ = this.update(cx, |this, cx| {
-                let quiet = this.projector.quiet;
-                let stage = &mut *this.stage.borrow_mut();
-                // They may have moved on.
-                let player = stage.player.as_ref();
-                if player.is_none_or(|player| !Arc::ptr_eq(&player.journey, &wanted)) {
+                if !this.is_awaited(&wanted) {
                     return;
                 }
+                let quiet = this.projector.quiet;
+                let stage = &mut *this.stage.borrow_mut();
                 match opened.and_then(|clip| stage.project(clip, (photo, live))) {
                     Ok(mut playing) => {
                         playing.mute(quiet || ALONE);
@@ -419,18 +492,6 @@ impl Pica {
             .right(px(panel * PANEL))
             .flex()
             .justify_center();
-        if !HAS_VIDEOS {
-            // It's in a cloud library, which has a picture of it.
-            let words = div()
-                .px(px(12.0))
-                .py(px(6.0))
-                .rounded_lg()
-                .bg(rgba(0x1a1a1aee))
-                .text_color(rgb(SECONDARY))
-                .child("Pica can't play videos here yet");
-            let bar = over.bottom(px(film * STRIP + 20.0)).child(words);
-            return Some(bar.into_any_element());
-        }
         let Some(player) = &stage.player else {
             let button = div()
                 .id("play video")
@@ -448,7 +509,18 @@ impl Pica {
                 .top(px(TOOLBAR))
                 .bottom(px(film * STRIP))
                 .items_center();
-            return Some(middle.child(button).into_any_element());
+            // It isn't Pica that comes to the front then.
+            let hint = (!plays_here()).then(|| {
+                div()
+                    .px(px(10.0))
+                    .py(px(4.0))
+                    .rounded_lg()
+                    .bg(rgba(0x000000a0))
+                    .child("Opens in your video player")
+            });
+            let both = div().flex().flex_col().items_center().gap(px(12.0));
+            let both = both.child(button).children(hint);
+            return Some(middle.child(both).into_any_element());
         };
         let there = player.controls.value();
         if there == 0.0 {

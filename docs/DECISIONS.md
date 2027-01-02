@@ -1661,7 +1661,7 @@ The files are made in the folder `copied` in the library, in the background, and
 
 **Left out for now**, and offered nowhere instead of failing. [PARITY.md](PARITY.md) has what each takes, and the order:
 - Cloud libraries on Linux, as their sign-ins need a page of the web in the window and a safe place, and Amazon Photos on Windows, as nobody has looked at where Amazon's app keeps its sign-in there
-- Videos, music, and slideshows as videos, which AVFoundation does
+- Videos, music, and slideshows as videos, which AVFoundation does. Videos in cloud libraries [open in another app](#feature-videos-open-in-another-app-where-pica-has-no-player)
 - Hidden photos on Linux, as nobody asks who it is
 - HEIC as a format to export
 - RAW without a JPEG in it
@@ -1728,6 +1728,26 @@ And 60 photos in four versions each, two of them blurred or dark: the 60 groups 
 - (-) About 25 ms for each photo on an M4 Pro, so 100,000 take 40 minutes there, and longer on most computers. Vision needs 13 ms
 - (-) Closed eyes aren't noticed
 - (-) The phrases know what photos usually are: a messy room looks bad to them, whoever lives there
+
+## [Feature] Videos open in another app where Pica has no player
+
+**Date**: 2027-01-02
+**Status**: Decided. It works on a Mac that pretends to have no player, and hasn't been tried on Windows yet
+**Context**: On Windows, cloud libraries show their videos, with a picture and how long they are. Both come from the service, so a video looks as if it could be played. It can't: reading videos is AVFoundation's part, and a player with Media Foundation takes a while to build.
+**Decision**: The button over such a video, or `Space`, gets the original and opens it in the system's own player. It says so below the button, because another app comes to the front.
+- **Only what's called like a video is opened.** The system looks at a file's name to find an app for it, and in the cloud that can be any name. A `film.mp4.exe` would be started.
+- **It's gone when Pica quits**, like those that are watched on a Mac. Hidden ones already go when hidden photos are locked again, or when another video is opened. If the other app still has one open, Windows doesn't let go of it, and Pica deletes it the next time it starts.
+- **Slideshows show its picture**, for as long as a photo. Until now, they got the whole video first, and then said that it can't be played.
+- `--videos elsewhere` makes a hidden run on a Mac do all this, and say what it would open instead of doing it.
+**Alternatives Considered**:
+- To wait for a player of its own: that's still to come, and this stays for videos that it can't read. Many of an iPhone are HEVC, which Windows only plays with an extension
+- To only offer a download: it's there, but nobody looks for it after pressing play
+- The smaller versions that services make for their own players: they'd start sooner and need no extension. A good next step for iCloud
+**Consequences**:
+- (+) Videos can be watched there
+- (-) All of a video has to arrive before it starts
+- (-) The other app's list of what was played last has its name, also if it's hidden in the cloud
+- (-) If there's no app for a video, Pica doesn't get to know that
 
 ## [Technical] Signing in to cloud libraries on Windows
 

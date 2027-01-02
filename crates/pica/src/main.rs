@@ -128,7 +128,8 @@ fn options(args: impl Iterator<Item = String>) -> Result<Options> {
                 options.library = args.next().context("--library needs a folder")?.into()
             }
             #[cfg(feature = "shot")]
-            "--shot" | "--press" | "--after" | "--cloud" | "--updates" | "--today" | "--window" => {
+            "--shot" | "--press" | "--after" | "--cloud" | "--updates" | "--today" | "--window"
+            | "--videos" => {
                 let value = args.next().context("missing value")?;
                 options.shot.set(&arg, value)?;
             }

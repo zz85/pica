@@ -76,8 +76,14 @@ enum Step {
 }
 
 thread_local! {
+    static LENDS: Cell<bool> = const { Cell::new(false) };
     static COPIED: Cell<Option<&'static str>> = const { Cell::new(None) };
     static FOLDER: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
+
+/// Whether videos are opened in another app, as where Pica can't play them.
+pub fn lends_videos() -> bool {
+    LENDS.get()
 }
 
 /// What to use in place of the clipboard. While the app works by itself, what the
@@ -229,6 +235,7 @@ impl Shot {
                 let (width, height) = value.split_once('x').context("a size is 1000x560")?;
                 self.size = Some((width.parse()?, height.parse()?));
             }
+            "--videos" => LENDS.set(value == "elsewhere"),
             "--updates" => self.releases = Some(Releases::Folder(value.into())),
             "--cloud" => {
                 let (id, folder) = value.split_once('=').context("a cloud is name=folder")?;

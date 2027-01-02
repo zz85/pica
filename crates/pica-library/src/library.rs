@@ -40,7 +40,7 @@ use crate::{
     texts::Texts,
     thumbs::Thumbs,
     tiles::TileStore,
-    transfers::{self, Journey},
+    transfers::{self, Journey, Original},
     trash::{self, Rejects, Trashed},
     upscale::{self, Upscaled, Upscales, Upscaling},
     versions::{self, Versions},
@@ -1645,6 +1645,13 @@ impl Library {
             let original = transfers::moving(&shared, photo, journey)?;
             Clip::open(&original.file, original.on_the_way)
         }
+    }
+
+    /// Gets the file of a video for another app, on another thread. One that's only in the
+    /// cloud comes from there first, and stays for as long as somebody has what this returns.
+    pub fn lender(&self) -> impl Fn(u32, &Journey) -> Result<Original> + Send + Sync + 'static {
+        let shared = self.shared.clone();
+        move |photo, journey| transfers::lend(&shared, photo, journey)
     }
 
     /// Removes what came from the cloud only to be watched, because Pica quits.

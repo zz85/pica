@@ -95,6 +95,8 @@ struct Desk {
     today: Option<&'static str>,
     /// How large the window is: "1000x560". If it's none, 1440 by 900 points.
     size: Option<&'static str>,
+    /// Videos are opened in another app, as where Pica has no player.
+    videos_elsewhere: bool,
 }
 
 impl Desk {
@@ -133,6 +135,7 @@ impl Desk {
             updates: None,
             today: None,
             size: None,
+            videos_elsewhere: false,
         }
     }
 
@@ -169,6 +172,12 @@ impl Desk {
             )
             .args(self.today.iter().flat_map(|day| ["--today", day]))
             .args(self.size.iter().flat_map(|size| ["--window", size]))
+            .args(
+                self.videos_elsewhere
+                    .then_some(["--videos", "elsewhere"])
+                    .iter()
+                    .flatten(),
+            )
             .args(["--press", steps, "--shot"])
             .arg(&picture)
             .output()
