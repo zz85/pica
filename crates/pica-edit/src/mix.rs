@@ -1,11 +1,11 @@
 //! How one picture becomes the next, for slideshows. Both are drawn first, each on a plate
 //! of its own, and then a shader makes one of them.
 
-use crate::{Developer, Place, Print, edit::Edit};
+use crate::{Developer, Place, Print, develop::shrinker, edit::Edit};
 use anyhow::{Result, ensure};
 use bytemuck::{Pod, Zeroable};
 use std::sync::OnceLock;
-use wgpu::util::{TextureBlitter, TextureBlitterBuilder};
+use wgpu::util::TextureBlitter;
 
 /// From one picture to the next. Those from [`BookFlip`](Self::BookFlip) on are from
 /// <https://gl-transitions.com>, see `LICENSE-gl-transitions`.
@@ -329,9 +329,7 @@ impl Developer {
                 shader,
                 layout,
                 pipelines,
-                shrinker: TextureBlitterBuilder::new(device, self.format)
-                    .sample_type(wgpu::FilterMode::Linear)
-                    .build(),
+                shrinker: shrinker(device, self.format),
             }
         })
     }
@@ -462,12 +460,8 @@ impl Developer {
     pub fn mix(&self, plates: &mut Plates, mixed: Mixed, area: [f32; 4]) {
         if mixed.mix == Mix::Multitude {
             let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
-            let picture = &plates.before.texture;
-            for next in 1..picture.mip_level_count() {
-                let (from, to) = (level(picture, next - 1), level(picture, next));
-                let shrinker = &self.mixes().shrinker;
-                shrinker.copy(&self.gpu.device, &mut encoder, &from, &to);
-            }
+            let shrinker = &self.mixes().shrinker;
+            self.shrink(&mut encoder, &plates.before.texture, shrinker);
             self.gpu.queue.submit([encoder.finish()]);
         }
         self.settle(&plates.settings, &Mixing::new(mixed, area));
@@ -572,7 +566,7 @@ impl Developer {
     }
 }
 
-fn level(texture: &wgpu::Texture, level: u32) -> wgpu::TextureView {
+pub(crate) fn level(texture: &wgpu::Texture, level: u32) -> wgpu::TextureView {
     texture.create_view(&wgpu::TextureViewDescriptor {
         base_mip_level: level,
         mip_level_count: Some(1),

@@ -4,6 +4,7 @@
 //! Which files they need is in [`files`]. This never fetches anything itself.
 
 mod captions;
+mod depth;
 mod faces;
 pub mod files;
 mod picture;
@@ -15,6 +16,7 @@ mod things;
 mod upscale;
 
 pub use captions::{Caption, Writer};
+pub use depth::Gauge;
 pub use faces::{Face, Faces, Look, Place};
 pub use sight::{Eye, Meaning, Reader};
 pub use things::{Alike, Phrase, THINGS, Thing, things, version};

@@ -15,7 +15,7 @@ use pica_edit::{
     Channel, Edit, Frame, Group, MOST_ANGLE, Slider,
     history::{Change, History},
 };
-use pica_library::{Before, Faulty, Idea, Mark, Recipe, Trashed};
+use pica_library::{Before, Faulty, Idea, Mark, Model, Recipe, Trashed};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -1050,6 +1050,7 @@ impl Pica {
                 Dialog::Trash(_, Some(before)) => self.stop_showing_rejects(before, cx),
                 Dialog::SignIn => self.library.cancel_sign_in(),
                 Dialog::Movie(plan) => self.drop_movie_plan(&plan, cx),
+                Dialog::Model(Model::Depth) => self.resume_show(cx),
                 _ => {}
             }
         } else if self.editing.typing.is_some() {

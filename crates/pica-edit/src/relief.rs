@@ -1,0 +1,372 @@
+//! Photos that aren't flat: a picture of how near everything is, and a shader that looks at
+//! both from somewhere else.
+
+use crate::{Developer, Place, Print, develop::shrinker, edit::Edit, mix::level};
+use anyhow::{Result, ensure};
+use bytemuck::{Pod, Zeroable};
+use half::f16;
+use std::sync::OnceLock;
+use wgpu::util::TextureBlitter;
+
+/// How many pixels the longer side of the finer depths has.
+const FINE: u32 = 1536;
+/// A photo doesn't have to be sharper than any screen.
+const LARGEST: u32 = 8192;
+/// One photo can be there this many times at once.
+const SEATS: usize = 3;
+const DEPTHS: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
+
+/// How near everything in a photo is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Depth {
+    pub width: u32,
+    pub height: u32,
+    /// Line by line, from 0 for the farthest to 1 for the nearest.
+    pub near: Vec<f32>,
+}
+
+impl Depth {
+    /// From values that are larger for what's nearer. None if they aren't as many as pixels.
+    pub fn new((width, height): (u32, u32), mut values: Vec<f32>) -> Option<Self> {
+        if values.is_empty() || values.len() != width as usize * height as usize {
+            return None;
+        }
+        let mut sorted: Vec<f32> = values.iter().copied().filter(|v| v.is_finite()).collect();
+        sorted.sort_unstable_by(f32::total_cmp);
+        let at = |part: f32| sorted.get((sorted.len().saturating_sub(1) as f32 * part) as usize);
+        let (low, high) = (*at(0.01)?, *at(0.99)?);
+        let range = (high - low).max(1e-6);
+        for value in &mut values {
+            *value = ((*value - low) / range).clamp(0.0, 1.0);
+        }
+        Some(Self {
+            width,
+            height,
+            near: values,
+        })
+    }
+
+    /// How near it is at a place, with both from 0 to 1.
+    pub fn at(&self, (x, y): (f64, f64)) -> f32 {
+        let pixel = |part: f64, count: u32| {
+            ((part * f64::from(count)).max(0.0) as usize).min(count as usize - 1)
+        };
+        let (x, y) = (pixel(x, self.width), pixel(y, self.height));
+        self.near[y * self.width as usize + x]
+    }
+}
+
+/// From where somebody looks at a photo.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct View {
+    /// How far the nearest moves against the farthest, to the right and down, in parts of
+    /// the photo's width and height.
+    pub aside: [f32; 2],
+    /// How much larger the nearest gets against that.
+    pub closer: f32,
+    /// How near is what stays where it is.
+    pub pivot: f32,
+}
+
+/// The shader's settings.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct Seen {
+    place: [f32; 4],
+    aside: [f32; 2],
+    closer: f32,
+    pivot: f32,
+    part: f32,
+    step: f32,
+    spare: [f32; 2],
+}
+
+/// The shaders, which take a moment to get ready. See [`Developer::warm_reliefs`].
+#[derive(Default)]
+pub(crate) struct Reliefs(OnceLock<Shared>);
+
+struct Shared {
+    layout: wgpu::BindGroupLayout,
+    refine: wgpu::RenderPipeline,
+    spread: wgpu::RenderPipeline,
+    relief: wgpu::RenderPipeline,
+    shrinker: TextureBlitter,
+}
+
+/// One photo with one edit, and how near everything in it is, ready to draw.
+pub struct Relief {
+    seats: [(wgpu::Buffer, wgpu::BindGroup); SEATS],
+    /// The size of a pixel of the depths.
+    step: f32,
+    longest: u32,
+}
+
+impl Relief {
+    /// How many pixels the longer side of the photo has.
+    pub fn longest(&self) -> u32 {
+        self.longest
+    }
+}
+
+impl Developer {
+    /// Gets the shaders ready. Any thread can do that ahead.
+    pub fn warm_reliefs(&self) {
+        self.reliefs();
+    }
+
+    pub fn has_warm_reliefs(&self) -> bool {
+        self.reliefs.0.get().is_some()
+    }
+
+    fn reliefs(&self) -> &Shared {
+        self.reliefs.0.get_or_init(|| {
+            let device = &self.gpu.device;
+            let shader = device.create_shader_module(wgpu::include_wgsl!("relief.wgsl"));
+            let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty,
+                count: None,
+            };
+            let picture = wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            };
+            let settings = wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            };
+            let sampler = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+            let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("relief"),
+                entries: &[
+                    entry(0, settings),
+                    entry(1, sampler),
+                    entry(2, picture),
+                    entry(3, picture),
+                ],
+            });
+            let pipelines = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("relief"),
+                bind_group_layouts: &[Some(&layout)],
+                immediate_size: 0,
+            });
+            let pipeline = |entry: &str, format, blend| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(entry),
+                    layout: Some(&pipelines),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some("vertex"),
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    primitive: Default::default(),
+                    depth_stencil: None,
+                    multisample: Default::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some(entry),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format,
+                            blend,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
+            let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+            Shared {
+                refine: pipeline("refine", DEPTHS, None),
+                spread: pipeline("spread", DEPTHS, None),
+                relief: pipeline("relief", self.format, over),
+                layout,
+                shrinker: shrinker(device, self.format),
+            }
+        })
+    }
+
+    /// Gives a photo the depths it has with its edit. It's going to be so many pixels wide
+    /// or high, whichever is more. The print can be drawn again after that.
+    pub fn relief(
+        &self,
+        print: &mut Print,
+        edit: &Edit,
+        depth: &Depth,
+        longest: u32,
+    ) -> Result<Relief> {
+        let (width, height) = edit.frame.size(print.original());
+        ensure!(width > 0 && height > 0, "there's nothing to see");
+        let fit = |longest: u32| {
+            let scale = f64::from(longest) / f64::from(width.max(height));
+            [width, height].map(|side| ((f64::from(side) * scale).round() as u32).max(1))
+        };
+        let longest = longest.min(width.max(height)).clamp(1, LARGEST);
+        let [wide, high] = fit(longest);
+        let attached = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        let levels = longest.ilog2() + 1;
+        let photo = self.texture("relief", (wide, high), levels, self.format, attached);
+        let fine = fit(FINE);
+        let size = (fine[0], fine[1]);
+        let depths = [(); 2].map(|()| self.texture("depths", size, 1, DEPTHS, attached));
+        let coarse = (depth.width, depth.height);
+        let usage = wgpu::TextureUsages::empty();
+        let coarse = self.texture("coarse depths", coarse, 1, DEPTHS, usage);
+        let values: Vec<f16> = depth.near.iter().map(|v| f16::from_f32(*v)).collect();
+        self.write(&coarse, bytemuck::cast_slice(&values));
+
+        let shared = self.reliefs();
+        let settings = self.sight();
+        let seen = Seen {
+            place: [0.0, 0.0, fine[0] as f32, fine[1] as f32],
+            ..Zeroable::zeroed()
+        };
+        let bytes = bytemuck::bytes_of(&seen);
+        self.gpu.queue.write_buffer(&settings, 0, bytes);
+        let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
+        let place = Place::all(wide, high);
+        self.draw(
+            &mut self::onto(&mut encoder, &level(&photo, 0)),
+            print,
+            edit,
+            place,
+        );
+        self.shrink(&mut encoder, &photo, &shared.shrinker);
+        let [edged, wider] = &depths;
+        let steps = [
+            (&shared.refine, &coarse, edged),
+            (&shared.spread, edged, wider),
+        ];
+        for (pipeline, from, to) in steps {
+            let bind = self.sight_bind(&settings, &photo, from);
+            let mut pass = self::onto(&mut encoder, &level(to, 0));
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.draw(0..3, 0..1);
+        }
+        self.gpu.queue.submit([encoder.finish()]);
+        Ok(Relief {
+            seats: [(); SEATS].map(|()| {
+                let settings = self.sight();
+                let bind = self.sight_bind(&settings, &photo, wider);
+                (settings, bind)
+            }),
+            step: 1.0 / FINE as f32,
+            longest,
+        })
+    }
+
+    fn sight(&self) -> wgpu::Buffer {
+        self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sight"),
+            size: size_of::<Seen>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn sight_bind(
+        &self,
+        settings: &wgpu::Buffer,
+        photo: &wgpu::Texture,
+        depths: &wgpu::Texture,
+    ) -> wgpu::BindGroup {
+        let [photo, depths] = [photo, depths].map(|one| one.create_view(&Default::default()));
+        let resources = [
+            settings.as_entire_binding(),
+            wgpu::BindingResource::Sampler(&self.sampler),
+            wgpu::BindingResource::TextureView(&photo),
+            wgpu::BindingResource::TextureView(&depths),
+        ];
+        let entries: Vec<_> = (0..)
+            .zip(resources)
+            .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })
+            .collect();
+        let layout = &self.reliefs().layout;
+        self.gpu
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("relief"),
+                layout,
+                entries: &entries,
+            })
+    }
+
+    /// Draws it in its place, as [`draw`](Self::draw) would, but seen from somewhere else.
+    /// If it's drawn more than once in a pass, each time needs another `seat`. It isn't
+    /// turned or round.
+    pub fn draw_relief(
+        &self,
+        pass: &mut wgpu::RenderPass,
+        relief: &Relief,
+        seat: usize,
+        place: Place,
+        view: View,
+    ) {
+        let seen = Seen {
+            place: [place.x, place.y, place.width, place.height],
+            aside: view.aside,
+            closer: view.closer,
+            pivot: view.pivot,
+            part: place.part,
+            step: relief.step,
+            spare: [0.0; 2],
+        };
+        let (settings, bind) = &relief.seats[seat % SEATS];
+        let bytes = bytemuck::bytes_of(&seen);
+        self.gpu.queue.write_buffer(settings, 0, bytes);
+        pass.set_pipeline(&self.reliefs().relief);
+        pass.set_bind_group(0, bind, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
+fn onto<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    target: &wgpu::TextureView,
+) -> wgpu::RenderPass<'a> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("relief"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: target,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        ..Default::default()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shader_parses() {
+        let source = include_str!("relief.wgsl");
+        if let Err(error) = wgpu::naga::front::wgsl::parse_str(source) {
+            panic!("{}", error.emit_to_string(source));
+        }
+    }
+
+    #[test]
+    fn depths_go_from_far_to_near() {
+        let values: Vec<f32> = (0..1000).map(|v| v as f32 * 3.0 + 50.0).collect();
+        let depth = Depth::new((100, 10), values).unwrap();
+        assert_eq!((depth.near[0], depth.near[999]), (0.0, 1.0));
+        assert!((depth.at((0.0, 0.5)) - 0.5).abs() < 0.02);
+        assert_eq!(depth.at((7.0, 7.0)), 1.0);
+        assert!(Depth::new((3, 3), vec![1.0; 8]).is_none());
+        // Without any difference, all of it is as far.
+        let flat = Depth::new((2, 2), vec![4.0; 4]).unwrap();
+        assert!(flat.near.iter().all(|near| *near == flat.near[0]));
+    }
+}

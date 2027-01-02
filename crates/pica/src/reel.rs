@@ -8,7 +8,7 @@ use crate::{
     slides::{Choice, Phase, Slides, heard},
 };
 use anyhow::{Context as _, Result, bail};
-use pica_edit::{Developer, Gpu};
+use pica_edit::{Depth, Developer, Gpu};
 use pica_grid::Area;
 use pica_library::{
     Journey, Told,
@@ -51,13 +51,17 @@ pub struct Order {
     pub quiet: bool,
 }
 
+type Look = dyn Fn(u32) -> Result<Option<Subject>> + Send;
+type Gauge = dyn Fn(u32) -> Result<Depth> + Send;
 type Open = dyn Fn(u32, Option<u32>) -> Result<Opened> + Send + Sync;
 type Film = dyn Fn(u32, &Journey) -> Result<Clip> + Send + Sync;
 
 /// What there is to know about photos.
 pub struct Supply {
     pub open: Box<Open>,
-    pub look: Box<dyn Fn(u32) -> Result<Option<Subject>> + Send>,
+    pub look: Box<Look>,
+    /// Says how near everything in a photo is.
+    pub gauge: Box<Gauge>,
     pub about: Box<dyn Fn(u32) -> Told + Send>,
     /// Opens a video, which may have to come from the cloud first.
     pub film: Arc<Film>,
@@ -126,6 +130,9 @@ pub fn make(order: Order, supply: Supply, talk: &Talk, tell: &dyn Fn()) -> Resul
     for mix in order.choice.effect.mixes() {
         developer.warm(mix);
     }
+    if order.choice.deep {
+        developer.warm_reliefs();
+    }
     // That can take seconds while the Mac is busy, and if the app is quit meanwhile,
     // there's no file yet that would be left behind.
     if talk.is_stopped() {
@@ -157,7 +164,8 @@ pub fn make(order: Order, supply: Supply, talk: &Talk, tell: &dyn Fn()) -> Resul
             show.forget(&dropped);
         }
         let mut room = (&mut pictures, &mut films, &news);
-        let Some(fresh) = wait(&mut show, &mut room, &supply.look, (step, longest), talk) else {
+        let eyes = (&*supply.look, &*supply.gauge);
+        let Some(fresh) = wait(&mut show, &mut room, eyes, (step, longest), talk) else {
             return Ok(None);
         };
         let moves = show.tick(step, &mut pictures, screen);
@@ -319,7 +327,7 @@ fn is_blurred(longest: u32, full: (u32, u32), room: u32) -> bool {
 fn wait(
     show: &mut Slides,
     (pictures, films, news): &mut (&mut Pictures, &mut Films, &Receiver<()>),
-    look: &dyn Fn(u32) -> Result<Option<Subject>>,
+    (look, gauge): (&Look, &Gauge),
     (step, longest): (f64, u32),
     talk: &Talk,
 ) -> Option<bool> {
@@ -351,6 +359,9 @@ fn wait(
     while let Some(photo) = show.curious() {
         // Without a thumbnail, the middle has to do.
         show.know(photo, look(photo).ok().flatten());
+    }
+    while let Some(photo) = show.flat() {
+        show.deepen(photo, gauge(photo).ok());
     }
     Some(fresh)
 }
@@ -390,6 +401,7 @@ mod tests {
         Supply {
             open: Box::new(open),
             look: Box::new(|_| Ok(None)),
+            gauge: Box::new(|_| bail!("nobody can tell")),
             about: Box::new(|_| Default::default()),
             film: Arc::new(|_, _| bail!("that's no video")),
             stats: Arc::default(),
@@ -401,6 +413,7 @@ mod tests {
             effect,
             seconds: 2.0,
             shuffled: false,
+            deep: false,
         };
         Order {
             photos: photos.to_vec(),
@@ -464,6 +477,44 @@ mod tests {
     }
 
     #[test]
+    fn photos_have_depth_in_it() {
+        let folder = tempfile::tempdir().unwrap();
+        // Something light is in front of the rest, right of the middle.
+        let card = |x: u32, width: u32| (width * 5 / 8..width * 3 / 4).contains(&x);
+        let open = move |_: u32, longest: Option<u32>| {
+            Ok(Opened {
+                pixels: Pixels::from_fn(640, 360, |x, _| [if card(x, 640) { 230 } else { 30 }; 3]),
+                full: (640, 360),
+                original: longest.is_some(),
+                own: None,
+            })
+        };
+        let gauge = move |photo: u32| {
+            anyhow::ensure!(photo == 1, "nobody can tell");
+            let near = (0..64 * 36)
+                .map(|at| card(at % 64, 64) as u8 as f32)
+                .collect();
+            Ok(Depth::new((64, 36), near).unwrap())
+        };
+        let supply = Supply {
+            open: Box::new(open),
+            gauge: Box::new(gauge),
+            ..supply()
+        };
+        let mut order = order(&[1, 2], Effect::Fade, folder.path());
+        order.choice.deep = true;
+        let made = make(order, supply, &Talk::default(), &|| {});
+        let mut watch = Watch::open(&made.unwrap().unwrap().path).unwrap();
+        let next = || watch.picture().unwrap().map(|(_, picture)| picture);
+        let begins = |picture: Pixels| (0..320).find(|x| picture.at(*x, 90)[1] > 110);
+        let places: Vec<_> = std::iter::from_fn(next).map(begins).collect();
+        // It goes by from the first picture on. Of the other photo, nobody knows more.
+        let at = |seconds: f64| places[(seconds * 60.0) as usize].expect("it's there");
+        assert!(at(0.7) > at(1.9) + 2, "{places:?}");
+        assert_eq!((at(3.0), at(3.9)), (200, 200), "{places:?}");
+    }
+
+    #[test]
     fn its_music_fades_with_the_last_photo() {
         let folder = tempfile::tempdir().unwrap();
         let song = folder.path().join("song.wav");
@@ -514,6 +565,7 @@ mod tests {
             effect: Effect::Automatic,
             seconds: 2.0,
             shuffled: false,
+            deep: false,
         };
         // Photos 2 and 3 are of the same moment, photo 4 is a panorama, and photo 5 is a
         // video.

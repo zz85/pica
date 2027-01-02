@@ -70,6 +70,7 @@ pub fn keys() -> Vec<KeyBinding> {
             "e" NextEffect;
             "shift-e" PreviousEffect;
             "s" Shuffle;
+            "d" ToggleDepth;
             "f" FullScreen;
             "v" SaveShow;
             "m" ToggleMusic;
@@ -497,6 +498,7 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::action("Slideshow", Play),
             MenuItem::action("Save Slideshow as a Video…", SaveShow),
+            MenuItem::action("Slideshows in 3D or Flat", ToggleDepth),
             MenuItem::action("Slideshows With or Without Music", ToggleMusic),
             MenuItem::action("Choose Music…", ChooseMusic),
             MenuItem::separator(),

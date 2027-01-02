@@ -13,6 +13,7 @@ use crate::{
 };
 use anyhow::Result;
 use gpui::{Context, Div, PathPromptOptions, SharedString, div, prelude::*, px, rgb};
+use pica_library::{Model, Readiness};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
@@ -186,6 +187,7 @@ impl Pica {
         let supply = Supply {
             open: Box::new(self.library.opener()),
             look: Box::new(self.library.subject_finder()),
+            gauge: Box::new(self.library.gauge()),
             about: Box::new(self.library.teller()),
             film: Arc::new(self.library.projector()),
             stats: self.library.stats().clone(),
@@ -391,6 +393,19 @@ impl Pica {
                 |this, effect, cx| this.choose_effect(effect, cx),
                 cx,
             ))
+            .children(
+                (self.status.model(Model::Depth) == Readiness::Ready
+                    && choice.effect.can_be_deep())
+                .then(|| {
+                    row(
+                        "Photos",
+                        [(false, "Flat".into()), (true, "In 3D".into())],
+                        choice.deep,
+                        |this, deep, cx| this.set_depth(deep, cx),
+                        cx,
+                    )
+                }),
+            )
             .child(row(
                 "Each",
                 stays,

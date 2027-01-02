@@ -278,6 +278,7 @@ impl Stage {
             let all = Effect::Surprise.mixes();
             let mixes = first.mixes().into_iter().chain(all);
             mixes.for_each(|mix| developer.warm(mix));
+            developer.warm_reliefs();
         });
         self.watch.leave();
         if let Some(player) = self.player.take() {

@@ -194,3 +194,30 @@ fn a_change_of_all_the_screen_is_chosen_by_what_it_is_like() {
     let [grey, ..] = look("cmd-enter space shift-e shift-e left");
     assert!(near(grey, [60; 3]), "{grey:?}");
 }
+
+#[test]
+fn photos_have_depth_if_the_user_gets_a_model() {
+    let desk = Desk::new("play-depth");
+    // Where the blue part of the photo ends, and the lighter one begins that's nearer.
+    let edge = |steps: &str| {
+        let picture = desk.after(steps);
+        let is_blue = |x: &u32| {
+            let [red, _, blue] = at(&picture, (*x, 300));
+            blue > red.saturating_add(40)
+        };
+        (200..1400).filter(is_blue).max().unwrap()
+    };
+    let flat = edge(&format!("{PLAY} move:1300,300 wait:1.5"));
+    assert_eq!(edge("cmd-enter space move:100,300 wait:1.5"), flat);
+    // It asks first, and waits for the answer. No means no.
+    let asked = desk.after("cmd-enter space d");
+    assert!(near(at(&asked, (720, 400)), [0x24; 3]), "no question");
+    assert_eq!(edge("cmd-enter space d escape wait:1.5"), flat);
+    let deep = edge("cmd-enter space d enter wait:2 move:1300,300 wait:2");
+    // From the left, more of what's behind it can be seen.
+    let left = edge("cmd-enter space move:100,300 wait:2");
+    assert!(left > deep + 20, "{left} and {deep}, {flat} if flat");
+    // Not for photos that turn in space, and not after it's turned off.
+    let off = edge("cmd-enter space d wait:2 move:1300,300 wait:1");
+    assert_eq!(off, flat);
+}

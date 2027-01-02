@@ -43,10 +43,18 @@ pub enum Model {
     Faces,
     /// Makes photos larger. All ways to do that are in one download, because they're small.
     Upscalers,
+    /// Says how near everything in a photo is.
+    Depth,
 }
 
 impl Model {
-    pub const ALL: [Self; 4] = [Self::Sight, Self::Captions, Self::Faces, Self::Upscalers];
+    pub const ALL: [Self; 5] = [
+        Self::Sight,
+        Self::Captions,
+        Self::Faces,
+        Self::Upscalers,
+        Self::Depth,
+    ];
 
     /// What it's called where it comes from.
     pub fn name(self) -> &'static str {
@@ -55,6 +63,7 @@ impl Model {
             Self::Captions => "LFM3-VL-2B",
             Self::Faces => "InsightFace",
             Self::Upscalers => "NERVE and PULSE",
+            Self::Depth => "Depth Anything V2",
         }
     }
 
@@ -64,6 +73,7 @@ impl Model {
             Self::Captions => (&CAPTIONS, &[]),
             Self::Faces => (&FACES, &[]),
             Self::Upscalers => (&UPSCALERS, &[]),
+            Self::Depth => (std::slice::from_ref(&DEPTH), &[]),
         };
         first.iter().chain(second)
     }
@@ -216,3 +226,16 @@ pub(crate) const UPSCALERS: [File; 3] = [
         sha256: "baeeb9f310aa4dfad5f3a5f7961254270ba09256d6fb49fbcb4b2b5e63c34251",
     },
 ];
+
+/// Apache 2.0, which only the small one of these is. This is the one with 8 bits for each
+/// number. It sees the same as the full one, and takes as long.
+pub(crate) const DEPTH: File = File {
+    name: "depth-anything-v2.onnx",
+    from: (
+        "onnx-community/depth-anything-v2-small",
+        "4472b7362082ad9968fee890ca0f1e5aca36b93d",
+        "onnx/model_quantized.onnx",
+    ),
+    size: 27_258_801,
+    sha256: "fcf51f1b230362b28690bb9d1809bf0431f29cad20534e3f589bd7285547f20d",
+};

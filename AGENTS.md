@@ -63,6 +63,8 @@ cargo run --release -p pica-models --example models-bench -- things /tmp/models
 # Each way of making a photo larger: how long it takes, if it holds up drawing, and a
 # picture of each in the folder
 cargo run --release -p pica-models --example models-bench -- upscale /tmp/models test-photos/landscapes/landscape_01.jpg /tmp/upscaled
+# How near things are in photos, and each photo from the left, the right and closer
+cargo run --release -p pica-models --example models-bench -- depth /tmp/models test-photos/mixed /tmp/depth
 # How well people are told apart, with a folder of photos for each person, such as LFW
 cargo run --release --bin library-bench -- people /tmp/models /tmp/lfw
 

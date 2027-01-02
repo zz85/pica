@@ -4,6 +4,7 @@
 mod changes;
 mod cloud;
 mod collage;
+mod depth;
 mod exif;
 mod export;
 mod faces;

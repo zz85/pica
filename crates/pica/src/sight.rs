@@ -261,6 +261,10 @@ impl Pica {
         match model {
             Model::Captions => _ = self.library.describe_in_words(&self.targets()),
             Model::Upscalers => self.begin_upscaling(cx),
+            Model::Depth => {
+                self.set_depth(true, cx);
+                self.resume_show(cx);
+            }
             Model::Sight | Model::Faces => {}
         }
         cx.notify();
@@ -320,6 +324,7 @@ pub fn title(model: Model) -> (&'static str, String) {
         Model::Captions => "Describe Photos in Words",
         Model::Faces => "Find People in Your Photos",
         Model::Upscalers => "Upscale Photos",
+        Model::Depth => "Show Photos in 3D",
     };
     (title, format!("Download {}", text::bytes(model.size())))
 }
@@ -349,6 +354,10 @@ pub fn explain(model: Model) -> Div {
                              detail that plain scaling can't. A large one can take a minute. \
                              The original stays as it is, and you can always go back to it."
             .to_owned(),
+        Model::Depth => "Pica can find out how near everything in a photo is. In slideshows, \
+                         what's near then moves further than what's far away, as if you went \
+                         past it. Move the mouse to look from elsewhere."
+            .to_owned(),
     };
     explain_with(model, does)
 }
@@ -366,6 +375,7 @@ fn explain_with(model: Model, does: String) -> Div {
         Model::Captions => "Liquid AI",
         Model::Faces => "DeepInsight",
         Model::Upscalers => "Phips",
+        Model::Depth => "Lihe Yang and others",
     };
     let what = match model {
         Model::Upscalers => "two models",

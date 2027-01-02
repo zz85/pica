@@ -9,6 +9,7 @@ use crate::{
     gpu::{LARGEST, SURFACE, Surface},
     mix::Mixes,
     recipe::{Recipe, TABLE},
+    relief::Reliefs,
 };
 use anyhow::{Result, ensure};
 use bytemuck::{Pod, Zeroable};
@@ -293,6 +294,7 @@ pub struct Developer {
     pipeline: wgpu::RenderPipeline,
     shrinker: TextureBlitter,
     pub(crate) mixes: Mixes,
+    pub(crate) reliefs: Reliefs,
 }
 
 /// A pipeline whose shader makes strips that cover what's there.
@@ -332,7 +334,7 @@ pub(crate) fn covering(
     })
 }
 
-fn shrinker(device: &wgpu::Device, format: wgpu::TextureFormat) -> TextureBlitter {
+pub(crate) fn shrinker(device: &wgpu::Device, format: wgpu::TextureFormat) -> TextureBlitter {
     TextureBlitterBuilder::new(device, format)
         .sample_type(wgpu::FilterMode::Linear)
         .build()
@@ -365,6 +367,7 @@ impl Developer {
             pipeline,
             shrinker: shrinker(device, FORMAT),
             mixes: Mixes::default(),
+            reliefs: Reliefs::default(),
         }
     }
 
@@ -467,7 +470,7 @@ impl Developer {
     }
 
     /// Makes those smaller versions.
-    fn shrink(
+    pub(crate) fn shrink(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         picture: &wgpu::Texture,

@@ -219,6 +219,7 @@ actions!(
         Slower,
         Faster,
         Shuffle,
+        ToggleDepth,
         ToggleMusic,
         ChooseMusic,
         FullScreen,
@@ -1403,6 +1404,7 @@ impl Pica {
             Slower => |this, cx| this.change_pace(true, cx);
             Faster => |this, cx| this.change_pace(false, cx);
             Shuffle => |this, cx| this.shuffle(cx);
+            ToggleDepth => |this, cx| this.toggle_depth(cx);
             ToggleMusic => |this, cx| this.toggle_music(cx);
             ChooseMusic => |this, cx| this.choose_music(cx);
             FullScreen => |this, cx| this.toggle_full(cx);

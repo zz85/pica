@@ -59,6 +59,7 @@ mod player;
 mod previews;
 mod prompt;
 mod reel;
+mod relief;
 mod settings;
 mod shelf;
 #[cfg(feature = "shot")]

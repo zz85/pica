@@ -20,8 +20,9 @@ use crate::{
     import::{self, Message},
     links::{self, Linkable},
     log::{Line, Topic, count},
+    lookout::THREADS,
     marks::{Auto, Filter, Flag, Mark, Marks},
-    media::Opened,
+    media::{Opened, open_thumb},
     models::{self, Models, Readiness},
     people::LEAST,
     photo_set::PhotoSet,
@@ -53,11 +54,11 @@ use crate::{
 use anyhow::{Context, Result};
 use pica_cloud::{About, Change, Kind, Service, amazon::Amazon, google::Google, icloud::ICloud};
 use pica_edit::{
-    Edit, Pixels,
+    Depth, Edit, Pixels,
     auto::{Fix, Remedy},
     looks::Preset,
 };
-use pica_models::{THINGS, Upscaler, files::Model};
+use pica_models::{Gauge, THINGS, Upscaler, files::Model};
 use rayon::prelude::*;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -1662,6 +1663,21 @@ impl Library {
                 false => shared.faces_shown(photo),
             };
             subject::find(&shared.thumbs.read(photo)?, &faces)
+        }
+    }
+
+    /// For finding out how near everything in a photo is, as it looks with its edit, which
+    /// needs [`Model::Depth`]. The model stays open for as long as this is kept.
+    pub fn gauge(&self) -> impl Fn(u32) -> Result<Depth> + Send + Sync + 'static {
+        let (shared, gauge) = (self.shared.clone(), Mutex::new(None));
+        move |photo| {
+            let thumb = open_thumb(&shared.thumbs.read(photo)?)?;
+            let mut gauge = gauge.lock().unwrap();
+            let gauge = match &mut *gauge {
+                Some(gauge) => gauge,
+                none => none.insert(Gauge::open(&shared.models.folder, THREADS)?),
+            };
+            gauge.measure(&thumb)
         }
     }
 

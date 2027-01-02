@@ -1769,6 +1769,32 @@ And 60 photos in four versions each, two of them blurred or dark: the 60 groups 
 - (-) Closing Amazon Photos in Pica doesn't stop its links. They're known again once it's connected
 - (-) Who has downloaded a photo keeps it
 
+## [Feature] Photos in slideshows have depth
+
+**Date**: 2027-01-02
+**Status**: Decided
+**Context**: The user wants to try models such as Depth Anything in slideshows: photos that become surfaces in space, and a camera that moves past them a little.
+**Decision**:
+- **A switch, not an effect.** "3D" (`D`) goes with every effect but those in which photos turn in space, as those are cards. What's near then moves further than what's far away, by up to 3.2% of the width while a photo is up, and the camera comes or goes a bit. What the photo is of stays in its place. Another way each time: to the right or the left, up or down, closer or away.
+- **The mouse looks around.** The view follows it, also while it's paused.
+- **Depth Anything V2, small**, with 8 bits for each number: 27 MB, downloaded after a question, as all models are. It looks at the thumbnail, so edits are in it, for 0.1 s on four threads of the CPU, and ahead of time for the next photos. Nothing of that is kept: it's as fast as reading it would be worth.
+- **The photo isn't a mesh.** A shader follows each line of sight into the photo until something is in the way (24 steps, then 6 halves of one). Before that, once for each photo, depths get the edges of the photo, as the model only sees 500 pixels, and what's near gets 4 of 1536 pixels wider, so that no seam of it stays behind.
+- **What was hidden** goes on like what can be seen next to it, with less detail the further it is.
+- **If depths are late**, a photo is flat and gets them over 1.2 s. Nothing waits for them, and nothing jumps.
+- **The photo is up to a tenth larger** than it would be, so that its edges are never seen.
+**Alternatives Considered**:
+- Depth Anything V3, small: newer, but 105 MB, half a second to open, and in the form there is for ONNX its edges were soft and skies were near
+- The full numbers of V2: 99 MB for the same pictures in the same time
+- Its larger versions: may not be used for anything commercial
+- A grid of triangles, as with three.js: edges get teeth, and things that are apart are connected by stretched skin
+- Filling what was hidden with a model that paints: seconds for each photo, for strips of 40 pixels
+- Filling it with an average of what's around: that had another color than what's right next to it, which looked like a halo
+**Consequences**:
+- (+) A frame takes 1.4 ms instead of 0.9 (99th: 3 ms), at 2880 × 1800 on an M4 Pro
+- (+) Videos that are saved have it, too
+- (-) Hair, fences and glass aren't cut out well. They move with what's behind them, or the other way round
+- (-) Each photo needs 40 MB more on the graphics card while it's up
+
 ## [Technical] Everything is a command
 
 **Date**: 2026-12-28

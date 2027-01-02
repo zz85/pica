@@ -9,7 +9,7 @@ use pica_edit::Slider;
 use pica_grid::Style;
 use std::time::Instant;
 
-const PHASES: [(&str, f64); 12] = [
+const PHASES: [(&str, f64); 13] = [
     ("scrolling", 3.0),
     ("flicking", 3.0),
     ("zooming", 4.0),
@@ -20,6 +20,7 @@ const PHASES: [(&str, f64); 12] = [
     ("dragging a slider", 4.0),
     ("zooming a photo", 3.0),
     ("slideshow", 4.0),
+    ("slideshow in 3D", 4.0),
     ("cover flow", 4.0),
     ("every change", 20.0),
 ];
@@ -91,9 +92,9 @@ pub fn step(started: Instant, pica: &mut Pica, cx: &mut Context<Pica>) -> bool {
                 viewer.lens.zoom_by(factor, (width * 0.4, height * 0.6));
             }
         }
-        "slideshow" | "cover flow" | "every change" => {
+        "slideshow" | "slideshow in 3D" | "cover flow" | "every change" => {
             let effect = match name {
-                "slideshow" => Effect::KenBurns,
+                "slideshow" | "slideshow in 3D" => Effect::KenBurns,
                 "cover flow" => Effect::CoverFlow,
                 _ => Effect::Surprise,
             };
@@ -107,6 +108,8 @@ pub fn step(started: Instant, pica: &mut Pica, cx: &mut Context<Pica>) -> bool {
                     // It's in the middle of a change almost half of the time.
                     seconds: 1.0,
                     shuffled: false,
+                    // Without the model, it's flat.
+                    deep: name == "slideshow in 3D",
                 };
                 pica.with_show(cx, |show| show.choose(choice));
             }

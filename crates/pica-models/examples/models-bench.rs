@@ -10,11 +10,13 @@
 //! models-bench faces <models> <photos> <to> all faces in photos, as a file of lines
 //! models-bench upscale <models> <photo> <to> makes it larger in every way, and draws
 //!                                            meanwhile, as the app would
+//! models-bench depth <models> <photos> <to> how near things are, and the photos from the
+//!                                            left and the right
 //! ```
 
 use anyhow::{Context as _, Result, bail};
-use pica_edit::{Developer, Edit, Gpu, Pixels, Place};
-use pica_models::{Enlarger, Eye, Faces, Meaning, Reader, THINGS, Upscaler, Writer, taste};
+use pica_edit::{Developer, Edit, Gpu, Pixels, Place, View};
+use pica_models::{Enlarger, Eye, Faces, Gauge, Meaning, Reader, THINGS, Upscaler, Writer, taste};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
@@ -33,6 +35,7 @@ fn main() -> Result<()> {
         ["things", models] => things(models.as_ref()),
         ["faces", models, photos, to] => faces(models.as_ref(), photos.as_ref(), to.as_ref()),
         ["upscale", models, photo, to] => upscale(models.as_ref(), photo.as_ref(), to.as_ref()),
+        ["depth", models, photos, to] => depth(models.as_ref(), photos.as_ref(), to.as_ref()),
         _ => bail!("see the top of models-bench.rs"),
     }
 }
@@ -109,6 +112,98 @@ fn captions(models: &Path, folder: &Path) -> Result<()> {
         let caption = writer.describe(&photo, || true);
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         println!("{name} {:.0} ms: {caption:?}", ms(started));
+    }
+    Ok(())
+}
+
+/// How near things are, and the photos from the left and from the right.
+fn depth(models: &Path, folder: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    let all = photos(folder)?;
+    let first = open(all.first().context("no photos")?)?;
+    for threads in [2, 4, 6] {
+        let started = Instant::now();
+        let mut gauge = Gauge::open(models, threads)?;
+        let opened = ms(started);
+        gauge.measure(&first)?;
+        let started = Instant::now();
+        for _ in 0..3 {
+            gauge.measure(&first)?;
+        }
+        let each = ms(started) / 3.0;
+        println!("{threads} threads: opened in {opened:.0} ms, {each:.0} ms each");
+    }
+    let mut gauge = Gauge::open(models, 4)?;
+    let developer = Developer::new(&Gpu::new()?, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let started = Instant::now();
+    developer.warm_reliefs();
+    println!("shaders: {:.0} ms", ms(started));
+    for path in all {
+        let pixels = open(&path)?;
+        let depth = gauge.measure(&pixels)?;
+        let near = depth.near.iter().map(|near| (near * 255.0) as u8).collect();
+        let grey = image::GrayImage::from_raw(depth.width, depth.height, near);
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        let save = |what: &str| to.join(format!("{name}-{what}.png"));
+        grey.context("size")?.save(save("depth"))?;
+
+        let pixels = image::open(&path)?.to_rgba8();
+        let pixels = Pixels {
+            width: pixels.width(),
+            height: pixels.height(),
+            rgba: pixels.into_raw(),
+        };
+        let original = developer.load(&pixels)?;
+        let scale = 2880.0 / original.width.max(original.height) as f32;
+        let size = [original.width, original.height].map(|side| (side as f32 * scale) as u32);
+        let size = (size[0], size[1]);
+        let mut print = developer.print(&original);
+        let edit = Edit::default();
+        let started = Instant::now();
+        let relief = developer.relief(&mut print, &edit, &depth, 3072)?;
+        let prepared = ms(started);
+        developer.picture((1, 1), |_| {})?;
+        let made = ms(started);
+        let canvas = developer.canvas(size)?;
+        let draw = |aside: [f32; 2], closer: f32| -> Result<Pixels> {
+            let view = View {
+                aside,
+                closer,
+                pivot: depth.at((0.5, 0.5)),
+            };
+            let draw = |pass: &mut wgpu::RenderPass| {
+                developer.draw_relief(pass, &relief, 0, Place::all(size.0, size.1), view);
+            };
+            developer.draw_on(&canvas, draw, |bytes, row| {
+                let lines = bytes.chunks(row).map(|line| &line[..size.0 as usize * 4]);
+                Pixels {
+                    width: size.0,
+                    height: size.1,
+                    rgba: lines.flatten().copied().collect(),
+                }
+            })
+        };
+        let mut times = Vec::new();
+        for _ in 0..8 {
+            let started = Instant::now();
+            draw([0.02, 0.0], 0.0)?;
+            times.push(ms(started));
+        }
+        times.sort_by(f64::total_cmp);
+        println!(
+            "{name}: ready after {made:.1} ms ({prepared:.1} here), {:.1} ms each with reading it back",
+            times[4]
+        );
+        for (what, aside, closer) in [
+            ("left", [-0.02, 0.0], 0.0),
+            ("right", [0.02, 0.0], 0.0),
+            ("near", [0.0, 0.01], 0.04),
+        ] {
+            let picture = draw(aside, closer)?;
+            let picture = image::RgbaImage::from_raw(size.0, size.1, picture.rgba);
+            let picture = image::DynamicImage::from(picture.context("size")?).to_rgb8();
+            picture.save(save(what).with_extension("jpg"))?;
+        }
     }
     Ok(())
 }

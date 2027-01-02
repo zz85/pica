@@ -3,6 +3,7 @@
 
 use crate::{
     culling::part,
+    dialog::Dialog,
     music::Heard,
     slides::{Choice, Effect, Phase, SECONDS, Slides},
     system::{self, Awake},
@@ -14,13 +15,18 @@ use gpui::{
     PathBuilder, Pixels, Point, SharedString, Stateful, Task, Window, canvas, div, fill, point,
     prelude::*, px, rgb, rgba, size,
 };
-use pica_library::{Flag, HAS_VIDEOS, Part, Show};
-use std::time::{Duration, SystemTime};
+use pica_edit::Depth;
+use pica_library::{Flag, HAS_VIDEOS, Model, Part, Readiness, Show};
+use std::{
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
 /// What the catalog calls the choices.
 const EFFECT: &str = "slideshow effect";
 const STAY: &str = "slideshow seconds";
 const SHUFFLED: &str = "slideshow shuffled";
+const DEEP: &str = "slideshow in 3D";
 const FULL: &str = "slideshow full screen";
 
 /// Which photos are played.
@@ -33,6 +39,8 @@ pub enum What {
     Selected,
 }
 
+/// Says how near everything in a photo is.
+type Gauge = dyn Fn(u32) -> anyhow::Result<Depth> + Send + Sync;
 /// What was opened for that, and whether it's for a video.
 type Awaited = (Part, Show, bool);
 
@@ -49,6 +57,13 @@ pub struct Playback {
     /// It has the screen.
     began: bool,
     looking: Option<Task<()>>,
+    measuring: Option<Task<()>>,
+    /// It has a model open, so it's kept for as long as photos are shown.
+    gauge: Option<Arc<Gauge>>,
+    /// Whether its photos are to have depth.
+    deep: bool,
+    /// It only waits for an answer.
+    resumes: bool,
     waking: Option<Task<()>>,
     /// There's nothing but photos, not even the pointer.
     bare: bool,
@@ -108,6 +123,57 @@ impl Pica {
             effect: Effect::all().find(known).unwrap_or_default(),
             seconds: seconds.filter(|s| SECONDS.contains(s)).unwrap_or(5.0),
             shuffled: setting(SHUFFLED) == "on",
+            deep: self.wants_depth() && self.status.model(Model::Depth) == Readiness::Ready,
+        }
+    }
+
+    fn wants_depth(&self) -> bool {
+        self.library.setting(DEEP).as_deref() == Some("on")
+    }
+
+    pub fn set_depth(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.library
+            .set_setting(DEEP, if on { "on" } else { "off" });
+        let choice = self.choice();
+        self.play.deep = choice.deep;
+        self.with_show(cx, |show| show.choose(choice));
+    }
+
+    /// Lets what's near move further than what's far away, or not. That needs a model, which
+    /// the user may not want.
+    pub fn toggle_depth(&mut self, cx: &mut Context<Self>) {
+        match self.status.model(Model::Depth) {
+            Readiness::Missing => {
+                let mut plays = false;
+                self.with_show(cx, |show| {
+                    plays = show.is_playing();
+                    show.play(false);
+                });
+                self.play.resumes = plays;
+                self.dialog = Some(Dialog::Model(Model::Depth));
+            }
+            Readiness::Coming(_) => {
+                self.library.stop_model(Model::Depth);
+                self.set_depth(false, cx);
+                self.say("Slideshows stay flat", cx);
+            }
+            Readiness::Ready => {
+                let on = !self.wants_depth();
+                self.set_depth(on, cx);
+                let words = match (on, self.choice().effect.can_be_deep()) {
+                    (false, _) => "Slideshows are flat now",
+                    (_, true) => "Slideshows are in 3D now",
+                    (_, false) => "Slideshows are in 3D now, but not with this effect",
+                };
+                self.say(words, cx);
+            }
+        }
+    }
+
+    /// Goes on with a slideshow that waited for an answer.
+    pub fn resume_show(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.play.resumes) {
+            self.with_show(cx, |show| show.play(true));
         }
     }
 
@@ -228,6 +294,7 @@ impl Pica {
         let show = Slides::new(list, at, self.choice(), seed(), about);
         self.play = Playback {
             what,
+            deep: self.choice().deep,
             selected: match what {
                 What::Selected => show.place().1,
                 _ => 0,
@@ -381,6 +448,7 @@ impl Pica {
         }
         self.stage.borrow_mut().notch = system::notch(window);
         self.look_ahead(cx);
+        self.measure_ahead(cx);
         self.open_films(cx);
         self.tell_date(cx);
         let wait = {
@@ -417,6 +485,42 @@ impl Pica {
             let _ = this.update(cx, |this, cx| {
                 this.play.looking = None;
                 this.with_show(cx, |show| show.know(photo, found));
+            });
+        }));
+    }
+
+    /// Finds out how near everything is in the photo that's up and the next ones, if that
+    /// matters.
+    fn measure_ahead(&mut self, cx: &mut Context<Self>) {
+        let deep = self.choice().deep;
+        let next = {
+            let mut stage = self.stage.borrow_mut();
+            let Some(show) = &mut stage.show else { return };
+            if self.play.deep != deep {
+                // The model has come since.
+                self.play.deep = deep;
+                show.choose(Choice {
+                    deep,
+                    ..show.choice()
+                });
+            }
+            show.flat()
+        };
+        let Some(photo) = next.filter(|_| self.play.measuring.is_none()) else {
+            return;
+        };
+        let gauge = self.play.gauge.get_or_insert_with(|| {
+            let gauge: Arc<Gauge> = Arc::new(self.library.gauge());
+            gauge
+        });
+        let gauge = gauge.clone();
+        let found = cx.background_spawn(async move { gauge(photo) });
+        self.play.measuring = Some(cx.spawn(async move |this, cx| {
+            // Without a thumbnail, it stays flat.
+            let found = found.await.ok();
+            let _ = this.update(cx, |this, cx| {
+                this.play.measuring = None;
+                this.with_show(cx, |show| show.deepen(photo, found));
             });
         }));
     }
@@ -486,11 +590,19 @@ impl Pica {
             .absolute()
             .size_full()
             .occlude()
-            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
-                if this.play.pointer.replace(event.position) != Some(event.position) {
-                    this.with_show(cx, Slides::wake);
-                }
-            }))
+            .on_mouse_move(
+                cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
+                    let at = event.position;
+                    if this.play.pointer.replace(at) != Some(at) {
+                        let all = window.viewport_size();
+                        let at = (at.x / all.width, at.y / all.height);
+                        this.with_show(cx, |show| {
+                            show.look((at.0.into(), at.1.into()));
+                            show.wake();
+                        });
+                    }
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
@@ -515,6 +627,17 @@ impl Pica {
                         .child(self.slide_controls(cx)),
                 )
             })
+    }
+
+    fn depth_button(&self) -> Stateful<Div> {
+        let name = match self.status.model(Model::Depth) {
+            Readiness::Coming(bytes) => {
+                let percent = bytes * 100 / Model::Depth.size();
+                format!("3D: {percent} %")
+            }
+            _ => "3D".into(),
+        };
+        part("depth", name, self.choice().deep)
     }
 
     fn slide_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -588,7 +711,7 @@ impl Pica {
         let shown = self.play.group.unwrap_or(choice.effect.group());
         let groups = Effect::GROUPS.iter().enumerate().map(|(at, (name, _))| {
             // Blue is for what it does, and not for where to look for more.
-            part(name, name, false)
+            part(name, *name, false)
                 .when(at == shown, |tab| {
                     tab.bg(rgb(BORDER)).text_color(rgb(0xffffff))
                 })
@@ -640,6 +763,10 @@ impl Pica {
                 part("shuffle", "Shuffle", choice.shuffled)
                     .on_click(cx.listener(|this, _, _, cx| this.shuffle(cx))),
             )
+            .children((choice.effect.can_be_deep()).then(|| {
+                self.depth_button()
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_depth(cx)))
+            }))
             .children(HAS_VIDEOS.then(|| self.music_buttons(cx)))
             .when(several, |bar| bar.child(group().children(lists)));
         div()

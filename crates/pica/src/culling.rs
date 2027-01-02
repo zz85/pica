@@ -559,7 +559,7 @@ impl Pica {
 }
 
 /// One choice of several.
-pub fn part(id: &'static str, label: &'static str, on: bool) -> Stateful<Div> {
+pub fn part(id: &'static str, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
     div()
         .id(id)
         .px(px(8.0))
@@ -572,7 +572,7 @@ pub fn part(id: &'static str, label: &'static str, on: bool) -> Stateful<Div> {
         .text_color(rgb(if on { 0xffffff } else { SECONDARY }))
         .when(on, |part| part.bg(rgb(ACCENT)))
         .hover(|s| s.text_color(rgb(0xffffff)))
-        .child(label)
+        .child(label.into())
 }
 
 /// The photo to go to when one has left the list: the next one that's still

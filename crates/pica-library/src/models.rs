@@ -58,6 +58,7 @@ fn setting(model: Model) -> &'static str {
         Model::Captions => "model.captions",
         Model::Faces => "model.faces",
         Model::Upscalers => "model.upscalers",
+        Model::Depth => "model.depth",
     }
 }
 

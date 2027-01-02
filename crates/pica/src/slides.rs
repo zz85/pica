@@ -7,10 +7,11 @@
 use crate::{
     motion::Glide,
     pictures::{Detail, Picture, Pictures, Want},
+    relief::{Reliefs, Stand},
     space::{BESIDE, Way, standing},
     viewer::{onto, scissor},
 };
-use pica_edit::{Backdrop, Developer, Edit, Mix, Mixed, Place, Plates};
+use pica_edit::{Backdrop, Depth, Developer, Edit, Mix, Mixed, Place, Plates};
 use pica_grid::Area;
 use pica_library::{Told, subject::Subject};
 use std::{
@@ -41,6 +42,8 @@ const IDLE: f64 = 2.5;
 /// How long to wait for a photo to become sharp, and to find what it's of.
 const PATIENCE: f64 = 10.0;
 const GLANCE: f64 = 0.4;
+/// How long it takes a photo that's there already to get depth, in seconds.
+const DEEPENS: f32 = 1.2;
 /// A video stays for as long as it is, but no longer than this many photos.
 const AT_MOST: f64 = 3.0;
 
@@ -168,6 +171,11 @@ impl Effect {
         matches!(self, Self::Automatic | Self::KenBurns) || self.is_mix()
     }
 
+    /// Whether its photos can have depth. Those that turn in space are cards.
+    pub fn can_be_deep(self) -> bool {
+        self.way().is_none()
+    }
+
     /// Whether all of the screen becomes the next photo, and not only the photo does.
     fn is_mix(self) -> bool {
         matches!(self, Self::Surprise | Self::Mix(_))
@@ -190,6 +198,14 @@ pub struct Choice {
     pub effect: Effect,
     pub seconds: f64,
     pub shuffled: bool,
+    /// What's near moves further than what's far away.
+    pub deep: bool,
+}
+
+impl Choice {
+    fn is_deep(self) -> bool {
+        self.deep && self.effect.can_be_deep()
+    }
 }
 
 /// From one photo to the next, and how long that takes in seconds.
@@ -414,12 +430,27 @@ struct Slide {
     waited: f64,
     /// Where it doesn't fill the screen, there's itself behind it, and not black.
     backed: bool,
+    /// How much depth it has, and how near is what stays in its place then, if that's known.
+    deep: Glide,
+    pivot: Option<f32>,
 }
 
 impl Slide {
     fn shot(&self, screen: Area) -> Shot {
         let (time, size) = ((self.turn, self.length), (screen.width, screen.height));
         Shot::new(self.size, size, self.effect, self.subject, time)
+    }
+
+    /// Where its depth is measured.
+    fn middle(&self) -> (f64, f64) {
+        self.subject.map_or((0.5, 0.5), Subject::middle)
+    }
+
+    /// How many pixels its longer side has on the screen.
+    fn longest(&self, screen: Area) -> f64 {
+        let shot = self.shot(screen);
+        let wide = shot.from.width.max(shot.to.width);
+        wide * (self.size.1 / self.size.0).max(1.0)
     }
 }
 
@@ -604,6 +635,9 @@ pub struct Slides {
     before: Before,
     /// What's behind a photo, for each time that it's there.
     backdrops: HashMap<(u32, usize), Backdrop>,
+    reliefs: Reliefs,
+    /// The shaders for them are there.
+    carves: bool,
 }
 
 impl Slides {
@@ -654,6 +688,8 @@ impl Slides {
             plates: None,
             before: Before::Drawn,
             backdrops: HashMap::new(),
+            reliefs: Reliefs::default(),
+            carves: false,
         };
         slides.order(at);
         slides.ask(slides.at, 1, false);
@@ -1106,17 +1142,51 @@ impl Slides {
             film,
             waited: 0.0,
             backed: effect.is_mix(),
+            deep: Glide::new(DEEPENS),
+            pivot: None,
         }
+    }
+
+    /// Whether it matters what the photos are of.
+    fn looks(&self) -> bool {
+        self.choice.effect.moves() || self.choice.is_deep()
     }
 
     /// A photo that will move soon, and who knows around what.
     pub fn curious(&self) -> Option<u32> {
-        let mut ahead = self.ahead().filter(|_| self.choice.effect.moves());
+        let mut ahead = self.ahead().filter(|_| self.looks());
         ahead.find(|photo| !self.subjects.contains_key(photo) && self.film(*photo).is_none())
     }
 
     pub fn know(&mut self, photo: u32, subject: Option<Subject>) {
         self.subjects.insert(photo, subject);
+    }
+
+    /// A photo that's here or comes soon, and nobody knows how near everything in it is.
+    pub fn flat(&self) -> Option<u32> {
+        let here = self.scene.last().map(|slide| slide.photo);
+        let mut all = here
+            .into_iter()
+            .chain(self.ahead())
+            .filter(|_| self.choice.is_deep());
+        all.find(|photo| !self.reliefs.knows(*photo) && self.film(*photo).is_none())
+    }
+
+    /// Says how near everything in a photo is, if anybody can tell.
+    pub fn deepen(&mut self, photo: u32, depth: Option<Depth>) {
+        let here = self.scene.iter().map(|slide| slide.photo);
+        let stay: Vec<u32> = here.chain(self.ahead()).collect();
+        self.reliefs
+            .know(photo, depth, |photo| stay.contains(&photo));
+        for slide in self.scene.iter_mut().filter(|slide| slide.photo == photo) {
+            slide.pivot = self.reliefs.near(photo, slide.middle());
+        }
+    }
+
+    /// The mouse is at this place on the screen, with both parts from 0 to 1. Photos that
+    /// have depth are seen from there.
+    pub fn look(&mut self, (x, y): (f64, f64)) {
+        self.reliefs.look(2.0 * x - 1.0, 2.0 * y - 1.0);
     }
 
     /// Moves everything on. Returns whether there's more to come right away.
@@ -1164,7 +1234,16 @@ impl Slides {
 
     fn move_on(&mut self, seconds: f64, pictures: &mut Pictures) -> bool {
         let held_up = self.is_held_up(seconds, pictures);
-        let last = self.scene.len().saturating_sub(1);
+        let (last, mut deepens) = (self.scene.len().saturating_sub(1), false);
+        for slide in &mut self.scene {
+            let has = self.carves && slide.film.is_none() && slide.pivot.is_some();
+            slide
+                .deep
+                .go(has && self.choice.is_deep() && slide.effect.can_be_deep());
+            deepens |= slide.deep.tick(seconds);
+        }
+        let leans = self.reliefs.tick(seconds);
+        deepens |= leans && self.scene.iter().any(|slide| !slide.deep.is_off());
         for (i, slide) in self.scene.iter_mut().enumerate() {
             if !(held_up && i == last) {
                 slide.age += seconds * slide.rate * self.pace.value() as f64;
@@ -1197,7 +1276,7 @@ impl Slides {
             self.answer(seconds, pictures);
         }
         let lines_up = self.line_up(seconds, pictures);
-        self.change.is_some() || lines_up || self.is_moving()
+        self.change.is_some() || lines_up || deepens || self.is_moving()
     }
 
     /// Whether the video that's up isn't there yet. Somebody asked for it, so its time only
@@ -1229,7 +1308,8 @@ impl Slides {
         !self.pace.is_off()
             && last.is_some_and(|slide| {
                 let shot = slide.shot(self.screen);
-                plays(slide) || shot.from != shot.to && slide.age < slide.length
+                let goes = shot.from != shot.to || !slide.deep.is_off();
+                plays(slide) || goes && slide.age < slide.length
             })
     }
 
@@ -1257,8 +1337,9 @@ impl Slides {
         };
         let sharp = picture.detail >= Detail::Screen || picture.limited;
         let mut film = self.film(photo);
-        let looked =
-            film.is_some() || !self.choice.effect.moves() || self.subjects.contains_key(&photo);
+        let looked = film.is_some()
+            || (!self.looks() || self.subjects.contains_key(&photo))
+                && (!self.choice.is_deep() || self.reliefs.knows(photo));
         let late = asked.waited > PATIENCE;
         if late && !is_lit {
             // As a photo, just this once.
@@ -1269,8 +1350,14 @@ impl Slides {
         if !ready {
             return;
         }
-        let slide = self.slide(photo, picture, film);
-        self.bring(slide, asked, pictures.developer());
+        let mut slide = self.slide(photo, picture, film);
+        let developer = pictures.developer();
+        self.carves |= developer.has_warm_reliefs();
+        slide.pivot = self.reliefs.near(photo, slide.middle());
+        slide
+            .deep
+            .jump(self.carves && self.choice.is_deep() && film.is_none() && slide.pivot.is_some());
+        self.bring(slide, asked, developer);
     }
 
     fn bring(&mut self, mut slide: Slide, asked: Asked, developer: &Developer) {
@@ -1432,6 +1519,7 @@ impl Slides {
 
     /// Draws what [`draw`](Self::draw) needs, which comes right after this.
     pub fn prepare(&mut self, developer: &Developer, pictures: &mut Pictures) {
+        self.carve(developer, pictures);
         self.back_up(developer, pictures);
         let Some((Change::Mix(seconds, mix, back), since, _)) = self.change else {
             match &mut self.plates {
@@ -1482,6 +1570,27 @@ impl Slides {
         };
         developer.mix(&mut plates, mixed, whole(self.screen));
         self.plates = Some(plates);
+    }
+
+    /// Gives depth to the photos that are there, and to the next one.
+    fn carve(&mut self, developer: &Developer, pictures: &mut Pictures) {
+        self.carves |= developer.has_warm_reliefs();
+        let here = self.scene.iter().filter(|slide| !slide.deep.is_off());
+        let of = |slide: &Slide, now: bool| {
+            let longest = slide.longest(self.screen);
+            (slide.photo, slide.edit.clone(), longest, now)
+        };
+        let mut wanted: Vec<_> = here.map(|slide| of(slide, true)).collect();
+        if self.carves
+            && self.choice.is_deep()
+            && let Some(next) = self.ahead().next()
+            && self.film(next).is_none()
+            && !wanted.iter().any(|one| one.0 == next)
+            && let Some(picture) = pictures.get(next)
+        {
+            wanted.push(of(&self.slide(next, picture, None), false));
+        }
+        self.reliefs.carve(developer, pictures, &wanted);
     }
 
     /// Makes what's behind photos that don't fill the screen.
@@ -1605,7 +1714,23 @@ impl Slides {
             if !scissor(pass, frame, target) {
                 continue;
             }
-            let at = canvas.place(shot.at(slide.age / slide.length), by);
+            let gone = slide.age / slide.length;
+            let at = canvas.place(shot.at(gone), by);
+            if let Some(pivot) = slide.pivot.filter(|_| !slide.deep.is_off()) {
+                let stand = Stand {
+                    turn: slide.turn,
+                    part: gone,
+                    pivot,
+                    deep: slide.deep.value() as f64,
+                };
+                let (which, part) = ((slide.photo, time), part as f32);
+                if self
+                    .reliefs
+                    .draw(pass, developer, which, (at, target), part, stand)
+                {
+                    continue;
+                }
+            }
             let place = Place {
                 part: part as f32,
                 ..onto(at, target)
@@ -1745,12 +1870,18 @@ mod tests {
     }
 
     /// Photos of ten a second apart, in runs of four with a day between them.
-    /// Photo 13 is broken, those from 20 on are tall, and photos from 30 on are videos: photo
-    /// 34 is one of 4 seconds.
+    /// Photo 13 is broken, photos 18 and 19 have a light square right of the middle, those
+    /// from 20 on are tall, and photos from 30 on are videos: photo 34 is one of 4 seconds.
     struct Room {
         developer: Arc<Developer>,
         pictures: Pictures,
         show: Slides,
+        /// Nobody can tell yet how near things are.
+        blind: bool,
+    }
+
+    fn is_square((x, y): (u32, u32)) -> bool {
+        (40..50).contains(&x) && (15..25).contains(&y)
     }
 
     impl Room {
@@ -1760,18 +1891,25 @@ mod tests {
             for mix in choice.effect.mixes() {
                 developer.warm(mix);
             }
+            developer.warm_reliefs();
             let open = |photo: u32, longest: Option<u32>| {
                 if photo == 13 {
                     bail!("broken");
                 }
-                let full = if (20..30).contains(&photo) {
-                    (30, 60)
-                } else {
-                    (60, 40)
+                let squared = photo == 18 || photo == 19;
+                let full = match photo {
+                    20..30 => (30, 60),
+                    _ if squared => (900, 600),
+                    _ => (60, 40),
                 };
                 let color = [90, 20u8.wrapping_mul(photo as u8), 0];
                 Ok(Opened {
-                    pixels: Pixels::from_fn(full.0, full.1, |_, _| color),
+                    pixels: Pixels::from_fn(full.0, full.1, |x, y| {
+                        match squared && is_square((x / 15, y / 15)) {
+                            true => [255; 3],
+                            false => color,
+                        }
+                    }),
                     full,
                     original: longest.is_some(),
                     own: None,
@@ -1788,6 +1926,7 @@ mod tests {
             Self {
                 pictures: Pictures::new(&developer, &Arc::default(), open, || {}),
                 show: Slides::new(list, at, choice, 7, about),
+                blind: false,
                 developer,
             }
         }
@@ -1811,6 +1950,11 @@ mod tests {
                 }
                 while let Some(photo) = self.show.curious() {
                     self.show.know(photo, None);
+                }
+                while let Some(photo) = self.show.flat().filter(|_| !self.blind) {
+                    let near = |at: u32| is_square((at % 60, at / 60)) as u8 as f32;
+                    let depth = Depth::new((60, 40), (0..2400).map(near).collect());
+                    self.show.deepen(photo, depth);
                 }
                 self.show.tick(0.02, &mut self.pictures, screen());
             }
@@ -1843,11 +1987,28 @@ mod tests {
         }
     }
 
+    /// Where the light square begins, in the middle of the screen.
+    fn light(room: &mut Room) -> i32 {
+        let picture = room.picture();
+        let found = (0..picture.width).find(|x| picture.at(*x, 450)[2] > 128);
+        found.expect("it's there") as i32
+    }
+
+    /// The same again and again while time goes by.
+    fn lights(room: &mut Room, count: usize, seconds: f64) -> Vec<i32> {
+        let next = |_| {
+            room.pass(seconds);
+            light(room)
+        };
+        (0..count).map(next).collect()
+    }
+
     fn choice(effect: Effect) -> Choice {
         Choice {
             effect,
             seconds: 3.0,
             shuffled: false,
+            deep: false,
         }
     }
 
@@ -2327,6 +2488,93 @@ mod tests {
             seen.insert(mix);
         }
         assert_eq!(seen.len(), Mix::ALL.len());
+    }
+
+    #[test]
+    fn somebody_goes_past_photos_that_have_depth() {
+        let deep = Choice {
+            deep: true,
+            ..choice(Effect::Fade)
+        };
+        let goes_evenly = |places: &[i32], most: i32| {
+            let steps: Vec<i32> = places.windows(2).map(|two| two[1] - two[0]).collect();
+            let back = steps.iter().any(|a| steps.iter().any(|b| a * b < 0));
+            assert!(
+                !back && steps.iter().all(|step| step.abs() <= most),
+                "{places:?}"
+            );
+            places[places.len() - 1] - places[0]
+        };
+        // On a flat photo, nothing moves. What's in front of the rest goes by.
+        let mut flat = Room::new(vec![18, 19], 0, choice(Effect::Fade));
+        flat.pass(1.2);
+        assert_eq!(goes_evenly(&lights(&mut flat, 15, 0.1), 0), 0);
+        let mut room = Room::new(vec![18, 19], 0, deep);
+        room.pass(1.2);
+        let far = goes_evenly(&lights(&mut room, 15, 0.1), 2).abs();
+        assert!((8..20).contains(&far), "{far}");
+
+        // While it's paused, it looks from where the mouse is: further to the right, what's
+        // near is further left.
+        room.show.play(false);
+        room.pass(1.0);
+        assert!(!room.show.tick(0.02, &mut room.pictures, screen()));
+        for (x, wanted) in [(1.0, -25), (0.0, 50), (0.5, -25)] {
+            let before = light(&mut room);
+            room.show.look((x, 0.5));
+            goes_evenly(&lights(&mut room, 30, 0.1), 20);
+            let far = light(&mut room) - before;
+            assert!((far - wanted).abs() <= 6, "{x}: {far} from {before}");
+        }
+
+        // It comes and goes slowly, also if depths are late.
+        room.show.choose(choice(Effect::Fade));
+        goes_evenly(&lights(&mut room, 70, 0.02), 2);
+        let alike = apart(&room.picture(), &flat.picture());
+        assert!(alike < 0.2, "{alike}");
+        let mut late = Room::new(vec![18, 19], 0, deep);
+        late.blind = true;
+        late.pass(1.5);
+        let before = light(&mut late);
+        assert!((before - light(&mut flat)).abs() <= 1);
+        late.blind = false;
+        // On the way there, it turns around, as the walk goes the other way.
+        let places = lights(&mut late, 65, 0.02);
+        let most = places.windows(2).map(|two| (two[1] - two[0]).abs()).max();
+        assert!(most <= Some(2), "{places:?}");
+        assert!(places.iter().any(|at| at - before > 15), "{places:?}");
+    }
+
+    #[test]
+    fn photos_keep_their_depth_while_they_change() {
+        // All the way from one photo to the next, and some time before and after it, how
+        // much is different from one moment to the next?
+        let most = |effect: Effect, deep: bool| {
+            let choice = Choice {
+                deep,
+                ..choice(effect)
+            };
+            let mut room = Room::new(vec![18, 19], 0, choice);
+            room.pass(2.0);
+            let mut before = room.picture();
+            let mut most = 0.0f64;
+            for _ in 0..140 {
+                room.pass(0.02);
+                let now = room.picture();
+                most = most.max(apart(&before, &now));
+                before = now;
+                // In space, they're cards.
+                let has = room.show.scene.iter().all(|slide| !slide.deep.is_off());
+                assert_eq!(has, deep && effect != Effect::Cube);
+            }
+            assert_eq!(room.show.photo(), Some(19), "{effect:?}");
+            most
+        };
+        let effects = [Effect::Fade, Effect::Slide, Effect::Mix(Mix::Plain)];
+        for effect in effects.into_iter().chain([Effect::Cube]) {
+            let (deep, flat) = (most(effect, true), most(effect, false));
+            assert!(deep < flat + 1.0, "{effect:?}: {deep}, and {flat} if flat");
+        }
     }
 
     #[test]

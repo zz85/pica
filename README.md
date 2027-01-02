@@ -16,7 +16,7 @@ A fast photo browser and editor for large libraries on a Mac, and on Linux and W
 - **Watch** videos right where they are, between the photos of that day, and have Live Photos move
 - **Look around** in 360° photos, even those straight from an Insta360 or a 360fly, or turn them into a tiny planet
 - **Upscale** photos that are too small, two or four times as wide and high, with detail that plain scaling can't draw. It happens on your computer, and the original stays as it is
-- **Play** an event, an album, the highlights or what's selected, videos included, with effects that suit each photo or any of 28 others: a book, prints on a clothesline, dominoes, liquid, glass
+- **Play** an event, an album, the highlights or what's selected, videos included, with effects that suit each photo or any of 28 others: a book, prints on a clothesline, dominoes, liquid, glass. In 3D, you go past what's in a photo
 - **Combine** several photos in one: a mosaic, one large photo with others around it, a grid, or prints on a table
 - **Export** finished photos as new JPEG, HEIC or PNG files, with or without what they say about where they were taken, or copy them for any other app
 - **Measure** it: how much was looked at, what came from the cloud at which size, and how long everything took
@@ -67,6 +67,8 @@ Cloud libraries appear in the sidebar with their albums, people, places and favo
 **What's in photos**: Pica can find things, similar photos and anything you describe, and write captions. That needs two models, which it only downloads after you click **Set Up…**: 690 MB from the page of things (`G`), and 1.5 GB more for captions (`D`). Photos never leave your Mac for it.
 
 **Who's in photos**: the page of people (`⇧P`) offers a third model, 190 MB. Pica then finds faces and puts everyone's photos together. It doesn't know who they are: give them names with `⇧N`, and search for those. What it knows about faces stays on your Mac, too.
+
+**Photos in 3D**: in slideshows, **3D** (`D`) moves what's near further than what's far away, and the mouse looks around. That's one more model, 27 MB.
 
 ## Keys
 
@@ -126,7 +128,7 @@ On Linux and Windows, it's `Ctrl` instead of Cmd or `⌘`, and `Alt` instead of 
 | In a collage | `S` shuffles, `V` is the next layout, `P` and `X` choose the page and turn it, `N` its size, `B` its color, `I` picks that from a photo, `T` writes a title, arrows change space and corners, `O` and `D` what's around photos, `W` what's below them, `A` adds others. `Enter` saves it as a new JPEG, `⇧` Cmd-`S` in another folder, `J` shows those that were saved, `Esc` ends it |
 | With a photo on a collage | Drag it to swap or move it. Click it, or point at it: `⌫` takes it out, `G` makes it the background, `L` the large one. On a pile, its corner turns and resizes it, as do `[` `]` and `-` `=`, and `F` and `⇧F` put it above or below the others |
 | Cmd-`Enter` | Slideshow: of the selected photos, or else all on screen |
-| In a slideshow | `Space` pauses, arrows go on and back or change the time for each photo, `E` goes to the next effect and `⇧E` to the one before, `S` shuffles, `F` full screen, `V` saves it as a video, `M` turns music on or off, `⇧M` chooses songs or a folder of them, `Enter` opens the photo, `Esc` ends it. Picks and stars work, too |
+| In a slideshow | `Space` pauses, arrows go on and back or change the time for each photo, `E` goes to the next effect and `⇧E` to the one before, `S` shuffles, `D` gives photos depth, `F` full screen, `V` saves it as a video, `M` turns music on or off, `⇧M` chooses songs or a folder of them, `Enter` opens the photo, `Esc` ends it. Picks and stars work, too |
 | Cmd-Shift-`Enter` | Save a slideshow as a video without playing it: of the selected photos, or else all on screen. While one is being saved, stops it, after asking |
 | Cmd-`,` | Settings, such as how long a stack of similar shots may last |
 | Cmd-Shift-`U` | Look for a newer version of Pica |
@@ -155,7 +157,7 @@ cargo test --release --workspace --features pica/shot
 
 - `crates/pica-library`: catalog, thumbnails, drives, import, versions, search, export, videos
 - `crates/pica-cloud`: talks to cloud libraries
-- `crates/pica-models`: knows what and who is in photos, and describes them
+- `crates/pica-models`: knows what and who is in photos and how near that is, and describes them
 - `crates/pica-edit`: what an edit is, and the shader that applies it
 - `crates/pica-grid`: draws up to a million photos
 - `crates/pica`: the app. Only this one knows about GPUI
@@ -176,4 +178,4 @@ How to talk to Google Photos comes from [gotohp](https://github.com/xob0t/gotohp
 
 How to talk to iCloud Photos comes from [icloudpd](https://github.com/icloud-photos-downloader/icloud_photos_downloader), [pyicloud](https://github.com/timlaing/pyicloud), [kei](https://github.com/rhoopr/kei) and [rclone](https://github.com/rclone/rclone), under the [MIT license](crates/pica-cloud/src/icloud/LICENSE-others).
 
-What's in photos is known by [SigLIP 2](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX) by Google, under the Apache License 2.0, and captions are written by [LFM3-VL-2B](https://huggingface.co/onnx-community/LFM3-VL-2B-ONNX) by Liquid AI, under the LFM Open License 1.0. Faces are found and told apart by [InsightFace](https://github.com/deepinsight/insightface)'s buffalo_l, in the form that [Immich](https://huggingface.co/immich-app/buffalo_l) uses. Its makers only allow research with it that isn't commercial. Photos are made larger by [NERVE](https://huggingface.co/Phips/NERVE) under the Apache License 2.0 and [PULSE](https://huggingface.co/Phips/PULSE) under the MIT license, both by Phips. None of these is part of Pica. What ordinary photos have in common was measured on [COCO](https://cocodataset.org), and how well people are told apart on [Labeled Faces in the Wild](https://people.cs.umass.edu/~elm/papers/lfw.pdf).
+What's in photos is known by [SigLIP 2](https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX) by Google, under the Apache License 2.0, and captions are written by [LFM3-VL-2B](https://huggingface.co/onnx-community/LFM3-VL-2B-ONNX) by Liquid AI, under the LFM Open License 1.0. Faces are found and told apart by [InsightFace](https://github.com/deepinsight/insightface)'s buffalo_l, in the form that [Immich](https://huggingface.co/immich-app/buffalo_l) uses. Its makers only allow research with it that isn't commercial. Photos are made larger by [NERVE](https://huggingface.co/Phips/NERVE) under the Apache License 2.0 and [PULSE](https://huggingface.co/Phips/PULSE) under the MIT license, both by Phips. How near things are is known by the small [Depth Anything V2](https://huggingface.co/onnx-community/depth-anything-v2-small) by Lihe Yang and others, under the Apache License 2.0. None of these is part of Pica. What ordinary photos have in common was measured on [COCO](https://cocodataset.org), and how well people are told apart on [Labeled Faces in the Wild](https://people.cs.umass.edu/~elm/papers/lfw.pdf).

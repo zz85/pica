@@ -18,6 +18,7 @@ pub mod looks;
 mod mix;
 pub mod paper;
 mod recipe;
+mod relief;
 
 pub use curve::Curve;
 pub use develop::{Canvas, Developer, Moving, Original, Place, Print, Tilt};
@@ -29,6 +30,7 @@ pub use histogram::{Histogram, Histogrammer};
 pub use lens::Lens;
 pub use mix::{Backdrop, Mix, Mixed, Plates};
 pub use recipe::BAND_HUES;
+pub use relief::{Depth, Relief, View};
 
 /// A decoded picture: upright, in Display P3, four bytes per pixel.
 #[derive(Clone)]

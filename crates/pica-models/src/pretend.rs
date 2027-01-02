@@ -7,7 +7,7 @@ use crate::{
     sight::Meaning,
     things,
 };
-use pica_edit::Pixels;
+use pica_edit::{Depth, Pixels};
 use std::{io, path::Path};
 
 const FILE: &str = "pretend";
@@ -131,6 +131,13 @@ pub fn faces(photo: &Pixels) -> Vec<Face> {
         }
     };
     faces.map(face).collect()
+}
+
+/// What's lighter is nearer.
+pub fn measure(photo: &Pixels) -> Depth {
+    let light = |pixel: &[u8; 4]| pixel[..3].iter().map(|color| f32::from(*color)).sum();
+    let all = photo.rgba.as_chunks::<4>().0.iter().map(light).collect();
+    Depth::new((photo.width, photo.height), all).expect("there are as many")
 }
 
 /// What becomes of a color when a photo is made larger, so that it can be seen.
