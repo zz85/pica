@@ -1,8 +1,8 @@
 //! Linux, through what all desktops have in common.
 
 pub use super::other::{
-    COMPUTER, DRAWS_UNSEEN, HAS_MENU_BAR, OWN_TITLE, fill_screen, hide_mouse, key, library, notch,
-    pictures, with_keys,
+    COMPUTER, DRAWS_UNSEEN, HAS_MENU_BAR, OWN_TITLE, TOOLS, fill_screen, hide_mouse, key, library,
+    notch, pictures, with_keys,
 };
 use gpui::WindowBackgroundAppearance;
 use std::{
@@ -16,6 +16,8 @@ pub const BACKGROUND: WindowBackgroundAppearance = WindowBackgroundAppearance::O
 /// What to call the app that shows files, and doing that.
 pub const FILES: &str = "Files";
 pub const SHOW_FILE: &str = "Show in Files";
+/// Where sign-ins would be kept.
+pub const SAFE: &str = "your keyring";
 
 /// Keeps the screen on for as long as it's there.
 pub struct Awake {

@@ -95,10 +95,33 @@ jobs:
           python3 .github/trial/said.py tests tests.txt
           exit $failed
 
+  # In parts at the same time, as every start of Pica takes a while there.
   windows:
-    name: Windows
+    name: Windows, ${{ matrix.part }}
     runs-on: windows-2025
-    timeout-minutes: 100
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: core
+          - part: pictures
+          # With Windows' own Credential Manager, and pages in Edge's web view.
+          - part: sign-in
+            tests: "webpage sign_in::"
+          - part: clouds
+            tests: "clouds::"
+          - part: window 1
+            tests: "albums:: around:: collage:: export:: faces:: homes::"
+          - part: window 2
+            tests: "map:: play:: sight:: timeline:: tray:: yearly::"
+          # All others.
+          - part: window 3
+            tests: >-
+              --skip webpage --skip sign_in:: --skip clouds::
+              --skip albums:: --skip around:: --skip collage:: --skip export:: --skip faces::
+              --skip homes:: --skip map:: --skip play:: --skip sight:: --skip timeline::
+              --skip tray:: --skip yearly::
     env:
       AWS_LC_SYS_PREBUILT_NASM: 1
     steps:
@@ -109,50 +132,70 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
-      - name: Build
+      - name: A screen that's large enough
+        if: ${{ matrix.part != 'core' }}
+        run: python .github/trial/screen.py
+      - name: Build, and photos
+        if: ${{ matrix.part == 'pictures' }}
         run: |
           cargo build --release --bin pica --features pica/shot > build.txt 2>&1 \
             || { python .github/trial/said.py build build.txt; exit 1; }
-      - name: A screen that's large enough, and photos
-        if: ${{ !cancelled() }}
-        run: |
-          python .github/trial/screen.py
           python -m pip install --quiet --disable-pip-version-check pillow
           python .github/trial/photos.py photos
       - name: "Picture: photo"
-        if: ${{ !cancelled() }}
+        if: ${{ matrix.part == 'pictures' }}
         run: .github/trial/shot.sh photo "right enter"
       - name: "Picture: edit"
-        if: ${{ !cancelled() }}
+        if: ${{ matrix.part == 'pictures' }}
         run: .github/trial/shot.sh edit "right enter e"
       - name: "Picture: menu"
-        if: ${{ !cancelled() }}
+        if: ${{ matrix.part == 'pictures' }}
         run: .github/trial/shot.sh menu "f10"
-      - name: Window tests
-        if: ${{ !cancelled() }}
+      - name: Credential Manager
+        if: ${{ matrix.part == 'sign-in' }}
         run: |
           failed=0
-          timeout 1800 cargo test --release --no-fail-fast -p pica --features shot \
-            --bins --test window -- --test-threads 2 > window.txt 2>&1 || failed=1
+          cargo test --release -p pica-cloud --lib -- --include-ignored credentials \
+            > credentials.txt 2>&1 || failed=1
+          python .github/trial/said.py credentials credentials.txt
+          exit $failed
+      - name: Window tests
+        if: ${{ !cancelled() && matrix.tests }}
+        run: |
+          failed=0
+          timeout 3000 cargo test --release --no-fail-fast -p pica --features shot \
+            --bins --test window -- --test-threads 1 ${{ matrix.tests }} > window.txt 2>&1 || failed=1
           python .github/trial/said.py window window.txt
           exit $failed
+      - name: "Picture: failed test 1"
+        if: ${{ failure() && matrix.tests }}
+        run: .github/trial/failed.sh 1
+      - name: "Picture: failed test 2"
+        if: ${{ failure() && matrix.tests }}
+        run: .github/trial/failed.sh 2
+      - name: "Picture: failed test 3"
+        if: ${{ failure() && matrix.tests }}
+        run: .github/trial/failed.sh 3
+      - name: "Picture: failed test 4"
+        if: ${{ failure() && matrix.tests }}
+        run: .github/trial/failed.sh 4
       - name: libheif
-        if: ${{ !cancelled() }}
+        if: ${{ matrix.part == 'core' }}
         run: |
           # Without "core", it would come with x265, which is GPL.
           "$VCPKG_INSTALLATION_ROOT/vcpkg" install "libheif[core,libde265]:x64-windows-release" \
             > heif.txt 2>&1 || { python .github/trial/said.py libheif heif.txt; exit 1; }
-          ls "$VCPKG_INSTALLATION_ROOT/installed/x64-windows-release/bin"
+          mkdir -p target/release
           cp "$VCPKG_INSTALLATION_ROOT"/installed/x64-windows-release/bin/*.dll target/release/
           echo "::notice title=libheif::$(cd target/release && ls *.dll | tr '\n' ' ')"
       - name: Tests
-        if: ${{ !cancelled() }}
+        if: ${{ matrix.part == 'core' }}
         run: |
           failed=0
           tests=(--release -p pica-library -p pica-edit -p pica-grid -p pica-cloud -p pica-models)
           cargo test "${tests[@]}" --no-run > tests.txt 2>&1 || failed=1
           # Pica looks for libheif next to itself.
-          find target/release -name 'library-*.exe' -o -name 'pica_library-*.exe' \
+          find target/release/build -name 'library-*.exe' -o -name 'pica_library-*.exe' \
             | while read -r test; do cp target/release/*.dll "$(dirname "$test")"; done
           cargo test "${tests[@]}" --no-fail-fast >> tests.txt 2>&1 || failed=1
           python .github/trial/said.py tests tests.txt

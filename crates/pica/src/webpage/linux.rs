@@ -1,28 +1,10 @@
 //! There's nothing yet to show a company's page for signing in with, and no place to keep
 //! a sign-in. Nobody is offered cloud libraries here.
 
+use super::Outcome;
 use futures::channel::mpsc::UnboundedSender;
 use gpui::Window;
 use std::convert::Infallible as Never;
-
-pub struct Site {
-    pub company: &'static str,
-}
-
-pub static GOOGLE: Site = Site { company: "Google" };
-
-impl Site {
-    pub fn at(_: &str) -> Option<&'static Self> {
-        None
-    }
-}
-
-#[allow(dead_code, reason = "no page is ever opened")]
-pub enum Outcome {
-    SignedIn(String),
-    Cancelled,
-    ByHand,
-}
 
 /// What a page is shown over.
 pub type Over = ();

@@ -42,7 +42,9 @@ for package in packages:
 for file, names in [("pica-cloud/src/google/LICENSE-xob0t", "gotohp, google_photos_mobile_client"),
                     ("pica-cloud/src/icloud/LICENSE-others", "icloudpd, pyicloud, kei, rclone"),
                     ("pica-models/LICENSE-onnxruntime", "ONNX Runtime, whose own parts are in "
-                     "https://github.com/microsoft/onnxruntime/blob/main/ThirdPartyNotices.txt")]:
+                     "https://github.com/microsoft/onnxruntime/blob/main/ThirdPartyNotices.txt"),
+                    *([("pica/LICENSE-webview2", "Microsoft Edge WebView2 Loader")]
+                      if "windows" in TARGET else [])]:
     own = root / "crates" / file
     texts.setdefault(own.read_text(encoding="utf-8").strip(), []).append(names)
 

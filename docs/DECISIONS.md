@@ -1632,7 +1632,7 @@ The files are made in the folder `copied` in the library, in the background, and
 - **The menu** is behind a button in the corner, because windows there have none of their own. Some desktops, such as GNOME, draw no title either. Then Pica does, with buttons to close, shrink and grow the window.
 
 **Left out for now**, and offered nowhere instead of failing:
-- Cloud libraries, as their sign-ins need a page of the web in the window and a Keychain
+- Cloud libraries on Linux, as their sign-ins need a page of the web in the window and a safe place, and Amazon Photos on Windows, as nobody has looked at where Amazon's app keeps its sign-in there
 - Videos, music, and slideshows as videos, which AVFoundation does
 - Hidden photos, as nobody asks who it is
 - HEIC as a format to export
@@ -1656,6 +1656,25 @@ The files are made in the folder `copied` in the library, in the background, and
 - (-) Copies of GPUI's renderers are 13,500 lines in this repository that aren't Pica's
 - (-) On Windows, space from removed photos only comes back in pieces of 64 KB
 - (-) The mouse stays visible in slideshows there
+
+## [Technical] Signing in to cloud libraries on Windows
+
+**Date**: 2027-01-01
+**Status**: Decided. Tests sign in on pages of their own there, and Google's and Apple's pages open; with real accounts, it still has to be tried
+**Context**: The user wants Google Photos and iCloud Photos on Windows, too. Both need a page to sign in on, and a safe place for what comes of it. Everything else about them is the same code on every system.
+**Decision**:
+- **The page** is in Edge's web view (WebView2), which comes with Windows, in a window over Pica's. What may open there, when it's done and what's said is the same as on a Mac, in `crates/pica/src/webpage.rs`; only the view is each system's own. It's always a private one: cookies are in memory and gone with the page. Versions that can't do that, or Windows without Edge, get the steps for the user's own browser instead. What else the view writes is in a temporary folder, which goes as soon as Edge lets go of it.
+- **The sign-in** is in Windows' Credential Manager, which encrypts it for the user. An entry has room for 2560 bytes, and iCloud's cookies need more, so one sign-in is in several. A last entry says which, and changes last, so there's always a whole one.
+- **Hiding photos isn't offered**, as they couldn't be seen again in Pica there.
+- **Videos are pictures** that say they can't be played there yet. Nothing is fetched for that.
+**Alternatives Considered**:
+- A file that's encrypted with the same key (DPAPI), as browsers have: as safe, but AGENTS.md says no files, and the user can see and delete entries of the Credential Manager
+- wry, which has a web view for every system: another way to do what's there on the Mac, and most of it isn't needed
+- Only the user's own browser: it works, but copying a cookie is nothing for most people
+**Consequences**:
+- (+) The same page on both systems, with the same rules
+- (-) Microsoft's loader for the view is linked in, under a BSD license
+- (-) Google may turn away this view as well, and then the browser is the way
 
 ## [Technical] Everything is a command
 

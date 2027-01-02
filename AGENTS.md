@@ -9,7 +9,7 @@ Pica is a personal photo browser and editor for macOS, and also for Linux and Wi
 - **Keep every frame under 8.3 ms.** After touching the grid, run `grid-bench run` and compare it with `docs/DECISIONS.md`. The UI thread never waits for a disk, a decode or a lock held during either.
 - **A cloud library only changes when the user does something to it**, and nothing there is ever deleted for good: photos go to the service's own trash. `crates/pica-cloud` has no request that could do more. Tests use pretend services, never the user's account. Only the app itself calls `pica_library::services()`, which has the real ones.
 - **This repository is public.** Nothing from the user's own library goes in: no pictures, names, places, paths or exact numbers, also not in tests, documents or commit messages. Commits only have the address that's set for this repository.
-- **Sign-ins stay in the Keychain.** They're never logged or written to a file, and only go to the service's own addresses.
+- **Sign-ins stay in the Keychain**, or Windows' Credential Manager. They're never logged or written to a file, and only go to the service's own addresses.
 - **One of each thing.** Extend the existing renderer, pipeline or store instead of adding a second. No settings for things the app can work out; what's left is in `crates/pica/src/settings.rs`.
 - **Photos never leave the Mac to be understood.** Models run here, and are only downloaded after the user says so, by `crates/pica-cloud/src/fetch.rs`. Tests use pretend models, which only know colors.
 - **Pica only looks for a newer version of itself if the user wants that**, and only replaces itself when they say so. Tests get it from a folder (`--updates`), never from GitHub. `target/release/pica` never replaces itself.

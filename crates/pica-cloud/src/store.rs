@@ -1,8 +1,14 @@
-//! Where a sign-in is kept: in the Keychain, and nowhere else.
+//! Where a sign-in is kept: in the Keychain, or Windows' Credential Manager, and nowhere
+//! else.
 
 use crate::session::Secret;
-use std::{io, sync::Mutex};
+use std::{
+    io,
+    sync::{Arc, Mutex},
+};
 
+#[cfg(windows)]
+use crate::credentials::{OURS, one_at_a_time};
 #[cfg(target_os = "macos")]
 use crate::keychain::{OURS, one_at_a_time};
 
@@ -14,12 +20,23 @@ pub trait Store: Send + Sync {
     fn forget(&self) -> io::Result<()>;
 }
 
-/// The one of our sign-ins in the Keychain that's called this.
-#[cfg(target_os = "macos")]
-pub struct Keychain(pub &'static str);
+/// The one of our sign-ins that's called this, in the place that the system has for them.
+/// Linux has none yet, so there it's forgotten with the program.
+pub fn kept(name: &'static str) -> Arc<dyn Store> {
+    #[cfg(any(target_os = "macos", windows))]
+    return Arc::new(Kept(name));
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = name;
+        Arc::<Memory>::default()
+    }
+}
 
-#[cfg(target_os = "macos")]
-impl Store for Keychain {
+#[cfg(any(target_os = "macos", windows))]
+struct Kept(&'static str);
+
+#[cfg(any(target_os = "macos", windows))]
+impl Store for Kept {
     fn load(&self) -> io::Result<Option<Secret>> {
         let _reading = one_at_a_time();
         Ok(OURS.read(self.0)?)

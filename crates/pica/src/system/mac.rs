@@ -17,6 +17,10 @@ pub const HAS_MENU_BAR: bool = true;
 pub const FILES: &str = "Finder";
 pub const SHOW_FILE: &str = "Show in Finder";
 pub const COMPUTER: &str = "this Mac";
+/// Where sign-ins are kept.
+pub const SAFE: &str = "this Mac's Keychain";
+/// What opens the developer tools of a browser.
+pub const TOOLS: &str = "⌥⌘I";
 pub const BACKGROUND: WindowBackgroundAppearance = WindowBackgroundAppearance::Opaque;
 
 /// Shortcuts are written the way they are on a Mac.

@@ -11,6 +11,8 @@ pub const OWN_TITLE: bool = false;
 pub const HAS_MENU_BAR: bool = false;
 /// What to call this computer.
 pub const COMPUTER: &str = "this computer";
+/// What opens the developer tools of a browser.
+pub const TOOLS: &str = "F12";
 
 /// A shortcut of a Mac, with the key that's for the same here. There's a fixed number of
 /// them, which stay for as long as the app runs.

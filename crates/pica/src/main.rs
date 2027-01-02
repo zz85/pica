@@ -81,7 +81,6 @@ mod upscale;
 mod viewer;
 mod views;
 mod watch;
-#[cfg_attr(not(target_os = "macos"), path = "webpage/other.rs")]
 mod webpage;
 mod why;
 mod window;

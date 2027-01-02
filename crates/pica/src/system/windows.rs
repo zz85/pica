@@ -1,8 +1,8 @@
 //! Windows, through its own functions.
 
 pub use super::other::{
-    COMPUTER, DRAWS_UNSEEN, HAS_MENU_BAR, OWN_TITLE, fill_screen, hide_mouse, key, library, notch,
-    pictures, with_keys,
+    COMPUTER, DRAWS_UNSEEN, HAS_MENU_BAR, OWN_TITLE, TOOLS, fill_screen, hide_mouse, key, library,
+    notch, pictures, with_keys,
 };
 use gpui::WindowBackgroundAppearance;
 use std::cell::Cell;
@@ -16,6 +16,8 @@ pub const BACKGROUND: WindowBackgroundAppearance = WindowBackgroundAppearance::T
 /// What to call the app that shows files, and doing that.
 pub const FILES: &str = "File Explorer";
 pub const SHOW_FILE: &str = "Show in File Explorer";
+/// Where sign-ins are kept.
+pub const SAFE: &str = "Windows' Credential Manager";
 
 /// Pica has no console. What it says goes to the one it was started from, if any.
 pub fn join_console() {

@@ -33,6 +33,9 @@ zeroize = "1"
 core-foundation = "0.10"
 security-framework = "3"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+
 [dev-dependencies]
 pica-cloud = { path = ".", features = ["pretend"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }

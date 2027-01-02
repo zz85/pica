@@ -271,6 +271,15 @@ pub fn write_at(file: &File, mut bytes: &[u8], mut at: u64) -> io::Result<()> {
     Ok(())
 }
 
+pub fn need_soon(bytes: &[u8]) {
+    let range = WIN32_MEMORY_RANGE_ENTRY {
+        VirtualAddress: bytes.as_ptr().cast_mut().cast(),
+        NumberOfBytes: bytes.len(),
+    };
+    // SAFETY: there's one range, and it's only read.
+    unsafe { PrefetchVirtualMemory(GetCurrentProcess(), 1, &range, 0) };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,13 +300,4 @@ mod tests {
         let full = resolve(&one).unwrap();
         assert!(!full.to_str().unwrap().starts_with(r"\\?\"), "{full:?}");
     }
-}
-
-pub fn need_soon(bytes: &[u8]) {
-    let range = WIN32_MEMORY_RANGE_ENTRY {
-        VirtualAddress: bytes.as_ptr().cast_mut().cast(),
-        NumberOfBytes: bytes.len(),
-    };
-    // SAFETY: there's one range, and it's only read.
-    unsafe { PrefetchVirtualMemory(GetCurrentProcess(), 1, &range, 0) };
 }

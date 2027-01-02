@@ -28,10 +28,14 @@ use zeroize::Zeroizing;
 pub const PAGE: &str = "https://www.icloud.com/photos/";
 pub const HOME: &str = "https://www.icloud.com";
 const SETUP: &str = "https://setup.icloud.com/setup/ws/1";
-/// The page opens in the browser that comes with macOS, which says this. Whatever its
-/// cookies are sent with says the same.
-pub const BROWSER: &str =
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+/// The page opens in the browser that comes with the system, which says this, or something
+/// newer. Whatever its cookies are sent with says the same.
+pub const BROWSER: &str = if cfg!(windows) {
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) \
+     Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0"
+} else {
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"
+};
 /// The page's own version, which every request has.
 const BUILD: [(&str, &str); 2] = [
     ("clientBuildNumber", "2534Project66"),

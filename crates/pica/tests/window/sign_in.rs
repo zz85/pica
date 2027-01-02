@@ -147,21 +147,6 @@ fn answer(mut stream: TcpStream, next: &str, log: &Mutex<Vec<Asked>>) {
     );
 }
 
-fn holds(folder: &Path, secret: &str) -> bool {
-    fs::read_dir(folder).unwrap().flatten().any(|entry| {
-        let path = entry.path();
-        match path.is_dir() {
-            true => holds(&path, secret),
-            false => {
-                let content = fs::read(&path).unwrap();
-                content
-                    .windows(secret.len())
-                    .any(|part| part == secret.as_bytes())
-            }
-        }
-    })
-}
-
 #[test]
 fn signing_in_happens_over_the_window() {
     let site = Site::new("/consent");
@@ -180,14 +165,19 @@ fn signing_in_happens_over_the_window() {
         asked.iter().all(|asked| asked.browser == *browser),
         "{asked:?}"
     );
-    assert!(browser.starts_with("Mozilla/5.0 (Macintosh; ") && browser.contains(" AppleWebKit/"));
-    for other in [
-        "Chrome", "Firefox", "Safari", "Android", "Mobile", "Pica", "pica",
-    ] {
+    let (own, others): (_, &[&str]) = match cfg!(windows) {
+        true => (["Windows NT ", " Edg/"], &["Firefox"]),
+        false => (["Macintosh; ", " AppleWebKit/"], &["Chrome", "Safari"]),
+    };
+    assert!(own.iter().all(|own| browser.contains(own)), "{browser}");
+    for other in ["Android", "Mobile", "Pica", "pica"].iter().chain(others) {
         assert!(!browser.contains(other), "{browser}");
     }
     // The token isn't written anywhere, nor said.
     assert!(!holds(&desk.dir.join("library"), TOKEN));
+    // That's where Edge has what it can't do without. There's nothing like it on a Mac.
+    let edges = std::env::temp_dir().join("Pica sign-in");
+    assert!(!edges.exists() || !holds(&edges, TOKEN));
     for said in [output.stdout, output.stderr] {
         assert!(!String::from_utf8_lossy(&said).contains(TOKEN));
     }

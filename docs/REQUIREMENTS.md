@@ -74,7 +74,7 @@ Priorities, in order: browsing and culling, then filters and curves, then AI and
 - Notice a newer version, if the user wants that, and replace itself after they say so. Nothing about them or their photos is sent for it
 
 **Linux and Windows**
-- The same app, for browsing, culling and editing JPEG and HEIC. What isn't there yet isn't offered: cloud libraries, videos, hidden photos, and suggestions about what could go
+- The same app, for browsing, culling and editing JPEG and HEIC. Google Photos and iCloud on Windows, too. What isn't there yet isn't offered: Amazon Photos, cloud libraries on Linux, videos, hidden photos, and suggestions about what could go
 - The Mac app doesn't change or get slower for it
 
 ## Targets

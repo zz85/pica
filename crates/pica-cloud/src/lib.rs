@@ -7,6 +7,8 @@
 //! here can delete anything for good: photos go to the service's own trash.
 
 pub mod amazon;
+#[cfg(any(windows, test))]
+mod credentials;
 pub mod fetch;
 pub mod google;
 mod http;

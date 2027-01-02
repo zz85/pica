@@ -6,6 +6,7 @@
 
 use crate::{
     dialog::Dialog,
+    system::{DRAWS_UNSEEN, SAFE, TOOLS},
     webpage::{GOOGLE, Outcome, Page, Site, over},
     window::{Pica, SECONDARY, button},
 };
@@ -78,12 +79,13 @@ impl Pica {
                 let window = cx.windows().first().copied()?;
                 window.update(cx, |_, window, _| over(window)).ok()?
             });
-            let page = match cfg!(feature = "shot") {
+            let page = match cfg!(feature = "shot") && DRAWS_UNSEEN {
                 // While the app works by itself, nothing is ever shown.
                 true => Page::open(address, None, tell),
                 false => over.and_then(|over| Page::open(address, Some(over), tell)),
             };
-            let outcome = match &page {
+            // The page closes before anything else happens.
+            let outcome = match page {
                 Some(page) => loop {
                     let pause = cx.background_executor().timer(OFTEN);
                     match select(told.next(), pause).await {
@@ -93,7 +95,6 @@ impl Pica {
                 },
                 None => Some(Outcome::ByHand),
             };
-            drop(page);
             let _ = this.update(cx, |this, cx| {
                 this.signing.page = None;
                 match outcome {
@@ -148,8 +149,8 @@ impl Pica {
         let Some(sign_in) = &self.status.sign_in else {
             return div();
         };
-        let words = |text: &'static str| div().text_color(rgb(SECONDARY)).child(text);
-        let step = |number: &'static str, text: &'static str| {
+        let words = |text: String| div().text_color(rgb(SECONDARY)).child(text);
+        let step = |number: &'static str, text: String| {
             let number = div().flex_none().w(px(16.0)).child(number);
             let text = div().flex_1().min_w_0().child(text);
             div().w_full().flex().child(number).child(text)
@@ -158,32 +159,32 @@ impl Pica {
         let by_hand = self.signs_in_by_hand();
         let company = Site::at(page).unwrap_or(&GOOGLE).company;
         let is_google = company == GOOGLE.company;
-        let [intro, first, second, about] = match is_google {
+        let [intro, first, second, opens] = match is_google {
             true => [
                 "Google has no official way in, so Pica signs in as an Android phone would.",
                 "Sign in on Google's page and choose “I agree”. The page then never finishes \
                  loading, which is fine.",
-                "Open your browser's developer tools with ⌥⌘I. Under Application, or Storage, \
-                 find the cookies of accounts.google.com, and copy the value of oauth_token.",
-                "This sign-in can open your whole Google account, not only photos. Pica only \
-                 uses it for photos, keeps it in this Mac's Keychain, and forgets it when you \
-                 remove the library here.",
+                "Under Application, or Storage, find the cookies of accounts.google.com, and \
+                 copy the value of oauth_token.",
+                "your whole Google account",
             ],
             false => [
                 "Apple has no official way in, so Pica signs in as your browser would.",
                 "Sign in on Apple's page, and choose “Keep me signed in”.",
-                "Open your browser's developer tools with ⌥⌘I, and reload the page. Under \
-                 Network, choose what comes from setup.icloud.com, and copy all of the Cookie \
-                 line of its request.",
-                "This sign-in can open all of your iCloud, not only photos. Pica only uses it \
-                 for photos, keeps it in this Mac's Keychain, and forgets it when you remove the \
-                 library here.",
+                "Reload the page. Under Network, choose what comes from setup.icloud.com, and \
+                 copy all of the Cookie line of its request.",
+                "all of your iCloud",
             ],
         };
+        let tools = format!("Open your browser's developer tools with {TOOLS}. {second}");
+        let about = format!(
+            "This sign-in can open {opens}, not only photos. Pica only uses it for photos, keeps \
+             it in {SAFE}, and forgets it when you remove the library here."
+        );
         let steps = [
-            step("1", first),
-            step("2", second),
-            step("3", "Come back and paste it here."),
+            step("1", first.to_owned()),
+            step("2", tools),
+            step("3", "Come back and paste it here.".to_owned()),
         ];
         let browser = match by_hand {
             true => button("page", format!("Open {company}'s Page"))
@@ -199,7 +200,7 @@ impl Pica {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(words(intro))
+            .child(words(intro.to_owned()))
             .when(by_hand, |all| all.children(steps))
             .child(words(about))
             .children(match (sign_in.busy, &sign_in.error) {

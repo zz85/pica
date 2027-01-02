@@ -19,7 +19,7 @@ use crate::{
     About, Album, Arrived, Change, Kind, Listing, OnItsWay, Outcome, Saved, Service, Size, Upload,
     Uploaded, in_batches, keep, motion, partial,
     session::Session,
-    store::{Memory, Store},
+    store::{Memory, Store, kept},
 };
 use anyhow::{Context, Result, bail, ensure};
 use api::{Api, ToSend};
@@ -67,16 +67,12 @@ pub struct Google {
 impl Google {
     /// As many as there can be accounts. Nobody is signed in to most of them.
     pub fn accounts() -> impl Iterator<Item = Self> {
-        DOORS.into_iter().map(|(door, _item)| {
-            #[cfg(target_os = "macos")]
-            let store = Arc::new(crate::store::Keychain(_item));
-            #[cfg(not(target_os = "macos"))]
-            let store = Arc::<Memory>::default();
-            Self::new(door, store)
-        })
+        DOORS
+            .into_iter()
+            .map(|(door, item)| Self::new(door, kept(item)))
     }
 
-    /// Keeps the sign-in in memory only, instead of the Keychain.
+    /// Keeps the sign-in in memory only.
     pub fn forgetful() -> Self {
         Self::new(DOORS[0].0, Arc::<Memory>::default())
     }

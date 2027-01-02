@@ -5,7 +5,7 @@
 
 mod albums;
 mod around;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod clouds;
 mod collage;
 mod export;
@@ -16,7 +16,7 @@ mod map;
 mod movie;
 mod play;
 mod sight;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 mod sign_in;
 #[cfg(target_os = "macos")]
 mod suggest;
@@ -866,6 +866,25 @@ fn is_green([r, g, b]: [u8; 3]) -> bool {
 
 fn is_yellow([r, g, b]: [u8; 3]) -> bool {
     r > 170 && g > 150 && b < 90
+}
+
+/// Whether any file in there has this in it.
+#[cfg(any(target_os = "macos", windows))]
+fn holds(folder: &Path, secret: &str) -> bool {
+    let entries = fs::read_dir(folder).into_iter().flatten();
+    entries.flatten().any(|entry| {
+        let path = entry.path();
+        match path.is_dir() {
+            true => holds(&path, secret),
+            false => {
+                // It can be gone by now, or still belong to another program.
+                let content = fs::read(&path).unwrap_or_default();
+                content
+                    .windows(secret.len())
+                    .any(|part| part == secret.as_bytes())
+            }
+        }
+    })
 }
 
 /// Whether something is written in an area, given in points.

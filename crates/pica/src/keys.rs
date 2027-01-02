@@ -3,7 +3,7 @@
 use crate::{lock, system, upscale, views::Arrangement, window::*};
 use gpui::{Action, KeyBinding, Menu, MenuItem};
 use pica_library::{
-    Auto, Flag, HAS_CLOUDS, HAS_TRASH, HAS_UPDATES, HAS_VIDEOS, HAS_VISION, Upscaler,
+    Auto, Flag, HAS_AMAZON, HAS_CLOUDS, HAS_TRASH, HAS_UPDATES, HAS_VIDEOS, HAS_VISION, Upscaler,
 };
 
 /// Keys work in the places named last: the grid, an open photo, or anywhere
@@ -333,8 +333,7 @@ fn is_here(action: &dyn Action) -> bool {
         &PreviousSuggestions,
         &LookAtEverything,
     ];
-    let needs_clouds: [&dyn Action; 9] = [
-        &ConnectAmazon,
+    let needs_clouds: [&dyn Action; 8] = [
         &ConnectGoogle,
         &ConnectICloud,
         &Favorite,
@@ -349,7 +348,9 @@ fn is_here(action: &dyn Action) -> bool {
         && (HAS_CLOUDS || !is(&needs_clouds))
         && (HAS_TRASH || !is(&[&TrashRejected]))
         && (HAS_UPDATES || !is(&[&CheckForUpdates]))
-        && (lock::ASKS || !is(&[&ShowHidden]))
+        && (HAS_AMAZON || !is(&[&ConnectAmazon]))
+        // Nobody should hide what they couldn't find again.
+        && (lock::ASKS || !is(&[&ShowHidden, &Hide]))
         && (!system::HAS_MENU_BAR || !is(&[&ShowMenu]))
 }
 

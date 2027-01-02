@@ -188,11 +188,12 @@ fn answer(fake: &mut Fake, request: &Request) -> Option<Reply> {
 
     // Everything else wants the cookies, and looks like the page.
     assert_eq!(request.header("origin"), "https://www.icloud.com");
-    assert!(
-        request
-            .header("user-agent")
-            .ends_with("(KHTML, like Gecko)")
-    );
+    let browser = request.header("user-agent");
+    let is_the_systems = match cfg!(windows) {
+        true => browser.contains("(Windows NT ") && browser.contains(" Edg/"),
+        false => browser.ends_with("(KHTML, like Gecko)"),
+    };
+    assert!(is_the_systems, "{browser}");
     assert_eq!(query["clientId"].len(), 36);
     let cookies = request.header("cookie").split("; ");
     let cookies: HashMap<&str, &str> = cookies.map(|c| c.split_once('=').unwrap()).collect();

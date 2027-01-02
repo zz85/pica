@@ -17,7 +17,7 @@ use gpui::{
     AnyElement, AppContext as _, Bounds, Context, IntoElement, MouseButton, MouseDownEvent,
     MouseMoveEvent, Pixels, Point, Task, div, prelude::*, px, relative, rgb, rgba,
 };
-use pica_library::{Journey, clips::Playing};
+use pica_library::{HAS_VIDEOS, Journey, clips::Playing};
 use std::{
     cell::Cell,
     rc::Rc,
@@ -201,7 +201,9 @@ impl Pica {
 
     /// Finds out whether the photo that's open is a Live Photo, once somebody stays with it.
     pub fn look_closer(&mut self, cx: &mut Context<Self>) {
-        let open = self.current().filter(|_| self.video().is_none());
+        let open = self
+            .current()
+            .filter(|_| HAS_VIDEOS && self.video().is_none());
         if self.projector.looked.map(|looked| looked.0) == open {
             return;
         }
@@ -417,6 +419,18 @@ impl Pica {
             .right(px(panel * PANEL))
             .flex()
             .justify_center();
+        if !HAS_VIDEOS {
+            // It's in a cloud library, which has a picture of it.
+            let words = div()
+                .px(px(12.0))
+                .py(px(6.0))
+                .rounded_lg()
+                .bg(rgba(0x1a1a1aee))
+                .text_color(rgb(SECONDARY))
+                .child("Pica can't play videos here yet");
+            let bar = over.bottom(px(film * STRIP + 20.0)).child(words);
+            return Some(bar.into_any_element());
+        }
         let Some(player) = &stage.player else {
             let button = div()
                 .id("play video")

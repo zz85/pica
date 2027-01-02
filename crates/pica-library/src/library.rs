@@ -34,7 +34,7 @@ use crate::{
     stacks::Stacks,
     stats::{Measure, Report, Since, Stats},
     subject::{self, Subject},
-    system::{HAS_CLOUDS, HAS_VISION, resolve, room},
+    system::{HAS_AMAZON, HAS_CLOUDS, HAS_VISION, resolve, room},
     texts::Texts,
     thumbs::Thumbs,
     tiles::TileStore,
@@ -509,13 +509,10 @@ pub fn services() -> Vec<Arc<dyn Service>> {
     if !HAS_CLOUDS {
         return Vec::new();
     }
-    let amazon = Arc::new(Amazon::default()) as Arc<dyn Service>;
+    let amazon = HAS_AMAZON.then(|| Arc::new(Amazon::default()) as Arc<dyn Service>);
     let google = Google::accounts().map(|google| Arc::new(google) as Arc<dyn Service>);
     let icloud = ICloud::accounts().map(|icloud| Arc::new(icloud) as Arc<dyn Service>);
-    std::iter::once(amazon)
-        .chain(google)
-        .chain(icloud)
-        .collect()
+    amazon.into_iter().chain(google).chain(icloud).collect()
 }
 
 impl Library {
