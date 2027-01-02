@@ -68,6 +68,18 @@ impl Depth {
     }
 }
 
+impl Depth {
+    /// How near the left and the right edge of the photo are, in the middle of all that.
+    pub fn rim(&self) -> f32 {
+        const MANY: usize = 32;
+        let down = (0..MANY).map(|i| (i as f64 + 0.5) / MANY as f64);
+        let sides = down.flat_map(|y| [(0.01, y), (0.99, y)]);
+        let mut near: Vec<f32> = sides.map(|at| self.at(at)).collect();
+        near.sort_unstable_by(f32::total_cmp);
+        near[near.len() / 2]
+    }
+}
+
 /// From where somebody looks at a photo.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct View {
@@ -85,6 +97,11 @@ pub struct View {
     pub around: [f32; 2],
     /// How far the nearest is from the farthest, in lengths of the photo.
     pub thick: f32,
+    /// It ends at its edges, which turn with it, and covers this much of what's behind it.
+    /// With 0, it goes on beyond its edges.
+    pub framed: f32,
+    /// How near its edges are then.
+    pub rim: f32,
 }
 
 /// How far the eye is that goes around a photo, in lengths of the photo.
@@ -111,6 +128,24 @@ impl View {
             hit + moved * (near - self.pivot)
         })
     }
+
+    /// Where a place of the photo is seen that's this near, which is the other way around.
+    pub fn shown(&self, place: [f32; 2], size: [f32; 2], near: f32) -> [f32; 2] {
+        const STEP: f32 = 1e-2;
+        // It isn't far from where it is in the photo, and nearly on a straight way from there.
+        let mut at = place;
+        for _ in 0..6 {
+            let hit = self.sight(at, size, near);
+            let beside = self.sight([at[0] + STEP, at[1]], size, near);
+            let below = self.sight([at[0], at[1] + STEP], size, near);
+            let [a, c] = [0, 1].map(|i| (beside[i] - hit[i]) / STEP);
+            let [b, d] = [0, 1].map(|i| (below[i] - hit[i]) / STEP);
+            let [x, y] = [0, 1].map(|i| place[i] - hit[i]);
+            let all = a * d - b * c;
+            at = [at[0] + (d * x - b * y) / all, at[1] + (a * y - c * x) / all];
+        }
+        at
+    }
 }
 
 /// The shader's settings.
@@ -126,7 +161,9 @@ struct Seen {
     turn: [f32; 2],
     around: [f32; 2],
     thick: f32,
-    spare: f32,
+    framed: f32,
+    rim: f32,
+    spare: [f32; 3],
 }
 
 /// The shaders, which take a moment to get ready. See [`Developer::warm_reliefs`].
@@ -363,7 +400,9 @@ impl Developer {
             turn: view.turn,
             around: view.around,
             thick: view.thick,
-            spare: 0.0,
+            framed: view.framed,
+            rim: view.rim,
+            spare: [0.0; 3],
         };
         let (settings, bind) = &relief.seats[seat % SEATS];
         let bytes = bytemuck::bytes_of(&seen);

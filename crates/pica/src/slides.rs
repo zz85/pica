@@ -177,8 +177,7 @@ impl Effect {
     }
 
     fn moves(self) -> bool {
-        let moves = [Self::Automatic, Self::KenBurns, Self::Perspective];
-        moves.contains(&self) || self.is_mix()
+        matches!(self, Self::Automatic | Self::KenBurns) || self.is_mix()
     }
 
     /// Whether its photos can have depth. Those that turn in space are cards.
@@ -344,8 +343,7 @@ impl Shot {
         };
         let middle = subject.map_or((0.5, 0.5), Subject::middle);
         let (left, burns) = (fit / cover, effect == Effect::KenBurns);
-        let around = effect == Effect::Perspective;
-        let enough = match burns || around {
+        let enough = match burns {
             true => ENOUGH_TO_MOVE,
             false => ENOUGH,
         };
@@ -384,12 +382,7 @@ impl Shot {
                 let wide = aim(all, cover, (middle.0, start));
                 (wide, aim(all, cover * 1.08, middle))
             } else {
-                // Who goes around it comes closer anyway.
-                let closer = match effect {
-                    Effect::KenBurns => 1.18,
-                    Effect::Perspective => 1.03,
-                    _ => 1.1,
-                };
+                let closer = if burns { 1.18 } else { 1.1 };
                 let wide = aim(all, cover, middle);
                 there(wide, aim(all, cover * closer, middle))
             };
@@ -1438,7 +1431,7 @@ impl Slides {
             edit,
             size: (width as f64, height as f64),
             // Enough moves already.
-            effect: match film.is_some() && effect.moves() {
+            effect: match film.is_some() && (effect.moves() || effect == Effect::Perspective) {
                 true => Effect::Fade,
                 false => effect,
             },
@@ -1778,8 +1771,10 @@ impl Slides {
                 Change::Mix(seconds, mix, way < 0.0)
             }
             // It goes around quickly, and nobody should miss that.
-            Effect::Perspective if asked.now => Change::Dissolve(0.8),
-            Effect::Perspective => Change::Dissolve(up_to(1.6)),
+            Effect::Perspective => {
+                let seconds = if asked.now { 0.8 } else { up_to(1.6) };
+                Change::Mix(seconds, Mix::Plain, false)
+            }
             _ if asked.now => Change::Dissolve(0.3),
             Effect::Fade => Change::Dissolve(up_to(1.0)),
             Effect::KenBurns => Change::Dissolve(up_to(1.3)),
@@ -1957,7 +1952,9 @@ impl Slides {
         let mut before = std::mem::take(&mut self.backdrops);
         for (i, slide) in self.scene.iter().enumerate().filter(|(_, s)| s.backed) {
             let frame = slide.shot(self.screen).frame;
-            if frame.width > self.screen.width - 1.0 && frame.height > self.screen.height - 1.0 {
+            let fills = frame.width > self.screen.width - 1.0;
+            let turns = slide.effect == Effect::Perspective;
+            if !turns && fills && frame.height > self.screen.height - 1.0 {
                 continue;
             }
             let time = self.time(i);
@@ -2072,13 +2069,18 @@ impl Slides {
             }
             let by = offset * screen.width;
             let frame = canvas.place(shot.frame, by);
+            let turns = slide.effect == Effect::Perspective;
             if let Some(backdrop) = self.backdrops.get(&(slide.photo, time))
                 && scissor(pass, screen, target)
             {
-                let (area, hole) = (whole(screen), whole(frame));
+                let hole = match turns && !slide.deep.is_off() {
+                    true => Area::default(),
+                    false => frame,
+                };
+                let (area, hole) = (whole(screen), whole(hole));
                 developer.draw_backdrop(pass, backdrop, area, hole, part as f32);
             }
-            if !scissor(pass, frame, target) {
+            if !scissor(pass, if turns { screen } else { frame }, target) {
                 continue;
             }
             let gone = slide.age / slide.length;
@@ -2092,13 +2094,15 @@ impl Slides {
                     around: (slide.effect == Effect::Perspective).then(|| Around {
                         middle: slide.middle(),
                         swing: self.swing(i),
+                        covers: self.part(i),
                     }),
                 };
                 let (which, part) = ((slide.photo, time), part as f32);
-                if self
+                let place = (at, screen, target);
+                let drawn = self
                     .reliefs
-                    .draw(pass, developer, which, (at, target), part, stand)
-                {
+                    .draw(pass, developer, which, place, part, stand);
+                if drawn {
                     continue;
                 }
             }
@@ -2475,13 +2479,14 @@ mod tests {
 
     #[test]
     fn a_change_can_be_cut_short_without_a_jump() {
-        for effect in Effect::all().filter(|effect| !effect.is_mix()) {
+        // Those that change all of the screen go on from a picture of it.
+        let plain = |effect: &Effect| !effect.is_mix() && *effect != Effect::Perspective;
+        for effect in Effect::all().filter(plain) {
             let mut room = Room::new((1..9).collect(), 0, choice(effect));
             room.pass(2.0);
-            let look = |room: &Room| -> Vec<(u32, f64, f64, f64)> {
+            let look = |room: &Room| -> Vec<(u32, f64, f64)> {
                 let one = |(i, slide): (usize, &Slide)| {
-                    let (part, offset) = (room.show.part(i), room.show.offset(i));
-                    (slide.photo, part, offset, room.show.swing(i))
+                    (slide.photo, room.show.part(i), room.show.offset(i))
                 };
                 room.show.scene.iter().enumerate().map(one).collect()
             };
@@ -2492,11 +2497,11 @@ mod tests {
                 room.pass(0.02);
                 let after = look(&room);
                 // One that comes back while it leaves is there twice.
-                let all = |looks: &[(u32, f64, f64, f64)], photo| -> f64 {
+                let all = |looks: &[(u32, f64, f64)], photo| -> f64 {
                     let same = looks.iter().filter(|look| look.0 == photo);
                     same.map(|look| look.1).sum()
                 };
-                for (photo, _, offset, swing) in &after {
+                for (photo, _, offset) in &after {
                     let (was, is) = (all(&before, *photo), all(&after, *photo));
                     let goes_by = effect == Effect::Slide || effect.way().is_some();
                     let fades = !goes_by && effect != Effect::Cut;
@@ -2505,24 +2510,18 @@ mod tests {
                         "{effect:?} {is} was {was}"
                     );
                     if goes_by {
-                        let near = |look: &(u32, f64, f64, f64)| (look.2 - offset).abs();
+                        let near = |look: &(u32, f64, f64)| (look.2 - offset).abs();
                         let old = before.iter().filter(|look| look.0 == *photo).map(near);
                         let last = before.last().unwrap();
-                        let new = near(&(0, 0.0, last.2 + by as f64, 0.0));
+                        let new = near(&(0, 0.0, last.2 + by as f64));
                         let jump = old.fold(new, f64::min);
                         assert!(jump < 0.2, "{photo} jumped {jump}");
                     }
-                    // Who goes around one starts from the side, and goes on from where they are.
-                    let old = before.iter().filter(|look| look.0 == *photo);
-                    let old = old.map(|look| look.3).chain([-1.0]);
-                    let jump = old.map(|old| (swing - old).abs()).fold(f64::MAX, f64::min);
-                    let fast = effect == Effect::Perspective && jump > 0.12;
-                    assert!(!fast, "{photo} swung by {jump}");
                 }
                 room.pass(0.1);
             }
             room.pass(0.8);
-            assert_eq!(look(&room), [(2, 1.0, 0.0, 0.0)]);
+            assert_eq!(look(&room), [(2, 1.0, 0.0)]);
         }
     }
 
@@ -3059,10 +3058,10 @@ mod tests {
         room.show.play(false);
         room.pass(1.0);
         assert!(!room.show.tick(0.02, &mut room.pictures, screen()));
-        for (x, wanted) in [(1.0, -25), (0.0, 50), (0.5, -25)] {
+        for (x, wanted) in [(1.0, -105), (0.0, 210), (0.5, -105)] {
             let before = light(&mut room);
             room.show.look((x, 0.5));
-            goes_evenly(&lights(&mut room, 30, 0.1), 20);
+            goes_evenly(&lights(&mut room, 30, 0.1), 90);
             let far = light(&mut room) - before;
             assert!((far - wanted).abs() <= 6, "{x}: {far} from {before}");
         }
@@ -3128,6 +3127,62 @@ mod tests {
         for effect in effects.into_iter().chain([Effect::Cube]) {
             let (deep, flat) = (most(effect, true), most(effect, false));
             assert!(deep < flat + 1.0, "{effect:?}: {deep}, and {flat} if flat");
+        }
+    }
+
+    #[test]
+    fn all_of_a_photo_can_be_seen_while_somebody_goes_around_it() {
+        let choice = Choice {
+            deep: true,
+            ..choice(Effect::Perspective)
+        };
+        let mut room = Room::new(vec![18, 19], 0, choice);
+        room.pass(2.0);
+        room.show.play(false);
+        let (width, height) = (SCREEN.0 as u32, SCREEN.1 as u32);
+        // It's brighter than its surroundings, which are the same photo, but blurred.
+        let is_photo = |picture: &Pixels, x: u32, y: u32| picture.at(x, y)[1] > 80;
+        for (x, y) in (0..9).map(|i| (f64::from(i % 3) / 2.0, f64::from(i / 3) / 2.0)) {
+            room.show.look((x, y));
+            room.pass(2.0);
+            let picture = room.picture();
+            let high = |x: u32| (0..height).filter(|y| is_photo(&picture, x, *y)).count();
+            let across: Vec<usize> = (0..width).map(high).collect();
+            let wide = |y: u32| (0..width).filter(|x| is_photo(&picture, *x, y)).count();
+            let edges = [
+                across[0],
+                across[width as usize - 1],
+                wide(0),
+                wide(height - 1),
+            ];
+            assert_eq!(edges, [0; 4], "{x} {y}");
+            let part = across.iter().sum::<usize>() as f64 / (SCREEN.0 * SCREEN.1);
+            assert!((0.5..0.9).contains(&part), "{x} {y}: {part}");
+            // From the right, its right side is nearer, and the other way around.
+            let first = across.iter().position(|high| *high > 0).unwrap();
+            let last = across.iter().rposition(|high| *high > 0).unwrap();
+            let taller = across[last - 40] as f64 - across[first + 40] as f64;
+            let way = (x - 0.5) * 2.0;
+            assert!(
+                y != 0.5 || way == 0.0 || taller * way > 40.0,
+                "{x} {y}: {taller}"
+            );
+        }
+
+        // Somebody goes on, and changes their mind in the middle of it.
+        room.show.play(true);
+        room.show.go(1);
+        for by in [1, -1] {
+            let mut before = room.picture();
+            let mut most = 0.0f64;
+            for _ in 0..25 {
+                room.pass(0.02);
+                let now = room.picture();
+                most = most.max(apart(&before, &now));
+                before = now;
+            }
+            assert!(most < 2.0, "{most}");
+            room.show.go(by);
         }
     }
 

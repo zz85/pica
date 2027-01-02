@@ -68,7 +68,7 @@ Cloud libraries appear in the sidebar with their albums, people, places and favo
 
 **Who's in photos**: the page of people (`⇧P`) offers a third model, 190 MB. Pica then finds faces and puts everyone's photos together. It doesn't know who they are: give them names with `⇧N`, and search for those. What it knows about faces stays on your Mac, too.
 
-**Photos in 3D**: in slideshows, **In Space → 3D Perspective** has a camera go around what's in each photo, and swing on to the next one. **3D** (`D`) gives the other effects a little of that: what's near moves further than what's far away. With both, the mouse looks around. That's one more model, 27 MB.
+**Photos in 3D**: in slideshows, **In Space → 3D Perspective** has a camera go around what's in each photo, which is a window that turns with it, and swing on to the next one. **3D** (`D`) gives the other effects a little of that: what's near moves further than what's far away. With both, the mouse looks around. That's one more model, 27 MB.
 
 **Lens blur**: with the same model, **Edit ▸ Lens Blur** blurs what isn't in focus, as a large lens would. Press `⇧F` and click what should be sharp, or drag over the photo to see what each place does.
 

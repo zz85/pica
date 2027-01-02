@@ -14,7 +14,8 @@ struct Seen {
     turn: vec2f,        // how far around it somebody is, and how far above, in radians
     around: vec2f,      // the place on the photo that stays where it is then
     thick: f32,         // how far the nearest is from the farthest, in lengths of the photo
-    spare: f32,
+    framed: f32,        // how much it covers, or 0 if it goes on beyond its edges
+    rim: f32,           // the depth of its edges then
 }
 
 @group(0) @binding(0) var<uniform> seen: Seen;
@@ -138,6 +139,13 @@ fn color_at(at: vec2f, level: f32) -> vec3f {
     return textureSampleLevel(photo, smooth_clamp, folded(at), max(level, least)).rgb;
 }
 
+// Whether a place is on the photo, with edges that are as smooth as a pixel allows.
+fn inside(at: vec2f) -> f32 {
+    let far = (0.5 - abs(at - 0.5)) / max(fwidth(at), vec2f(1e-6));
+    let parts = clamp(far + 0.5, vec2f(0.0), vec2f(1.0));
+    return parts.x * parts.y;
+}
+
 // The fewest and the most steps into a photo, and how many pixels each can be.
 const FEWEST = 24.0;
 const MOST = 72.0;
@@ -188,5 +196,9 @@ fn relief(@builtin(position) position: vec4f) -> @location(0) vec4f {
         let next = hit - (foot + blur) * way;
         color = mix(color, color_at(next, level), side);
     }
-    return vec4f(color * seen.part, select(0.0, 1.0, seen.part >= 1.0));
+    if seen.framed == 0.0 {
+        return vec4f(color * seen.part, select(0.0, 1.0, seen.part >= 1.0));
+    }
+    // It's seen through a window, which turns with it.
+    return vec4f(color * seen.part, seen.framed) * inside(at_depth(sight, seen.rim));
 }

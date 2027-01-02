@@ -1831,23 +1831,26 @@ And 60 photos in four versions each, two of them blurred or dark: the 60 groups 
 **Context**: The user wants to try models such as Depth Anything in slideshows: photos that become surfaces in space, and a camera that moves past them a little.
 **Decision**:
 - **A switch for all effects.** "3D" (`D`) goes with every effect but those in which photos turn in space, as those are cards. What's near then moves further than what's far away, by up to 3.2% of the width while a photo is up, and the camera comes or goes a bit. What the photo is of stays in its place. Another way each time: to the right or the left, up or down, closer or away.
-- **And an effect of its own**, "3D Perspective", because the switch is so quiet that the user asked where the 3D was. There, the camera goes around what the photo is of, by 15° to each side, so that what's in front of it and what's behind it move in opposite directions, and walls and the ground turn. It always goes the same way around, and swings on 17° further while one photo fades into the next, so both changes are one movement.
+- **And an effect of its own**, "3D Perspective", because the switch is so quiet that the user asked where the 3D was. There, a photo is a window into what was in front of the camera, and all of it is on the screen with its own blurred colors behind it. The camera goes around what the photo is of, by 15° to each side, so that what's in front of it and what's behind it move in opposite directions, and walls and the ground turn. It always goes the same way around, and swings on 17° further while one photo fades into the next, so both changes are one movement.
 - **How deep it is depends on what the photo is of.** The farthest is always as far behind that, if there's room. Otherwise, a loudspeaker at the front of a stage makes the singer and the wall one thing.
-- **The mouse looks around.** The view follows it, also while it's paused.
+- **The mouse looks around.** The view follows it, also while it's paused. From one side to the other, what's near moves by up to 14% of the width against what's far away, and by more on tall photos. That's four times as far as what the camera does by itself: who moves the mouse wants to see it.
+- **The window turns with what's in it.** Its edges are as near as the left and right edge of the photo are, so those hardly move against it. The camera is always a little above the middle, as from below one could see that there's nothing under the ground. However far somebody goes, a photo is as large as it can be so that its corners stay on the screen, which is mostly some 80% of it.
 - **Depth Anything V2, small**, with 8 bits for each number: 27 MB, downloaded after a question, as all models are. It looks at the thumbnail, so edits are in it, for 0.1 s on four threads of the CPU, and ahead of time for the next photos. Nothing of that is kept, unless it's for [a blur](#feature-blur-for-what-isnt-in-focus).
 - **The photo isn't a mesh.** A shader follows each line of sight into the photo until something is in the way (24 steps, then 6 halves of one). Before that, once for each photo, depths get the edges of the photo, as the model only sees 500 pixels, and what's near gets 4 of 1536 pixels wider, so that no seam of it stays behind.
 - **What was hidden** goes on like what can be seen next to it, with less detail the further it is.
 - **If depths are late**, a photo is flat and gets them over 1.2 s. Nothing waits for them, and nothing jumps.
-- **The photo is up to a tenth larger** than it would be, so that its edges are never seen. Going around it would need half more, which cuts off heads. So it's a fifth at most then, and beyond its edges, it's there once more the other way around, with less detail.
+- **With the switch, the photo is a little larger** than it would be, so that its edges aren't seen: by up to 17%, and mostly by less than a tenth. For half of what the mouse does, it isn't, and beyond its edges it's there once more the other way around, with less detail.
 **Alternatives Considered**:
 - Depth Anything V3, small: newer, but 105 MB, half a second to open, and in the form there is for ONNX its edges were soft and skies were near
 - The full numbers of V2: 99 MB for the same pictures in the same time
 - Its larger versions: may not be used for anything commercial
 - A grid of triangles, as with three.js: edges get teeth, and things that are apart are connected by stretched skin
+- Going around a photo that fills the screen: that was the first version. It cut off heads, and nobody could tell that it was the photo that turned
+- What's near coming out of the window: its edges became ragged wherever the model wasn't sure
 - Filling what was hidden with a model that paints: seconds for each photo, for strips of 40 pixels
 - Filling it with an average of what's around: that had another color than what's right next to it, which looked like a halo
 **Consequences**:
-- (+) A frame takes 1.4 ms instead of 0.9 (99th: 3 ms), at 2880 × 1800 on an M4 Pro
+- (+) A frame takes 1.0 ms instead of 0.9 (99th: 2.1 ms, worst: 4 ms), at 2880 × 1800 on an M4 Pro
 - (+) Videos that are saved have it, too
 - (-) Hair, fences and glass aren't cut out well. They move with what's behind them, or the other way round
 - (-) Each photo needs 40 MB more on the graphics card while it's up

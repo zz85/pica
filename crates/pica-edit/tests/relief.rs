@@ -196,3 +196,59 @@ fn somebody_can_go_around_it() {
         assert!(taller * turn[0].signum() as i32 > 2, "{turn:?}: {taller}");
     }
 }
+
+#[test]
+fn it_can_end_at_its_edges() {
+    let relief = relief(&Edit::default());
+    // With room around it, for the corners that come nearer.
+    let long = [SIZE.0 as f32 * 0.7, SIZE.1 as f32 * 0.7];
+    let place = Place {
+        part: 0.5,
+        ..Place::new([90.0, 60.0, long[0], long[1]], SIZE)
+    };
+    for (turn, rim) in [([0.3, 0.0], 0.0), ([-0.3, 0.1], 0.5), ([0.0, -0.2], 1.0)] {
+        let view = View {
+            turn,
+            around: [0.5, 0.5],
+            thick: 0.3,
+            pivot: 0.6,
+            framed: 1.0,
+            rim,
+            ..View::default()
+        };
+        // In front of the whole photo, with half of the light. So it's darker where it is.
+        let draw = |pass: &mut wgpu::RenderPass| {
+            DEVELOPER.draw_relief(pass, &relief, 0, all(), View::default());
+            DEVELOPER.draw_relief(pass, &relief, 1, place, view);
+        };
+        let seen = DEVELOPER.picture(SIZE, draw).unwrap();
+        let light = |at: [f32; 2]| {
+            let shown = view.shown(at, long, rim);
+            let back = view.sight(shown, long, rim);
+            let off = [0, 1].map(|i| (back[i] - at[i]).abs());
+            assert!(
+                off[0].max(off[1]) < 1e-3,
+                "{at:?} is at {shown:?}: {back:?}"
+            );
+            let (x, y) = (90.0 + shown[0] * long[0], 60.0 + shown[1] * long[1]);
+            let most = seen.at(x as u32, y as u32).into_iter().max();
+            most.unwrap()
+        };
+        for along in [0.0, 0.2, 0.5, 0.8, 1.0] {
+            for side in 0..4 {
+                // Just inside of an edge, and just outside.
+                let [inside, outside] = [0.01, -0.01].map(|by: f32| {
+                    let along = along * (1.0 - 2.0 * by) + by;
+                    let across = if side % 2 == 0 { by } else { 1.0 - by };
+                    light(if side < 2 {
+                        [across, along]
+                    } else {
+                        [along, across]
+                    })
+                });
+                let is = inside < 130 && outside > 155;
+                assert!(is, "{turn:?} {side} {along}: {inside} and {outside}");
+            }
+        }
+    }
+}
