@@ -316,7 +316,7 @@ impl Stage {
     /// Moves everything on before a frame. Returns whether there's more to come.
     pub fn tick(&mut self, size: Size<Pixels>, scale: f32) -> bool {
         self.watch.begin();
-        let seconds = since(&mut self.ticked);
+        let seconds = since(&mut self.ticked, self.busy);
         let mut busy = self.panel.tick(seconds) | self.film.tick(seconds);
         // The timeline and the map have their own ways to get anywhere.
         let years = !matches!(self.grid.camera.style(), Style::Timeline | Style::Map);

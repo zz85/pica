@@ -33,6 +33,8 @@ const LONGEST: f64 = 90.0;
 /// Frames without a change after a step, and before a picture is taken.
 const BREATH: u32 = 12;
 const CALM: u32 = 36;
+/// So few are enough if they take longer than that many would on a screen.
+const FEWEST: u32 = 3;
 
 #[derive(Default)]
 pub struct Shot {
@@ -302,14 +304,14 @@ impl Shot {
                 let mut stage = pica.stage.borrow_mut();
                 stage.offscreen = Some(stage.texture((1, 1)));
             });
-            // Frames since something has changed.
-            let still = Rc::new(Cell::new(0));
+            // Frames since something has changed, and how many seconds they took.
+            let still = Rc::new(Cell::new((0, 0.0)));
             let changes = Rc::new(Cell::new(0));
             if let Some(pica) = pica.upgrade() {
                 let still = still.clone();
                 let changes = changes.clone();
                 let note = move |_, _: &mut App| {
-                    still.set(0);
+                    still.set((0, 0.0));
                     changes.set(changes.get() + 1);
                 };
                 let _ = cx.update(|_, cx| cx.observe(&pica, note).detach());
@@ -329,6 +331,12 @@ impl Shot {
                     // A message that fades isn't a change. What matters is known
                     // to be busy.
                     let before = still.get();
+                    // Without anything new, there wouldn't be this frame. Nor should the
+                    // console tell about it, as that would be something new.
+                    let _ = pica.update(cx, |pica, _| {
+                        let watch = &mut pica.stage.borrow_mut().watch;
+                        watch.quiet |= before.0 > 0 && !watch.is_moving();
+                    });
                     if cx.update(frame).is_err() {
                         return;
                     }
@@ -351,22 +359,41 @@ impl Shot {
                 // Quits when it's done.
                 return pass(cx, &|_| false).await;
             };
+            // A slideshow goes on for no more than 0.1 seconds with a frame, even if that
+            // took longer. It gets all of the seconds.
+            let clock = || {
+                let (last, all) = (Cell::new(Instant::now()), Cell::new(0.0));
+                move || {
+                    let frame = last.replace(Instant::now()).elapsed().as_secs_f64();
+                    all.set(all.get() + frame.min(0.1));
+                    (frame, all.get())
+                }
+            };
             let wait = async |cx: &mut AsyncWindowContext, seconds: f64| {
-                let started = Instant::now();
-                pass(cx, &|_| started.elapsed().as_secs_f64() >= seconds).await;
+                let (started, clock) = (Instant::now(), clock());
+                pass(cx, &|pica| {
+                    let (_, played) = clock();
+                    match pica.is_show_moving() {
+                        true => played >= seconds,
+                        false => started.elapsed().as_secs_f64() >= seconds,
+                    }
+                })
+                .await;
             };
             // Until nothing has changed for so many frames. A slideshow that plays
             // never comes to rest, so that gets as many seconds as `moving`.
             let settle = async |cx: &mut AsyncWindowContext, frames: u32, moving: f64| {
                 let started = Instant::now();
-                still.set(0);
+                still.set((0, 0.0));
                 changes.set(0);
+                let clock = clock();
                 // How many frames it was busy with each thing.
                 let why = RefCell::new(BTreeMap::<&str, u32>::new());
                 let passed = Cell::new(0);
                 pass(cx, &|pica| {
                     passed.set(passed.get() + 1);
                     let took = started.elapsed().as_secs_f64();
+                    let (frame, played) = clock();
                     // Someone who goes on doesn't wait for what a service has to say,
                     // or for a video.
                     let slow = pica.browsing.is_asking()
@@ -385,9 +412,15 @@ impl Shot {
                     for what in &busy {
                         *why.borrow_mut().entry(what).or_default() += 1;
                     }
-                    still.set(if busy.is_empty() { still.get() + 1 } else { 0 });
-                    let plays = pica.stage.borrow().is_playing() && took >= moving;
-                    still.get() >= frames || plays || took > LONGEST
+                    let (calm, seconds) = still.get();
+                    still.set(match busy.is_empty() {
+                        true => (calm + 1, seconds + frame),
+                        false => (0, 0.0),
+                    });
+                    let (calm, seconds) = still.get();
+                    let long = calm >= FEWEST && seconds >= frames as f64 / 60.0;
+                    let plays = pica.is_show_moving() && played >= moving;
+                    calm >= frames || long || plays || took > LONGEST
                 })
                 .await;
                 let took = started.elapsed().as_secs_f64();

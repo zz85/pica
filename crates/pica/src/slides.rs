@@ -832,6 +832,12 @@ impl Slides {
         self.playing
     }
 
+    /// Whether it waits for the photo that comes next, which has been asked for.
+    #[cfg(feature = "shot")]
+    pub fn waits(&self) -> bool {
+        self.phase == Phase::Playing && self.asked.is_some()
+    }
+
     /// Whether the photos have the screen to themselves.
     pub fn has_screen(&self) -> bool {
         matches!(self.phase, Phase::Playing | Phase::Closing)

@@ -51,16 +51,35 @@ impl Glide {
 }
 
 /// Seconds since the last frame, for things that move.
-pub fn since(last: &mut Option<std::time::Instant>) -> f64 {
+pub fn since(last: &mut Option<std::time::Instant>, moving: bool) -> f64 {
     let now = std::time::Instant::now();
-    // After a pause, starts with a single step.
     let step = last.replace(now).map(|last| (now - last).as_secs_f64());
-    step.filter(|step| *step < 0.1).unwrap_or(1.0 / 120.0)
+    match step {
+        // Something in motion doesn't jump, but where frames are slow, it goes on.
+        Some(step) if moving => step.min(0.1),
+        // After a pause, starts with a single step.
+        step => step.filter(|step| *step < 0.1).unwrap_or(1.0 / 120.0),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn slow_frames_go_on_and_pauses_do_not_count() {
+        let step = |ago: u64, moving: bool| {
+            let mut last = Instant::now().checked_sub(Duration::from_millis(ago));
+            since(&mut last, moving)
+        };
+        assert_eq!(step(500, true), 0.1);
+        assert_eq!(step(500, false), 1.0 / 120.0);
+        for moving in [true, false] {
+            assert!((0.02..0.1).contains(&step(20, moving)));
+            assert_eq!(since(&mut None, moving), 1.0 / 120.0);
+        }
+    }
 
     #[test]
     fn goes_there_and_back_in_time() {

@@ -103,6 +103,14 @@ impl Pica {
             .is_some_and(|s| s.phase < Phase::Leaving)
     }
 
+    /// Whether a slideshow plays, and isn't paused.
+    #[cfg(feature = "shot")]
+    pub fn is_show_moving(&self) -> bool {
+        let stage = self.stage.borrow();
+        let show = stage.show.as_ref();
+        show.is_some_and(|show| show.has_screen() && show.is_playing())
+    }
+
     /// The photo that a slideshow is at.
     pub fn slide(&self) -> Option<u32> {
         let stage = self.stage.borrow();

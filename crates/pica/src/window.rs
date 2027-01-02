@@ -1021,6 +1021,10 @@ impl Pica {
         let all = [
             ("moving", stage.watch.is_moving()),
             ("loading pictures", stage.pictures.is_busy()),
+            (
+                "the next photo",
+                stage.show.as_ref().is_some_and(|show| show.waits()),
+            ),
             ("the library", self.library.status().is_busy()),
             ("changing", self.library.is_changing()),
             ("sharpening", self.library.is_sharpening()),

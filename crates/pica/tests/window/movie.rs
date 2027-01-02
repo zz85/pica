@@ -119,7 +119,7 @@ fn slideshows_and_their_videos_have_music() {
     assert_eq!(seen(&out.join("photos.mp4")).1, 8 * 60 + 36);
     // A slideshow can do without, and then its video does, too.
     desk.after(&format!("cmd-enter space m v {folder} enter"));
-    let error = loudest("photos 2.mp4").unwrap_err().to_string();
+    let error = format!("{:#}", loudest("photos 2.mp4").unwrap_err());
     assert!(error.contains("no sound"), "{error}");
     // The songs are still known. What isn't music doesn't replace them.
     let words = format!("folder:{}", songs.join("words.txt").display());
