@@ -192,3 +192,73 @@ fn damaged_files_are_no_photos() {
         }
     }
 }
+
+#[test]
+fn what_a_sensor_saw_looks_the_same() {
+    use develop::tests::{SIZE, Way, dng, scene};
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("one.dng");
+    for way in [Way::Whole, Way::Tight, Way::Tiles] {
+        std::fs::write(&path, dng(way, SIZE, scene, [1.0; 2], &[])).unwrap();
+        let here = codec::Original::open(&path).unwrap();
+        let there = portable::Original::open(&path).unwrap();
+        let details = there.details().unwrap();
+        assert_eq!(details, here.details().unwrap());
+        // It was held upright.
+        assert_eq!((details.width, details.height), (300, 400));
+
+        for longest in [400, 200] {
+            let here = here.smaller(longest, Decode::Photo).unwrap();
+            let there = there.smaller(longest, Decode::Photo).unwrap();
+            let (here, there) = (here.pixels().unwrap(), there.pixels().unwrap());
+            for (x, y) in (0..3).flat_map(|x| (0..4).map(move |y| (x, y))) {
+                let middle = |pixels: &Pixels| {
+                    assert_eq!((pixels.width, pixels.height), (longest * 3 / 4, longest));
+                    let [x, y] = [x, y].map(|part| (50 + part * 100) * longest / 400);
+                    let at = ((y * pixels.width + x) * 4) as usize;
+                    [0, 1, 2].map(|color| pixels.rgba[at + color])
+                };
+                let (here, there) = (middle(&here), middle(&there));
+                let same = here.iter().zip(there).all(|(a, b)| a.abs_diff(b) <= 6);
+                assert!(same, "{way:?} {longest} {x},{y}: {here:?} {there:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_camera_knows_best_unless_its_picture_is_only_for_lists() {
+    use develop::tests::{Way, dng};
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("one.dng");
+    // The sensor saw grey, and the top left of the camera's picture is red.
+    let red = |size| {
+        let inside = jpeg(size, None, None);
+        let file = dng(Way::Whole, (1200, 900), |_, _| [0.2; 3], [1.0; 2], &inside);
+        std::fs::write(&path, file).unwrap();
+        let original = portable::Original::open(&path).unwrap();
+        let (details, whole) = (original.details().unwrap(), original.whole().unwrap());
+        assert_eq!(details.camera.as_deref(), Some("Phone One"));
+        let pixels = whole.pixels().unwrap();
+        let red = pixels.rgba[0] > pixels.rgba[1].saturating_add(50);
+        (red, (pixels.width, pixels.height))
+    };
+    assert_eq!(red((160, 120)), (false, (1200, 900)));
+    assert_eq!(red((1024, 768)), (true, (1024, 768)));
+}
+
+#[test]
+fn copies_of_what_a_sensor_saw_say_who_took_it() {
+    use develop::tests::{SIZE, Way, dng, scene};
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("one.dng");
+    std::fs::write(&path, dng(Way::Tiles, SIZE, scene, [1.0; 2], &[])).unwrap();
+    let original = portable::Original::open(&path).unwrap();
+    let picture = original.smaller(400, Decode::Photo).unwrap();
+    let says = original.says(Says::Everything).unwrap();
+    let copy = picture.encode(Format::Jpeg, 0.9, says.as_ref()).unwrap();
+    let copy = codec::Original::from_bytes(&copy).unwrap();
+    let details = copy.details().unwrap();
+    assert_eq!((details.width, details.height), (300, 400));
+    assert_eq!(details.camera.as_deref(), Some("Phone One"));
+}

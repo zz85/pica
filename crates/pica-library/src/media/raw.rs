@@ -21,6 +21,8 @@ pub struct Raw {
     pub exif: Option<Vec<u8>>,
     /// How large the photo is, on its side if the picture is. The picture can be smaller.
     pub full: (u32, u32),
+    /// Whether the picture is only for lists in the camera.
+    pub is_for_lists: bool,
 }
 
 /// Where things are, as far as the beginning of a file says.
@@ -32,6 +34,13 @@ struct Found {
     exif: Option<Vec<u8>>,
     /// Whether some of it is further back in the file.
     goes_on: bool,
+}
+
+impl Raw {
+    /// Whether the picture is only one for lists, and there should be a better one.
+    pub fn is_small(&self) -> bool {
+        self.is_for_lists && self.full.0.max(self.full.1) > SMALL
+    }
 }
 
 pub fn open(path: &Path) -> Result<Raw> {
@@ -90,6 +99,7 @@ pub fn open(path: &Path) -> Result<Raw> {
     }
     let (jpeg, own) = best.context("the camera put no picture into it")?;
     Ok(Raw {
+        is_for_lists: is_small(own),
         full: full(own, &found.sizes),
         exif: found.exif,
         jpeg,

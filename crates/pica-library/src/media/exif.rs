@@ -99,7 +99,7 @@ impl Exif {
 
     /// The entries of a list, as far as they're inside. `base` is what places are
     /// counted from.
-    fn list(&self, at: usize, base: usize) -> Vec<Entry> {
+    pub fn list(&self, at: usize, base: usize) -> Vec<Entry> {
         let mut all = self.list_all(at, base);
         all.retain(|entry| entry.value.end <= self.bytes.len());
         all
@@ -159,6 +159,27 @@ impl Exif {
     }
 
     pub fn numbers(&self, entry: &Entry) -> Vec<f64> {
+        self.first_numbers(entry, 64)
+    }
+
+    /// Even if there are a lot of them.
+    pub fn all_numbers(&self, entry: &Entry) -> Vec<f64> {
+        self.first_numbers(entry, usize::MAX)
+    }
+
+    pub fn bytes_of(&self, entry: &Entry) -> &[u8] {
+        self.bytes.get(entry.value.clone()).unwrap_or_default()
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub fn is_big(&self) -> bool {
+        self.big
+    }
+
+    fn first_numbers(&self, entry: &Entry, most: usize) -> Vec<f64> {
         let size = bytes_of(entry.kind);
         let signed = |at| self.long(at).map(|n| f64::from(n as i32));
         let one = |number: usize| {
@@ -173,7 +194,7 @@ impl Exif {
                 _ => return None,
             })
         };
-        (0..entry.count.min(64)).map_while(one).collect()
+        (0..entry.count.min(most)).map_while(one).collect()
     }
 
     pub fn number(&self, list: &[Entry], tag: u16) -> Option<f64> {

@@ -9,6 +9,9 @@ mod codec;
 #[cfg(all(test, target_os = "macos"))]
 mod compared;
 #[cfg(any(test, not(target_os = "macos")))]
+#[cfg_attr(target_os = "macos", allow(dead_code, reason = "a Mac has ImageIO"))]
+mod develop;
+#[cfg(any(test, not(target_os = "macos")))]
 mod exif;
 #[cfg(any(test, not(target_os = "macos")))]
 #[cfg_attr(target_os = "macos", allow(dead_code, reason = "a Mac has ImageIO"))]

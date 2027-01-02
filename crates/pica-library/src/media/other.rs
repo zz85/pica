@@ -4,6 +4,7 @@
 pub use super::heif::{get_ready, writes as writes_heic};
 use super::{
     Decode, Details, camera,
+    develop::Negative,
     exif::{About, Exif},
     heif::{self, Colors},
     is_raw, raw,
@@ -66,6 +67,8 @@ pub fn for_others(profile: &ColorProfile) -> Result<Vec<u8>> {
 enum Kind {
     Jpeg,
     Heif,
+    /// What a sensor saw.
+    Negative(Box<Negative>),
     Other,
 }
 
@@ -107,7 +110,16 @@ impl Original {
         if !is_raw(path) {
             return Self::new(std::fs::read(path)?);
         }
-        let raw = raw::open(path)?;
+        let raw = raw::open(path);
+        if raw.as_ref().map_or(true, |raw| raw.is_small()) {
+            match Negative::new(&std::fs::read(path)?) {
+                Ok(Some(negative)) => return Ok(Self::developed(negative)),
+                // A small picture is better than none.
+                Err(error) if raw.is_err() => return Err(error),
+                _ => {}
+            }
+        }
+        let raw = raw?;
         let mut original = Self::new(raw.jpeg)?;
         original.full = raw.full;
         if let Some(exif) = raw.exif.as_deref().and_then(Exif::new) {
@@ -120,6 +132,17 @@ impl Original {
             }
         }
         Ok(original)
+    }
+
+    fn developed(negative: Negative) -> Self {
+        Self {
+            bytes: Vec::new(),
+            size: negative.size(),
+            full: negative.size(),
+            exif: None,
+            about: negative.exif().about(),
+            kind: Kind::Negative(Box::new(negative)),
+        }
     }
 
     pub fn from_bytes(image: &[u8]) -> Result<Self> {
@@ -244,7 +267,7 @@ impl Original {
     /// Decodes it, and says what its colors mean. It may be smaller than it is, but not
     /// smaller than it's needed.
     fn decode(&self, longest: u32) -> Result<(Picture, Option<ColorProfile>)> {
-        match self.kind {
+        match &self.kind {
             Kind::Jpeg => {
                 let own = self.size.0.max(self.size.1);
                 let scale = [
@@ -268,6 +291,10 @@ impl Original {
             Kind::Heif => {
                 let opened = heif::Opened::new(&self.bytes)?;
                 Ok((opened.picture()?.into(), profile_of(opened.colors())))
+            }
+            Kind::Negative(negative) => {
+                let (width, height, rgba) = negative.develop(longest)?;
+                Ok((Picture::new(width, height, rgba)?, Some(WIDE.clone())))
             }
             Kind::Other => {
                 let mut decoder = Self::decoder(&self.bytes)?;
@@ -295,7 +322,10 @@ impl Original {
     /// What a copy of it should say.
     pub fn says(&self, says: Says) -> Result<Option<Metadata>> {
         Ok((says != Says::Nothing).then(|| Metadata {
-            exif: self.exif.clone(),
+            exif: match &self.kind {
+                Kind::Negative(negative) => Some(negative.exif().bytes().to_vec()),
+                _ => self.exif.clone(),
+            },
             words: match (says, &self.kind) {
                 (Says::Everything, Kind::Jpeg) => words(&self.bytes),
                 (Says::NoPlace, Kind::Jpeg) => words(&self.bytes).and_then(|w| without_place(&w)),
