@@ -20,7 +20,12 @@ use pica_edit::Pixels;
 use std::{fs::File, path::Path};
 
 /// Whether pictures can also be written as HEIC.
-pub const WRITES_HEIC: bool = true;
+pub fn writes_heic() -> bool {
+    true
+}
+
+/// There's nothing to look for.
+pub fn get_ready() {}
 
 /// Gives back at its end what the system's own parts set aside for what's done.
 pub fn tidy<T>(what: impl FnOnce() -> T) -> T {

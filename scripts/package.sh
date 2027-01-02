@@ -9,7 +9,8 @@
 # somebody builds by hand stays as it is.
 #
 # libheif and libde265 are under the LGPL, and that's why they stay files of their own
-# that anybody can replace. On Linux, they come from the system.
+# that anybody can replace. On Linux, they come from the system. x265 is under the GPL, and
+# never comes along.
 set -euo pipefail
 
 system=$1 program=$2 folder=$3 build=${4:-0} libraries=${5:-}
@@ -52,7 +53,15 @@ windows)
   mkdir "$pica"
   cp "$program" "$pica/pica.exe"
   describe "$pica"
-  cp "$libraries/bin/heif.dll" "$libraries/bin/libde265.dll" "$libraries/bin/aom.dll" "$pica/"
+  parts=(libheif libde265 aom kvazaar) terms=()
+  for part in "${parts[@]}"; do
+    terms+=("$part=$libraries/share/$part/copyright")
+  done
+  if [ -e "$libraries/share/x265" ]; then
+    echo "x265 mustn't come along" >&2
+    exit 1
+  fi
+  cp "$libraries"/bin/*.dll "$pica/"
   # What Microsoft's compiler needs everywhere, and lets everybody pass on. Not every
   # computer has it.
   studio=$("$(cygpath "$PROGRAMFILES (x86)")/Microsoft Visual Studio/Installer/vswhere.exe" \
@@ -62,9 +71,7 @@ windows)
     objdump -p "$file" | sed -n 's/^.*DLL Name: //p'
   done | tr '[:upper:]' '[:lower:]' | grep -E '^(vcruntime|msvcp|concrt|vcomp)' | sort -u |
     while read -r name; do cp "$runtime/$name" "$pica/"; done
-  python "$root/scripts/licenses.py" "$pica/Licenses.txt" x86_64-pc-windows-msvc \
-    "libheif=$libraries/share/libheif/copyright" "libde265=$libraries/share/libde265/copyright" \
-    "aom=$libraries/share/aom/copyright"
+  python "$root/scripts/licenses.py" "$pica/Licenses.txt" x86_64-pc-windows-msvc "${terms[@]}"
   (cd "$folder" && rm -f pica.zip && python -m zipfile -c pica.zip Pica)
   python -m zipfile -l "$folder/pica.zip"
   ;;

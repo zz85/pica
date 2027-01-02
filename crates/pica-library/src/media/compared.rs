@@ -178,7 +178,6 @@ fn copies_say_the_same() {
             .unwrap();
         assert!(silent.camera.is_none() && silent.taken.is_none());
     }
-    assert!(picture.encode(Format::Heic, 0.9, None).is_err());
 }
 
 #[test]

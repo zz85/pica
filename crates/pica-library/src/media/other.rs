@@ -1,5 +1,7 @@
 //! Reads and writes pictures where there's no ImageIO.
 
+#[cfg(not(target_os = "macos"))]
+pub use super::heif::{get_ready, writes as writes_heic};
 use super::{
     Decode, Details, camera,
     exif::{About, Exif},
@@ -25,9 +27,6 @@ use zune_jpeg::{
         options::{DecoderOptions, JpegScale},
     },
 };
-
-/// Writing HEIC takes x265, whose license would then be Pica's too.
-pub const WRITES_HEIC: bool = false;
 
 /// The system's own parts set nothing aside here.
 pub fn tidy<T>(what: impl FnOnce() -> T) -> T {
@@ -546,7 +545,14 @@ impl Picture {
                 encoder.write_image(&rgb, self.width, self.height, kind)?;
                 Ok(out)
             }
-            _ => bail!("can't write a {}", format.name()),
+            Format::Heic => {
+                let (size, exif) = (
+                    (self.width, self.height),
+                    metadata.and_then(|m| self.exif(m)),
+                );
+                heif::write(size, &self.rgba, quality, &WIDE_BYTES, exif.as_deref())
+            }
+            Format::Original => bail!("there's nothing to write"),
         }
     }
 

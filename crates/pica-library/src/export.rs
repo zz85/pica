@@ -61,9 +61,9 @@ pub enum Format {
 }
 
 impl Format {
-    /// Whether files like that can be made here.
+    /// Whether files like that can be made here. Libraries find out once they're open.
     pub fn is_here(self) -> bool {
-        self != Self::Heic || media::WRITES_HEIC
+        self != Self::Heic || media::writes_heic()
     }
 
     /// What Apple calls it.
@@ -185,6 +185,7 @@ type Letters = fn(&str, (f64, f64)) -> Option<Words>;
 
 pub fn run(shared: &Shared, inbox: Receiver<Order>) {
     priority::loading();
+    media::get_ready();
     while let Ok(order) = inbox.recv() {
         if shared.closing() {
             return;

@@ -30,7 +30,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use codec::{Original, tidy};
-pub use codec::{Picture, WRITES_HEIC};
+pub use codec::{Picture, get_ready, writes_heic};
 use pica_edit::{Pixels, Scene};
 use std::{
     fmt,

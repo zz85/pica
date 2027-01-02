@@ -1,15 +1,17 @@
-//! Reads HEIC with libheif, if that's installed. It's looked for when the first one is
-//! opened, so Pica also starts without it.
+//! Reads and writes HEIC with libheif, if that's installed. It's looked for when the first
+//! one is opened, so Pica also starts without it.
 //!
-//! libheif is under the LGPL, and that's why it stays a library of its own.
+//! libheif is under the LGPL, and that's why it stays a library of its own. Writing takes
+//! an encoder, which it may not have. Pica comes with kvazaar on Windows. x265 is under the
+//! GPL, so that's only used if somebody has installed it on Linux.
 
-use anyhow::{Context as _, Result, bail, ensure};
+use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use libloading::Library;
 use std::{
     ffi::{CStr, c_char, c_int, c_void},
     marker::PhantomData,
     ptr::{null, null_mut},
-    sync::LazyLock,
+    sync::{LazyLock, OnceLock},
 };
 
 /// What every call says about how it went.
@@ -34,6 +36,16 @@ struct Codes {
 const RGB: c_int = 1;
 const RGBA: c_int = 11;
 const TOGETHER: c_int = 10;
+/// The same without how opaque it is, and what HEIC is made of.
+const SOLID: c_int = 10;
+const HEVC: c_int = 1;
+
+/// Takes what was written.
+#[repr(C)]
+struct Writer {
+    version: c_int,
+    write: unsafe extern "C" fn(Pointer, *const c_void, usize, *mut c_void) -> Said,
+}
 
 type Pointer = *mut c_void;
 
@@ -60,6 +72,17 @@ struct Heif {
     metadata_ids: unsafe extern "C" fn(Pointer, *const c_char, *mut u32, c_int) -> c_int,
     metadata_size: unsafe extern "C" fn(Pointer, u32) -> usize,
     metadata: unsafe extern "C" fn(Pointer, u32, *mut c_void) -> Said,
+    has_encoder: unsafe extern "C" fn(c_int) -> c_int,
+    encoder: unsafe extern "C" fn(Pointer, c_int, *mut Pointer) -> Said,
+    encoder_release: unsafe extern "C" fn(Pointer),
+    set_quality: unsafe extern "C" fn(Pointer, c_int) -> Said,
+    image_create: unsafe extern "C" fn(c_int, c_int, c_int, c_int, *mut Pointer) -> Said,
+    add_plane: unsafe extern "C" fn(Pointer, c_int, c_int, c_int, c_int) -> Said,
+    plane_mut: unsafe extern "C" fn(Pointer, c_int, *mut c_int) -> *mut u8,
+    set_profile: unsafe extern "C" fn(Pointer, *const c_char, *const c_void, usize) -> Said,
+    encode: unsafe extern "C" fn(Pointer, Pointer, Pointer, *const c_void, *mut Pointer) -> Said,
+    add_exif: unsafe extern "C" fn(Pointer, Pointer, *const c_void, c_int) -> Said,
+    write: unsafe extern "C" fn(Pointer, *const Writer, *mut c_void) -> Said,
     _library: Library,
 }
 
@@ -122,6 +145,17 @@ impl Heif {
                 metadata_ids: find!("heif_image_handle_get_list_of_metadata_block_IDs"),
                 metadata_size: find!("heif_image_handle_get_metadata_size"),
                 metadata: find!("heif_image_handle_get_metadata"),
+                has_encoder: find!("heif_have_encoder_for_format"),
+                encoder: find!("heif_context_get_encoder_for_format"),
+                encoder_release: find!("heif_encoder_release"),
+                set_quality: find!("heif_encoder_set_lossy_quality"),
+                image_create: find!("heif_image_create"),
+                add_plane: find!("heif_image_add_plane"),
+                plane_mut: find!("heif_image_get_plane"),
+                set_profile: find!("heif_image_set_raw_color_profile"),
+                encode: find!("heif_context_encode_image"),
+                add_exif: find!("heif_context_add_exif_metadata"),
+                write: find!("heif_context_write"),
                 _library: library,
             })
         }
@@ -133,11 +167,25 @@ fn check(said: Said) -> Result<()> {
         return Ok(());
     }
     if said.message.is_null() {
-        bail!("libheif can't read it");
+        bail!("libheif can't do that");
     }
     // SAFETY: it's a text that libheif never frees.
     let message = unsafe { CStr::from_ptr(said.message) };
     bail!("libheif says: {}", message.to_string_lossy())
+}
+
+static WRITES: OnceLock<bool> = OnceLock::new();
+
+/// Finds out whether HEIC can be written here. That takes a moment.
+pub fn get_ready() {
+    // SAFETY: it only takes that number.
+    let has = |heif: &Heif| unsafe { (heif.has_encoder)(HEVC) != 0 };
+    WRITES.get_or_init(|| HEIF.as_ref().is_some_and(has));
+}
+
+/// Whether it can, as far as anybody knows.
+pub fn writes() -> bool {
+    WRITES.get().copied().unwrap_or(false)
 }
 
 /// What colors mean.
@@ -293,5 +341,181 @@ impl<'a> Opened<'a> {
                 rgba,
             })
         }
+    }
+}
+
+/// Something that libheif made, and what frees it.
+struct Made(Pointer, unsafe extern "C" fn(Pointer));
+
+impl Made {
+    /// SAFETY: what makes it has to put something there that the other can free.
+    unsafe fn new(
+        free: unsafe extern "C" fn(Pointer),
+        make: impl FnOnce(*mut Pointer) -> Said,
+    ) -> Result<Self> {
+        let mut made = Self(null_mut(), free);
+        check(make(&mut made.0))?;
+        ensure!(!made.0.is_null(), "out of memory");
+        Ok(made)
+    }
+}
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: nobody has it any more.
+            unsafe { (self.1)(self.0) };
+        }
+    }
+}
+
+/// SAFETY: `to` is the list that [`write`] gives it.
+unsafe extern "C" fn keep(_: Pointer, bytes: *const c_void, size: usize, to: *mut c_void) -> Said {
+    // SAFETY: libheif has so many of them.
+    unsafe {
+        let to = &mut *to.cast::<Vec<u8>>();
+        to.extend_from_slice(std::slice::from_raw_parts(bytes.cast(), size));
+    }
+    Said {
+        code: 0,
+        detail: 0,
+        message: c"fine".as_ptr(),
+    }
+}
+
+/// Writes a picture, of which it takes red, green and blue. `quality` is from 0 to 1, as for
+/// a JPEG.
+pub fn write(
+    (width, height): (u32, u32),
+    rgba: &[u8],
+    quality: f64,
+    profile: &[u8],
+    exif: Option<&[u8]>,
+) -> Result<Vec<u8>> {
+    let heif = HEIF
+        .as_ref()
+        .context("HEIC needs libheif, which isn't installed")?;
+    let row = width as usize * 4;
+    ensure!(
+        row > 0 && rgba.len() == row * height as usize,
+        "nothing to write"
+    );
+    let (wide, high) = (c_int::try_from(width)?, c_int::try_from(height)?);
+    // For libheif, 100 is next to lossless. This looks like a JPEG of that quality, and is
+    // about half as large.
+    let quality = (112.0 * quality - 37.0).round().clamp(0.0, 100.0) as c_int;
+    let mut file = Vec::new();
+    // SAFETY: pointers are to what libheif made and nobody has freed, or to memory with the
+    // size it's told. Everything goes in the reverse order.
+    unsafe {
+        let context = (heif.context_alloc)();
+        ensure!(!context.is_null(), "out of memory");
+        let context = Made(context, heif.context_free);
+        let encoder = Made::new(heif.encoder_release, |to| {
+            (heif.encoder)(context.0, HEVC, to)
+        })
+        .map_err(|error| anyhow!("HEIC can't be written here: {error}"))?;
+        check((heif.set_quality)(encoder.0, quality))?;
+        let image = Made::new(heif.image_release, |to| {
+            (heif.image_create)(wide, high, RGB, SOLID, to)
+        })?;
+        check((heif.add_plane)(image.0, TOGETHER, wide, high, 8))?;
+        let mut stride = 0;
+        let plane = (heif.plane_mut)(image.0, TOGETHER, &mut stride);
+        let (stride, line) = (stride.max(0) as usize, width as usize * 3);
+        ensure!(!plane.is_null() && stride >= line, "out of memory");
+        for (y, from) in rgba.chunks_exact(row).enumerate() {
+            let to = std::slice::from_raw_parts_mut(plane.add(y * stride), line);
+            for (to, from) in to
+                .as_chunks_mut::<3>()
+                .0
+                .iter_mut()
+                .zip(from.as_chunks::<4>().0)
+            {
+                to.copy_from_slice(&from[..3]);
+            }
+        }
+        let start = profile.as_ptr().cast();
+        check((heif.set_profile)(
+            image.0,
+            c"prof".as_ptr(),
+            start,
+            profile.len(),
+        ))?;
+        let handle = Made::new(heif.handle_release, |to| {
+            (heif.encode)(context.0, image.0, encoder.0, null(), to)
+        })?;
+        if let Some(exif) = exif {
+            let (start, size) = (exif.as_ptr().cast(), c_int::try_from(exif.len())?);
+            check((heif.add_exif)(context.0, handle.0, start, size))?;
+        }
+        let writer = Writer {
+            version: 1,
+            write: keep,
+        };
+        let to: *mut Vec<u8> = &mut file;
+        check((heif.write)(context.0, &writer, to.cast()))?;
+    }
+    Ok(file)
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+mod tests {
+    use super::*;
+    use crate::{
+        export::Format,
+        media::codec::{Original, Picture},
+    };
+    use pica_edit::Pixels;
+    use std::time::Instant;
+
+    /// Hills in front of a sky, with some noise.
+    fn hills(x: u32, y: u32) -> [u8; 3] {
+        let (across, down) = (f64::from(x) / 90.0, f64::from(y) / 801.0);
+        let hill = 0.5 + 0.12 * across.sin() + 0.05 * (across * 3.1).sin();
+        let noise = (x.wrapping_mul(374_761_393) ^ y.wrapping_mul(668_265_263)) >> 13;
+        let noise = f64::from(noise.wrapping_mul(1_274_126_177) >> 24) / 255.0 - 0.5;
+        let [r, g, b] = match down < hill {
+            true => [90.0 + 120.0 * down, 140.0 + 80.0 * down, 220.0],
+            false => {
+                let bush = 20.0 * (f64::from(x) / 7.0).sin() * (f64::from(y) / 5.0).cos();
+                [70.0 + bush, 110.0 + bush, 50.0 + bush / 2.0]
+            }
+        };
+        [r, g, b].map(|light| (light + 6.0 * noise).clamp(0.0, 255.0) as u8)
+    }
+
+    /// How far colors are from what they were, on average.
+    fn apart(a: &Pixels, b: &Pixels) -> f64 {
+        assert_eq!((a.width, a.height), (b.width, b.height));
+        let each = a.rgba.iter().zip(&b.rgba).map(|(a, b)| a.abs_diff(*b));
+        each.map(f64::from).sum::<f64>() / a.rgba.len() as f64
+    }
+
+    #[test]
+    fn what_is_written_looks_like_a_jpeg_and_is_smaller() {
+        get_ready();
+        if !writes() {
+            // Windows gets an encoder with Pica. Linux may not have any.
+            assert_ne!(std::env::consts::OS, "windows", "there's no encoder");
+            return;
+        }
+        // Encoders like even numbers.
+        let photo = Pixels::from_fn(1201, 801, hills);
+        let picture = Picture::from_pixels(photo.clone()).unwrap();
+        let all = [0.98, 0.92, 0.7].map(|quality| {
+            [Format::Jpeg, Format::Heic].map(|format| {
+                let started = Instant::now();
+                let file = picture.encode(format, quality, None).unwrap();
+                let took = started.elapsed();
+                let read = Original::from_bytes(&file).unwrap();
+                let seen = read.whole().unwrap().pixels().unwrap();
+                (file.len(), apart(&seen, &photo), took)
+            })
+        });
+        for [jpeg, heic] in all {
+            assert!(heic.0 < jpeg.0 && heic.1 < jpeg.1 * 1.6, "{all:?}");
+        }
+        assert!(write((0, 0), &[], 0.9, &[], None).is_err());
     }
 }

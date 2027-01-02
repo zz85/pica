@@ -127,6 +127,8 @@ fn photos_are_exported_the_way_the_user_wants() {
 
     // Other formats, with the edit, and with the place.
     let last = "2024-03-01_10-00-00_000";
+    // Linux may not have anything for that.
+    assert!(Format::Heic.is_here() || cfg!(target_os = "linux"));
     if Format::Heic.is_here() {
         let as_heic = Recipe {
             format: Format::Heic,

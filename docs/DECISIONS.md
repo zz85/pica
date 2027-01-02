@@ -1656,7 +1656,8 @@ The files are made in the folder `copied` in the library, in the background, and
 - **Photos below the panels.** GPUI has `NativeView` only on macOS. On Linux, its renderer uses wgpu, as Pica's does, so both share one connection to the graphics card, and GPUI shows Pica's picture behind everything else. On Windows, a window has two layers, and Pica has the lower one. Both take small changes to GPUI's renderers, which are copies in `vendor`. Its `README.md` says what was changed.
 - **Colors.** Everything is in Display P3, as on a Mac. Neither system is told that, so the last step turns it into sRGB.
 - **Reading photos.** Without ImageIO, that's zune-jpeg for JPEG, libheif for HEIC, `image` for the rest, and moxcms for color profiles. All of it is built on Macs for the tests, too, which read the same photos in both ways and compare colors, sizes, dates and places. A JPEG is opened at a half, a quarter or an eighth of its size where that's enough.
-- **libheif stays a file of its own**, and so does libde265. Both are under the LGPL, which asks for that. Linux has them in its packages. On Windows, they're next to `pica.exe`, and nowhere else is looked for them. x265, which would write HEIC, is under the GPL and isn't there.
+- **libheif stays a file of its own**, and so does libde265. Both are under the LGPL, which asks for that. Linux has them in its packages. On Windows, they're next to `pica.exe`, and nowhere else is looked for them.
+- **Exporting HEIC** takes an encoder that libheif can use. On Windows, kvazaar comes along, which is under a BSD license. The one that most others use, x265, is under the GPL, so Pica never brings it, but uses it on Linux if somebody has installed it. Without any, HEIC isn't offered. A quality means what it does for a JPEG: libheif's own numbers would make files several times as large, for something nobody sees. A test compares the two.
 - **RAW** is shown as the JPEG that the camera put into it, as on a Mac. `crates/pica-library/src/media/raw.rs` finds the largest one: most files have lists like TIFF, Canon's newer ones are boxes like a movie, and Fujifilm's say it at the start. Where nothing does, as with Olympus, it looks through the file. Usually 1 MB and the JPEG are read, not what the sensor saw. Of 35 files from 12 makers, 34 showed the same picture as on a Mac, with the same camera, date and place. One phone had put none into it. Most sizes are the same, or have the sensor's edges in them; Panasonic's sensitivity (ISO) isn't read.
 - **AVIF** is read by libheif as well, with a decoder for AV1: aom, under a BSD license. It's next to the others on Windows, and a package on Linux.
 - **The Trash on Linux** is the one that desktops share, with the note that lets them put things back. A drive that goes to the same place again is found by its number, as on a Mac.
@@ -1668,7 +1669,6 @@ The files are made in the folder `copied` in the library, in the background, and
 - Cloud libraries on Linux, as their sign-ins need a page of the web in the window and a safe place, and Amazon Photos on Windows, as nobody has looked at where Amazon's app keeps its sign-in there
 - Videos, music, and slideshows as videos on Linux. On Windows, they're [there](#technical-videos-on-windows)
 - Hidden photos on Linux, as nobody asks who it is
-- HEIC as a format to export
 - RAW without a JPEG in it
 
 **How it's checked**: GitHub runs the same tests there as here, those with the real window too, on a screen that nobody sees. So far that's only on the branch `feat/linux-windows`: on 1 January 2027, a third of the window tests still failed on Linux, mostly because they click where a Mac has its buttons, and Windows was too slow to finish them. Without a graphics card, the processor draws. So they say that pictures are right, and nothing about speed. `pica --measure` does, on a computer with a card.
@@ -1676,6 +1676,7 @@ The files are made in the folder `copied` in the library, in the background, and
 **Downloads**: every push makes all three, and starts the finished ones once. A release waits for all of them, so a version is the same everywhere. If GitHub had no Mac for one of them, "Re-run failed jobs" makes the release after all. `scripts/package.sh` puts them together: a folder in an archive, with the licenses of what's inside. Linux has to be as new as Ubuntu 24.04, because ONNX Runtime was built for that. Windows gets the files that Microsoft's compiler needs, which everybody may pass on.
 **Alternatives Considered**:
 - To develop RAW: rawler can, but photos would look different from what the camera showed, and from how the Mac has them
+- Windows' own encoder for HEIC: nothing to pass on, but it takes two extensions from the store, and only works where the graphics card has one
 - dav1d for AVIF: faster than aom, but vcpkg makes it a plugin in a folder of its own
 - Photos in a window of their own behind GPUI's: they come apart while moving, and Wayland doesn't allow it
 - Drawing photos into pictures that GPUI shows: each frame would go from the graphics card to memory and back
