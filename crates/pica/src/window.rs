@@ -676,6 +676,9 @@ impl Pica {
     /// Goes on by so many screens, or to the end. That's down, or to the right on the
     /// timeline.
     fn go_far(&mut self, way: f64, screens: f64, cx: &mut Context<Self>) {
+        if self.is_showing() {
+            return self.leap_on_wall(way, screens, cx);
+        }
         self.with_stage(cx, |stage| {
             let screen = stage.middle().1 * 2.0;
             let camera = &mut stage.grid.camera;
@@ -1659,11 +1662,12 @@ impl Pica {
             room -= width;
             room >= 0.0
         };
+        let wall = fits(65.0);
         let has_autos = !self.view.part.is_suggested() && self.albums_shown().is_none();
         let autos = has_autos && fits(200.0);
         let stars = fits(95.0) || filter.stars > 0;
         let long = count.chars().count() as f32 * 6.5;
-        let (count, zoom) = (fits(long.max(160.0)).then_some(count), fits(70.0));
+        let (count, zoom) = (fits(long.max(130.0)).then_some(count), fits(70.0));
         self.as_title(div(), cx)
             .h(px(TOOLBAR))
             .flex_none()
@@ -1689,7 +1693,13 @@ impl Pica {
             }))
             .child(div().flex_1())
             .when(self.view.all > 0, |bar| {
-                bar.child(
+                bar.when(wall, |bar| {
+                    bar.child(
+                        button("wall", "3D Wall")
+                            .on_click(cx.listener(|this, _, _, cx| this.show_wall(cx))),
+                    )
+                })
+                .child(
                     sign("play", Sign::Play).on_click(cx.listener(|this, _, _, cx| this.play(cx))),
                 )
                 .when(self.albums_shown().is_none() && !cleaning, |bar| {

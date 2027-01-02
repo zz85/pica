@@ -8,6 +8,7 @@ use crate::{
     slides::{Choice, Effect, Phase, SECONDS, Slides},
     system::{self, Awake},
     text,
+    wall::Kind,
     window::{BORDER, Pica, SECONDARY, button, called},
 };
 use gpui::{
@@ -28,6 +29,11 @@ const STAY: &str = "slideshow seconds";
 const SHUFFLED: &str = "slideshow shuffled";
 const DEEP: &str = "slideshow in 3D";
 const FULL: &str = "slideshow full screen";
+/// The kind of wall that the user likes.
+const WALL: &str = "wall";
+
+/// How wide the track is that says where somebody is on a wall.
+const TRACK: f32 = 420.0;
 
 /// Which photos are played.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -41,8 +47,18 @@ pub enum What {
 
 /// Says how near everything in a photo is.
 type Gauge = dyn Fn(u32) -> anyhow::Result<Depth> + Send + Sync;
-/// What was opened for that, and whether it's for a video.
-type Awaited = (Part, Show, bool);
+/// What was opened for that, and what for.
+type Awaited = (Part, Show, Goal);
+
+/// What photos are gathered for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Goal {
+    Show,
+    /// A video of a slideshow.
+    Movie,
+    /// A wall to look around on.
+    Wall,
+}
 
 /// What a slideshow needs the model for that knows how near things are.
 enum Wish {
@@ -73,6 +89,10 @@ pub struct Playback {
     resumes: bool,
     /// What the user chose before they were asked.
     wanted: Option<Wish>,
+    /// Only for now, it has another effect than slideshows do, and may be shuffled.
+    passing: Option<(Effect, bool)>,
+    /// The user has the handle that says where they are on a long wall.
+    flies: bool,
     waking: Option<Task<()>>,
     /// There's nothing but photos, not even the pointer.
     bare: bool,
@@ -122,7 +142,7 @@ impl Pica {
     pub fn slide(&self) -> Option<u32> {
         let stage = self.stage.borrow();
         let show = stage.show.as_ref().filter(|show| show.has_screen());
-        show.and_then(Slides::photo)
+        show.and_then(Slides::meant)
     }
 
     pub fn with_show(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Slides)) {
@@ -137,11 +157,13 @@ impl Pica {
         let (effect, seconds) = (setting(EFFECT), setting(STAY).parse().ok());
         let known = |effect_of: &Effect| effect_of.name() == effect;
         let effect = Effect::all().find(known).unwrap_or_default();
+        let shuffled = setting(SHUFFLED) == "on";
+        let (effect, shuffled) = self.play.passing.unwrap_or((effect, shuffled));
         let deep = self.wants_depth() || effect == Effect::Perspective;
         Choice {
             effect,
             seconds: seconds.filter(|s| SECONDS.contains(s)).unwrap_or(5.0),
-            shuffled: setting(SHUFFLED) == "on",
+            shuffled,
             deep: deep && self.status.model(Model::Depth) == Readiness::Ready,
         }
     }
@@ -217,10 +239,23 @@ impl Pica {
     pub fn choose_slides(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Choice)) {
         let mut choice = self.choice();
         change(&mut choice);
-        self.library.set_setting(EFFECT, choice.effect.name());
         self.library.set_setting(STAY, &choice.seconds.to_string());
-        let shuffled = if choice.shuffled { "on" } else { "off" };
-        self.library.set_setting(SHUFFLED, shuffled);
+        match &mut self.play.passing {
+            // Another wall is still one to look around on.
+            Some(passing) if choice.effect.wall().is_some() => {
+                *passing = (choice.effect, choice.shuffled);
+            }
+            Some(_) => {
+                self.play.passing = None;
+                self.library.set_setting(EFFECT, choice.effect.name());
+            }
+            None => {
+                self.library.set_setting(EFFECT, choice.effect.name());
+                let shuffled = if choice.shuffled { "on" } else { "off" };
+                self.library.set_setting(SHUFFLED, shuffled);
+            }
+        }
+        let choice = self.choice();
         self.with_show(cx, |show| show.choose(choice));
     }
 
@@ -249,6 +284,13 @@ impl Pica {
     fn take_effect(&mut self, effect: Effect, cx: &mut Context<Self>) {
         self.play.group = None;
         self.choose_slides(cx, |choice| choice.effect = effect);
+        if effect.wall().is_some() {
+            self.library.set_setting(WALL, effect.name());
+        }
+        if effect == Effect::Wall(Kind::Long) {
+            // That's for who wants to fly along it.
+            self.with_show(cx, Slides::stand_back);
+        }
     }
 
     /// Photos stay longer, or not as long.
@@ -272,24 +314,48 @@ impl Pica {
         show.is_some_and(|show| show.has_screen() && show.is_far())
     }
 
-    /// Steps back from the wall with all photos, or goes on. Other effects make way for it.
+    /// Hangs all photos on a wall to look around on. In a slideshow, it steps back from the
+    /// wall or goes on, and other effects make way for it.
     pub fn show_wall(&mut self, cx: &mut Context<Self>) {
         if !self.is_showing() {
-            // It begins like that.
-            self.choose_effect(Effect::Wall, cx);
-            return self.prepare_to_play(false, cx);
+            return self.prepare_to_play(Goal::Wall, cx);
         }
         if self.is_far() {
-            return self.with_show(cx, |show| show.come_back(false));
+            return self.leave_show(cx);
         }
-        if self.choice().effect != Effect::Wall {
-            self.choose_effect(Effect::Wall, cx);
+        if self.choice().effect.wall().is_none() {
+            self.choose_effect(self.favorite_wall(), cx);
         }
         self.with_show(cx, Slides::stand_back);
     }
 
+    /// The wall that was chosen last.
+    fn favorite_wall(&self) -> Effect {
+        let name = self.library.setting(WALL).unwrap_or_default();
+        let is_it = |effect: &Effect| effect.wall().is_some() && effect.name() == name;
+        Effect::all()
+            .find(is_it)
+            .unwrap_or(Effect::Wall(Kind::Long))
+    }
+
+    /// Goes back from a photo to the wall it hangs on or the other way around, depending on
+    /// where that began. Without a wall, the slideshow is over.
+    pub fn leave_show(&mut self, cx: &mut Context<Self>) {
+        let mut stays = false;
+        self.with_show(cx, |show| stays = show.go_back());
+        if !stays {
+            self.stop_show(false, cx);
+        }
+    }
+
     pub fn step_on_wall(&mut self, way: (i32, i32), cx: &mut Context<Self>) {
         self.with_show(cx, |show| show.step(way));
+    }
+
+    pub fn leap_on_wall(&mut self, way: f64, screens: f64, cx: &mut Context<Self>) {
+        if self.is_far() {
+            self.with_show(cx, |show| show.leap(way, screens));
+        }
     }
 
     pub fn pause_show(&mut self, cx: &mut Context<Self>) {
@@ -301,19 +367,19 @@ impl Pica {
     pub fn play(&mut self, cx: &mut Context<Self>) {
         match self.is_showing() {
             true => self.stop_show(false, cx),
-            false => self.prepare_to_play(false, cx),
+            false => self.prepare_to_play(Goal::Show, cx),
         }
     }
 
     /// Does what comes before a slideshow, or before a video of one.
-    pub fn prepare_to_play(&mut self, movie: bool, cx: &mut Context<Self>) {
+    pub fn prepare_to_play(&mut self, goal: Goal, cx: &mut Context<Self>) {
         self.finish_typing(false, cx);
         if self.editing.crop.is_some() {
             self.finish_cropping(true, cx);
         }
         self.commit(cx);
         if !self.is_overview() {
-            return self.start_show(movie, cx);
+            return self.start_show(goal, cx);
         }
         let card = {
             let stage = self.stage.borrow();
@@ -327,7 +393,7 @@ impl Pica {
             None => self.open_event(card, cx),
         }
         let (_, part, show) = self.library.shown();
-        self.play.awaited = Some((part, show, movie));
+        self.play.awaited = Some((part, show, goal));
     }
 
     /// Plays what's in the tray, and shows that behind it.
@@ -336,13 +402,13 @@ impl Pica {
         self.deselect(cx);
         self.show_tray(None, cx);
         let (_, part, show) = self.library.shown();
-        self.play.awaited = Some((part, show, false));
+        self.play.awaited = Some((part, show, Goal::Show));
         self.play_awaited(cx);
     }
 
     /// Starts once an event or album has been opened for that.
     pub fn play_awaited(&mut self, cx: &mut Context<Self>) {
-        let Some((part, show, movie)) = &self.play.awaited else {
+        let Some((part, show, goal)) = &self.play.awaited else {
             return;
         };
         let (_, wanted, how) = self.library.shown();
@@ -351,30 +417,36 @@ impl Pica {
             self.play.awaited = None;
         } else if (&self.view.part, &self.view.show) == (part, show) && !self.view.photos.is_empty()
         {
-            let movie = *movie;
+            let goal = *goal;
             self.play.awaited = None;
-            self.start_show(movie, cx);
+            self.start_show(goal, cx);
             self.play.returns = self.is_showing();
         }
     }
 
-    /// Plays what's on screen, or asks about a video of that.
-    fn start_show(&mut self, movie: bool, cx: &mut Context<Self>) {
+    /// Plays what's on screen, hangs it on a wall, or asks about a video of it.
+    fn start_show(&mut self, goal: Goal, cx: &mut Context<Self>) {
         let what = match self.is_choice() {
             true => What::Selected,
             false => What::All,
         };
+        self.play.passing = (goal == Goal::Wall).then(|| (self.favorite_wall(), false));
         let (list, at) = self.playlist(what);
         if list.is_empty() {
+            self.play.passing = None;
             return self.say("There's nothing to play here", cx);
         }
-        if movie {
+        if goal == Goal::Movie {
             return self.ask_movie(list, self.choice().shuffled, false, cx);
         }
         let about = self.library.teller();
-        let show = Slides::new(list, at, self.choice(), seed(), about);
+        let mut show = Slides::new(list, at, self.choice(), seed(), about);
+        if goal == Goal::Wall {
+            show = show.looking_around();
+        }
         self.play = Playback {
             what,
+            passing: self.play.passing,
             deep: self.choice().deep,
             selected: match what {
                 What::Selected => show.place().1,
@@ -399,19 +471,21 @@ impl Pica {
     fn playlist(&self, what: What) -> (Vec<u32>, usize) {
         let stage = self.stage.borrow();
         let (view, selection) = (&self.view, &stage.grid.selection);
+        // Who looks around finds everything where it was.
+        let wall = self.play.passing.is_some();
         let (marks, filter) = (self.library.marks(), self.library.filter());
         // Rejected photos aren't for showing around, unless that's the point.
         let rejects = filter.flag == Some(Flag::Reject);
         let plays = |photo: u32| match what {
             What::Selected => selection.contains(photo),
-            What::All => rejects || marks.get(photo).flag() != Flag::Reject,
+            What::All => wall || rejects || marks.get(photo).flag() != Flag::Reject,
             What::Highlights => {
                 let mark = marks.get(photo);
                 mark.flag() == Flag::Pick || mark.flag() != Flag::Reject && mark.stars() > 0
             }
         };
         let story = matches!(view.show, Show::Event(_)) || matches!(view.part, Part::Album(_));
-        let story = story || what == What::Selected;
+        let story = story || what == What::Selected || wall;
         let runs: Vec<_> = match story {
             true => std::iter::once(0..view.photos.len() as u32).collect(),
             false => view.events.iter().map(|e| view.positions(e)).collect(),
@@ -419,7 +493,8 @@ impl Pica {
         let only = selection.cursor().filter(|_| selection.count() == 1);
         let open = stage.viewer.as_ref().filter(|_| stage.is_open());
         let start = open.map(|viewer| viewer.photo).or(only);
-        let start = start.or_else(|| {
+        let first = view.photos.get(stage.first() as usize).copied();
+        let start = start.or(first.filter(|_| wall)).or_else(|| {
             let event = view.event_at(stage.first()).filter(|_| !story)?;
             let run = view.positions(event);
             let first = match view.oldest_first {
@@ -431,7 +506,7 @@ impl Pica {
         let (mut list, mut at) = (Vec::new(), None);
         for run in runs {
             let mut photos = view.photos[run.start as usize..run.end as usize].to_vec();
-            if !view.oldest_first {
+            if !view.oldest_first && !wall {
                 photos.reverse();
             }
             for photo in photos {
@@ -663,10 +738,11 @@ impl Pica {
 
     /// What's above the photos of a slideshow.
     pub fn show_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let there = {
+        let (there, along) = {
             let stage = self.stage.borrow();
             let show = stage.show.as_ref();
-            show.map_or(0.0, |show| show.controls.value())
+            let there = show.map_or(0.0, |show| show.controls.value());
+            (there, show.and_then(Slides::along))
         };
         div()
             .absolute()
@@ -675,6 +751,14 @@ impl Pica {
             .on_mouse_move(
                 cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
                     let at = event.position;
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        // It may have been let go of somewhere else.
+                        this.play.flies = false;
+                        this.with_show(cx, Slides::lose);
+                    }
+                    if this.play.flies {
+                        return this.fly_to(at.x, window, cx);
+                    }
                     if this.play.pointer.replace(at) != Some(at) {
                         let all = window.viewport_size();
                         let at = (at.x / all.width, at.y / all.height);
@@ -689,14 +773,23 @@ impl Pica {
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
                     this.focus.focus(window, cx);
-                    this.with_show(cx, Slides::click);
+                    this.with_show(cx, Slides::press);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.play.flies = false;
+                    this.with_show(cx, Slides::let_go);
                 }),
             )
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
-                let down = f32::from(event.delta.pixel_delta(px(24.0)).y);
-                let by = -down / f32::from(window.viewport_size().height);
+                let by = event.delta.pixel_delta(px(24.0));
+                let wide = f32::from(window.viewport_size().width);
+                let by = [by.x, by.y].map(|by| f64::from(-f32::from(by) / wide));
                 this.with_show(cx, |show| show.scroll(by.into()));
             }))
+            .children(along.map(|along| self.flight(along, cx)))
             .children(self.saying().map(|words| {
                 let above_controls = div().absolute().left_0().right_0().bottom(px(110.0));
                 above_controls.child(words)
@@ -714,6 +807,48 @@ impl Pica {
                         .child(self.slide_controls(cx)),
                 )
             })
+    }
+
+    /// Where the user is along a wall that's wider than the screen, with a handle that gets
+    /// them anywhere on it.
+    fn flight(&self, (at, seen): (f64, f64), cx: &mut Context<Self>) -> impl IntoElement {
+        let wide = (TRACK * seen as f32).max(28.0);
+        let handle = div()
+            .absolute()
+            .left(px((TRACK - wide) * at as f32))
+            .w(px(wide))
+            .h(px(4.0))
+            .rounded(px(2.0))
+            .bg(rgb(if self.play.flies { 0xffffff } else { SECONDARY }));
+        let track = div()
+            .id("flight")
+            .w(px(TRACK))
+            .py(px(8.0))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.play.flies = true;
+                    this.fly_to(event.position.x, window, cx);
+                }),
+            )
+            .child(
+                div()
+                    .relative()
+                    .h(px(4.0))
+                    .rounded(px(2.0))
+                    .bg(rgb(BORDER))
+                    .child(handle),
+            );
+        let bottom = div().absolute().left_0().right_0().bottom(px(4.0));
+        bottom.flex().justify_center().child(track)
+    }
+
+    /// Flies along the wall to where the mouse has the handle.
+    fn fly_to(&mut self, x: Pixels, window: &Window, cx: &mut Context<Self>) {
+        let all = f32::from(window.viewport_size().width);
+        let to = (f32::from(x) - (all - TRACK) / 2.0) / TRACK;
+        self.with_show(cx, |show| show.fly(to.into()));
     }
 
     fn depth_button(&self) -> Stateful<Div> {

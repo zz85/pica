@@ -1,16 +1,17 @@
 //! All photos of a slideshow on one wall, and a camera that goes over it from one photo
 //! to the next. It can also stand back and see many of them at once.
 //!
-//! Rows go to the right and to the left in turns, so that the next photo is always beside
-//! the one that's up.
+//! On a high wall, rows go to the right and to the left in turns, so that the next photo is
+//! always beside the one that's up. A long one has three rows, and somebody flies along it.
 
-use crate::space::EYE;
+use crate::space::{EYE, SHINE};
 use pica_edit::{Place, Tilt};
-use pica_grid::{Area, rows::Rows};
+use pica_grid::{
+    Area,
+    rows::{NARROWEST, Rows, WIDEST},
+};
 use std::{f64::consts::PI, sync::Arc};
 
-/// The most photos on a wall. That's what somebody sees in half a day.
-pub const MOST: usize = 10_000;
 /// How high rows should be. Everything on the wall is measured like this.
 const ROW: f64 = 300.0;
 /// How many of them are seen from afar.
@@ -34,30 +35,160 @@ const FOLLOWS: f64 = 7.0;
 /// From further away than this many times what's seen from afar, nobody could follow.
 const TOO_FAR: f64 = 2.5;
 
+/// How many rows a long wall has, and the space between photos there.
+const LANES: usize = 3;
+const GAP: f64 = 9.0;
+/// How much of the screen's height it is from afar, and how far above the middle. Below it,
+/// there's the floor.
+const TALL: f64 = 0.72;
+const ABOVE: f64 = 0.04;
+/// The light on its photos from afar.
+const BRIGHT: f64 = 0.86;
+/// How far it swings around at most while somebody flies along it, in radians, and how far
+/// with the mouse.
+const SWINGS: f64 = 0.66;
+const SWAYS: (f64, f64) = (0.16, 0.1);
+/// How much that is for a screen each second, and how much further away it is then.
+const FAST: f64 = 0.55;
+const AWAY: f64 = 0.14;
+/// How quickly a flight follows the user, and the wall the flight, each second.
+const FLIES: f64 = 11.0;
+const ARRIVES: f64 = 3.5;
+/// How far it comes from when it arrives, and how far somebody flies at most, in screens.
+/// From further away it begins nearer, as all of that would only be a blur.
+const COMES: f64 = 1.1;
+const LEAPS: f64 = 6.0;
+const TURNS_TO: f64 = 7.0;
+/// For how long it goes on by itself once somebody lets go, in seconds.
+const ROLLS: f64 = 0.35;
+
+/// How photos hang on a wall.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// In rows that are as wide as what's seen from afar. With more photos, it's higher.
+    High,
+    /// In three rows, which are longer with more photos. It stands on a shiny floor.
+    Long,
+}
+
+impl Kind {
+    /// The most photos on a wall. On a high one, that's what somebody sees in half a day.
+    /// Along a long one, they can get anywhere, and hanging these takes a few milliseconds.
+    pub fn most(self) -> usize {
+        match self {
+            Self::High => 10_000,
+            Self::Long => 100_000,
+        }
+    }
+}
+
 /// Where photos are.
 #[derive(Debug)]
 pub struct Plan {
     /// Where the first of them is in the list.
     first: usize,
     count: usize,
-    rows: Rows,
+    photos: Photos,
+    width: f64,
+    height: f64,
     /// How wide the screen is for its height.
     screen: f64,
 }
 
+#[derive(Debug)]
+enum Photos {
+    High(Rows),
+    Long(Lanes),
+}
+
+/// Rows that are as high as each other, and go on for as long as there are photos.
+#[derive(Debug)]
+struct Lanes {
+    areas: Vec<Area>,
+    /// What's in each of them, from left to right.
+    lanes: Vec<Vec<u32>>,
+}
+
+impl Lanes {
+    fn new(shapes: &[f32]) -> Self {
+        // Few photos would be a column.
+        let count = match shapes.len() {
+            0..3 => 1,
+            3..6 => 2,
+            _ => LANES,
+        };
+        let (mut lanes, mut ends) = (vec![Vec::new(); count], vec![0.0f64; count]);
+        let place = |(at, shape): (usize, &f32)| {
+            // Each goes where the wall is shortest. So the next one is always near.
+            let lane = (0..count).min_by(|a, b| ends[*a].total_cmp(&ends[*b]));
+            let lane = lane.unwrap_or(0);
+            let area = Area {
+                x: ends[lane],
+                y: lane as f64 * (ROW + GAP),
+                width: ROW * shape.clamp(NARROWEST, WIDEST) as f64,
+                height: ROW,
+            };
+            ends[lane] += area.width + GAP;
+            lanes[lane].push(at as u32);
+            area
+        };
+        let areas = shapes.iter().enumerate().map(place).collect();
+        Self { areas, lanes }
+    }
+
+    fn lane_of(&self, at: usize) -> usize {
+        (self.areas[at].y / (ROW + GAP)).round() as usize
+    }
+
+    /// Where the last photo of a lane is that begins left of a place.
+    fn before(&self, lane: usize, x: f64) -> usize {
+        let after = self.lanes[lane].partition_point(|at| self.areas[*at as usize].x <= x);
+        after.saturating_sub(1)
+    }
+
+    /// The photo at a place, or the one that's nearest to it in that lane.
+    fn nearest(&self, lane: usize, x: f64) -> usize {
+        self.lanes[lane][self.before(lane, x)] as usize
+    }
+}
+
 impl Plan {
     /// `shapes` says how wide each photo is for its height, or 0 if nobody knows.
-    pub fn new(first: usize, shapes: impl Iterator<Item = f32>, screen: f64) -> Self {
+    pub fn new(kind: Kind, first: usize, shapes: impl Iterator<Item = f32>, screen: f64) -> Self {
         let known = |shape: f32| if shape > 0.0 { shape } else { USUAL };
         let shapes: Arc<[f32]> = shapes.map(known).collect();
-        let sum: f64 = shapes.iter().map(|shape| *shape as f64).sum();
-        // Few photos look like a screen together. Many are as wide as what can be seen.
-        let width = ROW * (sum * screen).sqrt().min(FAR * screen);
+        let count = shapes.len();
+        let (photos, width, height) = match kind {
+            Kind::High => {
+                let sum: f64 = shapes.iter().map(|shape| *shape as f64).sum();
+                // Few photos look like a screen together. Many are as wide as what can be seen.
+                let width = ROW * (sum * screen).sqrt().min(FAR * screen);
+                let rows = Rows::new(shapes, Arc::new([0]), width, ROW, 0.0);
+                let (width, height) = (rows.width, rows.height);
+                (Photos::High(rows), width, height)
+            }
+            Kind::Long => {
+                let lanes = Lanes::new(&shapes);
+                let ends = lanes.areas.iter().map(|area| area.x + area.width);
+                let (width, high) = (ends.fold(0.0, f64::max), lanes.lanes.len() as f64);
+                let height = high * (ROW + GAP) - GAP;
+                (Photos::Long(lanes), width, height)
+            }
+        };
         Self {
             first,
-            count: shapes.len(),
-            rows: Rows::new(shapes, Arc::new([0]), width, ROW, 0.0),
+            count,
+            photos,
+            width,
+            height,
             screen,
+        }
+    }
+
+    pub fn kind(&self) -> Kind {
+        match self.photos {
+            Photos::High(_) => Kind::High,
+            Photos::Long(_) => Kind::Long,
         }
     }
 
@@ -67,71 +198,143 @@ impl Plan {
 
     /// Where a photo is.
     fn area(&self, at: usize) -> Area {
-        let at = at.saturating_sub(self.first) as u32;
-        let slot = self.rows.slot_of(at);
-        self.turned(slot, self.rows.row_of(at))
-    }
-
-    /// Every other row goes to the left. Slots have a gap at their right and bottom.
-    fn turned(&self, slot: Area, row: usize) -> Area {
-        let gap = self.rows.gap();
-        let x = match row.is_multiple_of(2) {
-            true => slot.x,
-            false => self.rows.width - slot.x - slot.width,
-        };
-        Area {
-            x,
-            y: slot.y,
-            width: slot.width - gap,
-            height: slot.height - gap,
+        let at = at.saturating_sub(self.first);
+        match &self.photos {
+            Photos::High(rows) => {
+                let slot = rows.slot_of(at as u32);
+                turned(rows, slot, rows.row_of(at as u32))
+            }
+            Photos::Long(lanes) => lanes.areas.get(at).copied().unwrap_or_default(),
         }
     }
 
     /// The photo at a place.
     fn at(&self, (x, y): (f64, f64)) -> Option<usize> {
-        if self.count == 0 || y < 0.0 || y >= self.rows.height {
+        if self.count == 0 || y < 0.0 || y >= self.height {
             return None;
         }
-        let row = self.rows.row_at(y);
-        let own = match row.is_multiple_of(2) {
-            true => x,
-            false => self.rows.width - x,
+        let (at, gap) = match &self.photos {
+            Photos::High(rows) => {
+                let own = match rows.row_at(y).is_multiple_of(2) {
+                    true => x,
+                    false => rows.width - x,
+                };
+                (rows.nearest(own, y) as usize, rows.gap())
+            }
+            Photos::Long(lanes) => {
+                let lane = (y / (ROW + GAP)) as usize;
+                (lanes.nearest(lane.min(lanes.lanes.len() - 1), x), GAP)
+            }
         };
-        let at = self.first + self.rows.nearest(own, y) as usize;
         // Nobody aims at the gaps.
-        let (area, gap) = (self.area(at), self.rows.gap());
-        (x >= area.x - gap && x < area.x + area.width + gap).then_some(at)
+        let area = self.area(self.first + at);
+        let is = x >= area.x - gap && x < area.x + area.width + gap;
+        is.then_some(self.first + at)
     }
 
     /// The one to the right or left of a photo, or above or below it.
     fn beside(&self, at: usize, (right, down): (i32, i32)) -> usize {
-        let row = self.rows.row_of((at - self.first) as u32);
         let here = self.area(at);
+        let rows = match &self.photos {
+            Photos::High(rows) => rows,
+            Photos::Long(lanes) => {
+                let lane = lanes.lane_of(at - self.first);
+                let next = match lane.checked_add_signed(down as isize) {
+                    Some(next) if down != 0 && next < lanes.lanes.len() => {
+                        lanes.nearest(next, here.middle().0)
+                    }
+                    Some(_) if down == 0 => {
+                        let place = lanes.before(lane, here.middle().0);
+                        let next = place.saturating_add_signed(right as isize);
+                        lanes.lanes[lane][next.min(lanes.lanes[lane].len() - 1)] as usize
+                    }
+                    _ => at - self.first,
+                };
+                return self.first + next;
+            }
+        };
+        let row = rows.row_of((at - self.first) as u32);
         if down != 0 {
             let y = match down > 0 {
-                true => here.y + here.height + self.rows.gap() + 1.0,
+                true => here.y + here.height + rows.gap() + 1.0,
                 false => here.y - 1.0,
             };
             // The last row may not be full.
             let next = (0..40).find_map(|step| {
-                let x = here.middle().0 - step as f64 / 40.0 * self.rows.width;
-                let other = here.middle().0 + step as f64 / 40.0 * self.rows.width;
+                let x = here.middle().0 - step as f64 / 40.0 * self.width;
+                let other = here.middle().0 + step as f64 / 40.0 * self.width;
                 self.at((x, y)).or_else(|| self.at((other, y)))
             });
             return next.unwrap_or(at);
         }
         let on = (right > 0) == row.is_multiple_of(2);
         let next = at.wrapping_add_signed(if on { 1 } else { -1 });
-        let same = self.has(next) && self.rows.row_of((next - self.first) as u32) == row;
+        let same = self.has(next) && rows.row_of((next - self.first) as u32) == row;
         if same { next } else { at }
     }
 
     /// How much of the wall is seen from afar, from left to right.
     fn far(&self) -> f64 {
-        let (width, height) = (self.rows.width, self.rows.height);
+        if self.kind() == Kind::Long {
+            return self.height / TALL * self.screen;
+        }
+        let (width, height) = (self.width, self.height);
         // There's room for one that stands out at the edge.
         let all = width.max(height * self.screen) * 1.14;
         if all < 1.6 * width { all } else { width * 1.08 }.max(ROW)
+    }
+
+    /// Where the middle of the screen can be from afar: how far down on a high wall, and how
+    /// far to the right on a long one. There shouldn't be much of nothing at either end.
+    fn span(&self) -> (f64, f64) {
+        let (room, all) = match self.kind() {
+            Kind::High => (0.92 * self.far() / self.screen, self.height),
+            Kind::Long => (0.86 * self.far(), self.width),
+        };
+        match room >= all {
+            true => (all / 2.0, all / 2.0),
+            false => (room / 2.0, all - room / 2.0),
+        }
+    }
+
+    /// Photos that are at least partly there, and maybe some beside them.
+    fn between(&self, (left, top): (f64, f64), (right, bottom): (f64, f64)) -> Vec<usize> {
+        let is_there = |at: &usize| {
+            let area = self.area(*at);
+            area.x < right && area.x + area.width > left
+        };
+        match &self.photos {
+            Photos::High(rows) => {
+                let all = rows.between(top, bottom);
+                let all = all.map(|at| self.first + at as usize);
+                all.filter(is_there).collect()
+            }
+            Photos::Long(lanes) => {
+                let of = |(lane, all): (usize, &Vec<u32>)| {
+                    let from = lanes.before(lane, left).min(all.len());
+                    let all = all[from..].iter().map(|at| self.first + *at as usize);
+                    all.take_while(|at| self.area(*at).x < right)
+                        .filter(is_there)
+                        .collect::<Vec<_>>()
+                };
+                lanes.lanes.iter().enumerate().flat_map(of).collect()
+            }
+        }
+    }
+}
+
+/// Every other row goes to the left. Slots have a gap at their right and bottom.
+fn turned(rows: &Rows, slot: Area, row: usize) -> Area {
+    let gap = rows.gap();
+    let x = match row.is_multiple_of(2) {
+        true => slot.x,
+        false => rows.width - slot.x - slot.width,
+    };
+    Area {
+        x,
+        y: slot.y,
+        width: slot.width - gap,
+        height: slot.height - gap,
     }
 }
 
@@ -266,9 +469,15 @@ pub struct Wall {
     /// Where the camera is, and where else it's going. It turns to a new one before it has
     /// been at the last, without a jerk.
     stops: Vec<Stop>,
-    /// What's in the middle from afar, and what's to be.
+    /// What's in the middle from afar, and what's to be: how far down that is on a high wall,
+    /// and how far to the right on a long one.
     high: f64,
     aim: f64,
+    /// How fast somebody flies along it, and how far it has swung around for that.
+    speed: f64,
+    swing: f64,
+    /// How quickly it follows the user.
+    flies: f64,
     /// Where the eye is for the mouse, each from -1 to 1, and where it's to be.
     eye: (f64, f64),
     mouse: (f64, f64),
@@ -291,6 +500,9 @@ impl Wall {
             }],
             high: 0.0,
             aim: 0.0,
+            speed: 0.0,
+            swing: 0.0,
+            flies: FLIES,
             eye: (0.0, 0.0),
             mouse: (0.0, 0.0),
         };
@@ -316,7 +528,8 @@ impl Wall {
     pub fn reaches(&self, at: usize) -> bool {
         let (camera, to) = (self.camera(), self.plan.area(at).middle());
         let far = TOO_FAR * self.plan.far();
-        self.plan.has(at) && (to.1 - camera.y).abs() * self.plan.screen < far
+        let (right, down) = (to.0 - camera.x, to.1 - camera.y);
+        self.plan.has(at) && right.abs().max(down.abs() * self.plan.screen) < far
     }
 
     /// Goes to a photo that can be up for so many seconds.
@@ -328,7 +541,7 @@ impl Wall {
     pub fn stand_back(&mut self, at: usize, takes: f64) {
         self.show(at);
         if self.stops.iter().all(|stop| stop.to.is_some()) {
-            self.high = self.aim;
+            (self.high, self.speed, self.swing) = (self.aim, 0.0, 0.0);
         }
         self.stops.push(Stop {
             to: None,
@@ -367,26 +580,77 @@ impl Wall {
 
     /// Has a photo in view from afar.
     pub fn show(&mut self, at: usize) {
-        let area = self.plan.area(at);
-        let room = self.plan.far() / self.plan.screen;
+        let (area, room) = (self.plan.area(at), self.plan.far());
         // Not right at the edge.
-        let (first, last) = (area.y + area.height - 0.4 * room, area.y + 0.4 * room);
+        let (first, last) = match self.plan.kind() {
+            Kind::High => {
+                let room = 0.4 * room / self.plan.screen;
+                (area.y + area.height - room, area.y + room)
+            }
+            Kind::Long => (area.x + area.width - 0.36 * room, area.x + 0.36 * room),
+        };
         self.aim = self.aim.clamp(first.min(last), last.max(first));
         self.aim = self.within(self.aim);
     }
 
-    /// Without much of nothing above and below the wall.
-    fn within(&self, high: f64) -> f64 {
-        let (room, all) = (self.plan.far() / self.plan.screen, self.plan.rows.height);
-        match room >= all {
-            true => all / 2.0,
-            false => high.clamp(0.46 * room, all - 0.46 * room),
+    /// Without much of nothing at the ends of the wall.
+    fn within(&self, aim: f64) -> f64 {
+        let (first, last) = self.plan.span();
+        aim.clamp(first, last)
+    }
+
+    /// Somebody comes along a long wall, and isn't there from one moment to the next.
+    pub fn arrive(&mut self) {
+        if self.plan.kind() == Kind::Long {
+            self.flies = ARRIVES;
+            self.high = self.aim + COMES * self.plan.far();
+            self.speed = self.flies * (self.aim - self.high);
+            self.swing = self.swung();
         }
     }
 
-    /// Goes up or down from afar, by this part of the screen's width.
+    /// What's in the middle of the screen, or will be.
+    pub fn middle(&self) -> Option<usize> {
+        let (across, down) = (self.plan.width / 2.0, self.plan.height / 2.0);
+        self.plan.at(match self.plan.kind() {
+            Kind::High => (across, self.aim),
+            Kind::Long => (self.aim, down),
+        })
+    }
+
+    /// The first photo on it, and the last.
+    pub fn ends(&self) -> (usize, usize) {
+        let first = self.plan.first;
+        (first, first + self.plan.count.saturating_sub(1))
+    }
+
+    /// Goes up or down from afar, or along a long wall, by this part of the screen's width.
     pub fn scroll(&mut self, by: f64) {
+        self.flies = FLIES;
         self.aim = self.within(self.aim + by * self.plan.far());
+    }
+
+    /// Somebody let go of it, so it goes on for a moment.
+    pub fn roll(&mut self) {
+        self.scroll(self.speed / self.plan.far() * ROLLS);
+    }
+
+    /// Where it is along a long wall, from 0 to 1, and how much of that is seen. None if
+    /// that's all of it.
+    pub fn along(&self) -> Option<(f64, f64)> {
+        let (first, last) = self.plan.span();
+        let is = self.plan.kind() == Kind::Long && last > first;
+        is.then(|| {
+            let seen = self.plan.far() / (self.plan.width + 0.14 * self.plan.far());
+            (((self.high - first) / (last - first)).clamp(0.0, 1.0), seen)
+        })
+    }
+
+    /// Flies there, with both ends as above.
+    pub fn fly(&mut self, to: f64) {
+        let (first, last) = self.plan.span();
+        self.flies = FLIES;
+        self.aim = first + (last - first) * to.clamp(0.0, 1.0);
     }
 
     /// The mouse is there, with both from -1 to 1.
@@ -411,27 +675,44 @@ impl Wall {
             }
             *from != to
         };
-        let moves = [
-            follow(&mut self.eye.0, self.mouse.0, 1e-3),
-            follow(&mut self.eye.1, self.mouse.1, 1e-3),
-            follow(&mut self.high, self.aim, 0.1),
-        ];
+        let looks = follow(&mut self.eye.0, self.mouse.0, 1e-3);
+        let nods = follow(&mut self.eye.1, self.mouse.1, 1e-3);
+        let goes = match self.plan.kind() {
+            Kind::High => follow(&mut self.high, self.aim, 0.1),
+            Kind::Long => self.fly_on(seconds),
+        };
+        let moves = [looks, nods, goes];
         let far = self.stops.iter().any(|stop| stop.to.is_none());
         self.stops.len() > 1 || far && moves.contains(&true)
+    }
+
+    /// Flies along a long wall, which swings around with that. Nothing of it is a jerk.
+    fn fly_on(&mut self, seconds: f64) -> bool {
+        let most = LEAPS * self.plan.far();
+        let left = (self.high - self.aim).clamp(-most, most);
+        let rest = (-seconds * self.flies).exp();
+        let more = (self.speed + self.flies * left) * seconds;
+        self.speed = (self.speed - self.flies * more) * rest;
+        self.high = self.aim + (left + more) * rest;
+        self.swing += (self.swung() - self.swing) * (1.0 - (-seconds * TURNS_TO).exp());
+        let still = (self.high - self.aim).abs() < 0.1 && self.speed.abs() < 1.0;
+        if still && self.swing.abs() < 5e-4 {
+            (self.high, self.speed, self.swing) = (self.aim, 0.0, 0.0);
+            self.flies = FLIES;
+            return false;
+        }
+        true
+    }
+
+    /// How far it swings around at this speed.
+    fn swung(&self) -> f64 {
+        SWINGS * (self.speed / self.plan.far() * FAST).tanh()
     }
 
     /// Where the camera is once it's there.
     fn rest(&self, stop: &Stop) -> Camera {
         let Some(at) = stop.to else {
-            return Camera {
-                x: self.plan.rows.width / 2.0,
-                y: self.high,
-                wide: self.plan.far(),
-                // It goes to where the mouse is, so that side is nearer.
-                turn: -self.eye.0 * AROUND.0,
-                nod: -self.eye.1 * AROUND.1,
-                open: 1.0,
-            };
+            return self.afar(self.high);
         };
         let area = self.plan.area(at);
         let (x, y) = area.middle();
@@ -444,6 +725,37 @@ impl Wall {
             turn: side * TURNS * left,
             nod: 0.0,
             open: 0.0,
+        }
+    }
+
+    /// From where many of them are seen.
+    fn afar(&self, high: f64) -> Camera {
+        let (plan, far) = (&self.plan, self.plan.far());
+        // It goes to where the mouse is, so that side is nearer.
+        let lean = |(x, y): (f64, f64)| (-self.eye.0 * x, -self.eye.1 * y);
+        match plan.kind() {
+            Kind::High => {
+                let (turn, nod) = lean(AROUND);
+                Camera {
+                    x: plan.width / 2.0,
+                    y: high,
+                    wide: far,
+                    turn,
+                    nod,
+                    open: 1.0,
+                }
+            }
+            Kind::Long => {
+                let (turn, nod) = lean(SWAYS);
+                Camera {
+                    x: high,
+                    y: plan.height / 2.0 + ABOVE * far / plan.screen,
+                    wide: far * (1.0 + AWAY * self.swing.abs() / SWINGS),
+                    turn: self.swing + turn,
+                    nod,
+                    open: 1.0,
+                }
+            }
         }
     }
 
@@ -480,6 +792,9 @@ impl Wall {
         let camera = self.camera();
         let mut views = vec![camera];
         let last = self.stops[self.stops.len() - 1];
+        if last.to.is_none() && self.high != self.aim {
+            views.push(self.afar(self.aim));
+        }
         if self.stops.len() > 1 {
             let mut later = self.stops.clone();
             for part in [0.3, 0.5, 0.7, 1.0] {
@@ -531,13 +846,7 @@ impl Wall {
             (left, right) = (left.min(x), right.max(x));
             (top, bottom) = (top.min(y), bottom.max(y));
         }
-        let rows = self.plan.rows.between(top, bottom);
-        let all = rows.map(|at| self.plan.first + at as usize);
-        all.filter(|at| {
-            let area = self.plan.area(*at);
-            area.x < right && area.x + area.width > left
-        })
-        .collect()
+        self.plan.between((left, top), (right, bottom))
     }
 
     /// The photo at a place on the screen. Both are parts of its width, from its middle.
@@ -583,7 +892,13 @@ impl Wall {
         {
             return None;
         }
-        let around = DIM + (LIT - DIM) * camera.open;
+        let (lit, shine) = match self.plan.kind() {
+            Kind::High => (LIT, 0.0),
+            // Only what's right above the floor is seen in it.
+            Kind::Long if area.y + area.height > self.plan.height - 1.0 => (BRIGHT, SHINE),
+            Kind::Long => (BRIGHT, 0.0),
+        };
+        let around = DIM + (lit - DIM) * camera.open;
         let own = self.part(at).max(raised);
         let [right, down, back] = camera.to((x, y));
         // What's further away gets less.
@@ -606,7 +921,7 @@ impl Wall {
             back: (back * wide) as f32,
             eye: [middle.0, middle.1, EYE * wide].map(|v| v as f32),
             light: light as f32,
-            mirror: 0.0,
+            mirror: (shine * camera.open) as f32,
         };
         Some(Place {
             tilt: Some(tilt),
@@ -628,9 +943,13 @@ mod tests {
 
     /// Photos of several shapes, and some that nobody knows the shape of.
     fn plan(count: usize) -> Arc<Plan> {
+        hung(Kind::High, count)
+    }
+
+    fn hung(kind: Kind, count: usize) -> Arc<Plan> {
         let shapes = [1.5, 0.667, 1.333, 0.0, 1.778, 0.75, 1.0, 3.2];
         let shapes = (0..count).map(|at| shapes[at * 7 % 8]);
-        Arc::new(Plan::new(0, shapes, 1.6))
+        Arc::new(Plan::new(kind, 0, shapes, 1.6))
     }
 
     fn apart(a: Camera, b: Camera) -> f64 {
@@ -658,12 +977,12 @@ mod tests {
                 }
             }
             // Few of them have about the shape of a screen, and many are as wide as it.
-            let wide = plan.rows.width / plan.rows.height;
+            let wide = plan.width / plan.height;
             assert!(
                 count == 500 || (0.8..3.2).contains(&wide),
                 "{count}: {wide}"
             );
-            assert!(plan.rows.width <= plan.far());
+            assert!(plan.width <= plan.far());
         }
         assert_eq!(plan(0).at((10.0, 10.0)), None);
     }
@@ -686,11 +1005,14 @@ mod tests {
                     });
                 }
                 // It only stays at the edge.
-                let on = plan.rows.row_of(at as u32).is_multiple_of(2) == (way.0 > 0);
+                let Photos::High(rows) = &plan.photos else {
+                    panic!("{plan:?}");
+                };
+                let on = rows.row_of(at as u32).is_multiple_of(2) == (way.0 > 0);
                 let edge = match way {
-                    (1, _) => here.x + here.width > plan.rows.width - 20.0 || at == 59 && on,
+                    (1, _) => here.x + here.width > plan.width - 20.0 || at == 59 && on,
                     (-1, _) => here.x < 1.0 || at == 59 && on,
-                    (_, 1) => here.y + here.height > plan.rows.height - 20.0,
+                    (_, 1) => here.y + here.height > plan.height - 20.0,
                     _ => here.y < 1.0,
                 };
                 assert_eq!(to == at, edge, "{at} {way:?}");
@@ -768,9 +1090,10 @@ mod tests {
 
     #[test]
     fn the_camera_never_jumps() {
-        let plan = plan(200);
         // Whenever somebody changes their mind, and to whatever.
-        for (seed, pause) in [(1, 0.9), (2, 0.3), (3, 0.07), (4, 0.02)] {
+        let minds = [(1, 0.9), (2, 0.3), (3, 0.07), (4, 0.02)];
+        let plans = [Kind::High, Kind::Long].map(|kind| hung(kind, 200));
+        for (plan, (seed, pause)) in plans.iter().flat_map(|p| minds.map(|mind| (p, mind))) {
             let mut wall = Wall::new(plan.clone(), 3, Some(6.0));
             let (mut last, mut speed, mut at) = (wall.camera(), 0.0, 3);
             for step in 0..600 {
@@ -864,7 +1187,7 @@ mod tests {
         // Also if one of them stands out.
         for (count, at) in (1..40).flat_map(|count| (0..count).map(move |at| (count, at))) {
             let wall = Wall::new(self::plan(count), at, None);
-            if wall.plan.rows.height * 1.6 < wall.plan.far() {
+            if wall.plan.height * 1.6 < wall.plan.far() {
                 let place = wall.place(at, 1.0, 1.0, SCREEN, (1440, 900), 1.0).unwrap();
                 assert!(
                     place.y > 0.0 && place.y + place.height < 900.0,
@@ -872,5 +1195,158 @@ mod tests {
                 );
             }
         }
+    }
+    fn settle(wall: &mut Wall) {
+        for _ in 0..1000 {
+            if !wall.tick(0.02, 0.02) {
+                return;
+            }
+        }
+        panic!("it never rests");
+    }
+
+    #[test]
+    fn a_long_wall_has_three_rows_and_every_photo_once() {
+        for count in [1, 2, 4, 9, 300] {
+            let plan = hung(Kind::Long, count);
+            let all: Vec<Area> = (0..count).map(|at| plan.area(at)).collect();
+            for (at, area) in all.iter().enumerate() {
+                assert_eq!(plan.at(area.middle()), Some(at));
+                let over = |other: &&Area| area.within(**other).width * area.within(**other).height;
+                let sum: f64 = all.iter().map(|other| over(&other)).sum();
+                assert!(
+                    (sum - area.width * area.height).abs() < 1e-6,
+                    "{at} of {count}"
+                );
+                // The next one is near, whatever they look like.
+                if let Some(next) = all.get(at + 1) {
+                    assert!((next.x - area.x).abs() < 3.5 * ROW, "{at} of {count}");
+                }
+            }
+            // All rows are about as long as each other.
+            let Photos::Long(lanes) = &plan.photos else {
+                panic!("{plan:?}");
+            };
+            let last = |lane: &Vec<u32>| all[*lane.last().unwrap() as usize];
+            let ends = lanes
+                .lanes
+                .iter()
+                .map(|lane| last(lane).x + last(lane).width);
+            assert!(ends.clone().all(|end| end > plan.width - 3.5 * ROW));
+            assert_eq!(
+                ends.count(),
+                count.div_ceil(3).clamp(1, 3).min(count),
+                "{count}"
+            );
+        }
+        assert_eq!(hung(Kind::Long, 0).at((10.0, 10.0)), None);
+        // With the keys, each way and back again. Only the ends stay where they are.
+        let plan = hung(Kind::Long, 60);
+        for at in 0..60 {
+            let here = plan.area(at).middle();
+            for way in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let to = plan.beside(at, way);
+                let there = plan.area(to).middle();
+                let (right, down) = (there.0 - here.0, there.1 - here.1);
+                let edge = match way {
+                    (1, _) => here.0 > plan.width - 5.0 * ROW,
+                    (-1, _) => plan.area(at).x == 0.0,
+                    (_, 1) => here.1 > 2.0 * ROW,
+                    _ => here.1 < ROW,
+                };
+                let is = match way.0 {
+                    0 => down.signum() as i32 == way.1 && right.abs() < 3.5 * ROW,
+                    _ => right.signum() as i32 == way.0 && down == 0.0,
+                };
+                assert!(if to == at { edge } else { is }, "{at} {way:?}: {to}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_wall_swings_around_while_somebody_flies_along_it() {
+        let plan = hung(Kind::Long, 400);
+        let mut wall = Wall::new(plan.clone(), 200, None);
+        settle(&mut wall);
+        let front = wall.camera();
+        assert_eq!((front.turn, front.nod), (0.0, 0.0));
+        // All of its height is there, and some of the floor.
+        let high = |wall: &Wall, y: f64| {
+            let camera = wall.camera();
+            camera.onto((camera.x, y)).unwrap().1 * 1.6
+        };
+        let (top, floor) = (high(&wall, 0.0), high(&wall, plan.height));
+        assert!((-0.5..-0.35).contains(&top) && (0.2..0.4).contains(&floor));
+        for way in [1.0, -1.0] {
+            let from = wall.camera();
+            let (mut last, mut most) = (from, 0.0f64);
+            for part in 0..60 {
+                // Some fingers that swipe over a trackpad.
+                if part < 20 {
+                    wall.scroll(way * 0.15);
+                }
+                wall.tick(1.0 / 60.0, 0.0);
+                let camera = wall.camera();
+                assert!((camera.turn - last.turn).abs() < 0.08);
+                assert!((camera.x - last.x) * way >= -1.0);
+                most = most.max(camera.turn * way);
+                // What's seen has been asked for.
+                let near = wall.near(None);
+                let place = |at| wall.place(at, 1.5, 0.0, SCREEN, (1440, 900), 1.0);
+                assert!((0..400).all(|at| place(at).is_none() || near.contains(&at)));
+                assert!(near.len() < 120, "{}", near.len());
+                last = camera;
+            }
+            // The side that it goes to is further away.
+            assert!((0.4..0.8).contains(&most), "{most}");
+            settle(&mut wall);
+            let there = wall.camera();
+            assert!(there.turn == 0.0 && (there.x - from.x - way * 3.0 * plan.far()).abs() < 1.0);
+        }
+        // It goes on for a moment if somebody lets go of it, and has two ends.
+        let from = wall.camera().x;
+        wall.speed = plan.far();
+        wall.roll();
+        settle(&mut wall);
+        assert!(wall.camera().x > from + 0.2 * plan.far());
+        for (to, at) in [(0.0, 0), (1.0, 399)] {
+            wall.fly(to);
+            settle(&mut wall);
+            assert_eq!(wall.along().unwrap().0, to);
+            wall.scroll(if to == 0.0 { -5.0 } else { 5.0 });
+            settle(&mut wall);
+            assert_eq!(wall.along().unwrap().0, to);
+            let place = wall.place(at, 1.5, 0.0, SCREEN, (1440, 900), 1.0);
+            assert!(place.is_some());
+        }
+        // A short one is all there, and doesn't go anywhere.
+        let mut few = Wall::new(hung(Kind::Long, 7), 0, None);
+        assert_eq!(few.along(), None);
+        few.scroll(1.0);
+        settle(&mut few);
+        assert!((0..7).all(|at| {
+            let place = few.place(at, 1.0, 1.0, SCREEN, (1440, 900), 1.0);
+            place.is_some_and(|place| place.x > 0.0 && place.x + place.width < 1440.0)
+        }));
+    }
+
+    #[test]
+    fn only_what_stands_on_the_floor_is_seen_in_it() {
+        let plan = hung(Kind::Long, 30);
+        let wall = Wall::new(plan.clone(), 0, None);
+        let mirror = |at| {
+            let place = wall.place(at, 1.5, 0.0, SCREEN, (1440, 900), 1.0)?;
+            Some(place.tilt?.mirror > 0.0)
+        };
+        let seen: Vec<_> = (0..30).filter_map(|at| Some((at, mirror(at)?))).collect();
+        assert!(seen.len() > 8 && seen.iter().any(|one| one.1));
+        for (at, shines) in seen {
+            let low = plan.area(at).y + ROW > plan.height - 1.0;
+            assert_eq!(shines, low, "{at}");
+        }
+        // Who is near a photo doesn't see the floor.
+        let near = Wall::new(plan, 2, Some(5.0));
+        let place = near.place(2, 1.5, 0.0, SCREEN, (1440, 900), 1.0).unwrap();
+        assert_eq!(place.tilt.unwrap().mirror, 0.0);
     }
 }

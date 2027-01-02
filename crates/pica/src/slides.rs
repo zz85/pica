@@ -10,7 +10,7 @@ use crate::{
     relief::{Around, Reliefs, Stand},
     space::{BESIDE, Way, standing},
     viewer::{onto, scissor},
-    wall::{MOST, Plan, Wall},
+    wall::{Kind, Plan, Wall},
 };
 use pica_edit::{Backdrop, Depth, Developer, Edit, Mix, Mixed, Place, Plates};
 use pica_grid::Area;
@@ -70,7 +70,7 @@ pub enum Effect {
     /// All photos stand in a row, and the one that's up is in front of them.
     CoverFlow,
     /// All photos hang on a wall, and a camera goes from one to the next.
-    Wall,
+    Wall(Kind),
     /// All of the screen becomes the next one.
     Mix(Mix),
 }
@@ -97,7 +97,8 @@ impl Effect {
                 Self::Cube,
                 Self::Flip,
                 Self::CoverFlow,
-                Self::Wall,
+                Self::Wall(Kind::Long),
+                Self::Wall(Kind::High),
                 Self::Mix(Mix::BookFlip),
                 Self::Mix(Mix::CardSwipe),
                 Self::Mix(Mix::GridFlip),
@@ -161,7 +162,8 @@ impl Effect {
             Self::Cube => "Cube",
             Self::Flip => "Flip",
             Self::CoverFlow => "Cover Flow",
-            Self::Wall => "Photo Wall",
+            Self::Wall(Kind::High) => "Photo Wall",
+            Self::Wall(Kind::Long) => "3D Wall",
             Self::Mix(mix) => mix.name(),
         }
     }
@@ -182,7 +184,15 @@ impl Effect {
 
     /// Whether its photos can have depth. Those that turn in space are cards.
     pub fn can_be_deep(self) -> bool {
-        self.way().is_none() && self != Self::Wall
+        self.way().is_none() && self.wall().is_none()
+    }
+
+    /// The kind of wall that all of its photos hang on.
+    pub fn wall(self) -> Option<Kind> {
+        match self {
+            Self::Wall(kind) => Some(kind),
+            _ => None,
+        }
     }
 
     /// Whether it's up to the user if they have.
@@ -655,6 +665,10 @@ pub struct Slides {
     plan: Option<Arc<Plan>>,
     /// Somebody looks at the wall from afar, and it played before that.
     far: Option<bool>,
+    /// It began there, so that's also where somebody goes back to from a photo.
+    begins_far: bool,
+    /// Somebody has the wall in their hand, and whether they've moved it.
+    held_wall: Option<bool>,
     /// The photo on it that's chosen with the mouse or the keys.
     chosen: Option<usize>,
     /// Where the mouse is on the screen, with both parts from 0 to 1.
@@ -723,6 +737,8 @@ impl Slides {
             walls: Vec::new(),
             plan: None,
             far: None,
+            begins_far: false,
+            held_wall: None,
             chosen: None,
             mouse: None,
             change: None,
@@ -746,6 +762,15 @@ impl Slides {
         slides.order(at);
         slides.ask(slides.at, 1, false);
         slides
+    }
+
+    /// The same for who only wants to look around: all photos are seen from afar, and
+    /// nothing goes on by itself.
+    pub fn looking_around(mut self) -> Self {
+        (self.far, self.begins_far, self.playing) = (Some(false), true, false);
+        self.chosen = Some(self.at);
+        self.pace.jump(false);
+        self
     }
 
     /// One for a video: every photo comes once, and then it's over. It's dark already.
@@ -792,6 +817,13 @@ impl Slides {
     /// The photo that's up.
     pub fn photo(&self) -> Option<u32> {
         self.scene.last().map(|slide| slide.photo)
+    }
+
+    /// The one that somebody means: the one that's up, or that stands out on a wall.
+    pub fn meant(&self) -> Option<u32> {
+        let chosen = self.chosen.filter(|_| self.far.is_some());
+        let chosen = chosen.and_then(|at| self.list.get(at).copied());
+        chosen.or_else(|| self.photo())
     }
 
     /// All photos, in the order they're shown.
@@ -856,7 +888,8 @@ impl Slides {
 
     pub fn play(&mut self, on: bool) {
         if on && self.far.is_some() {
-            return self.come_back(true);
+            self.far = Some(true);
+            return self.enter();
         }
         self.playing = on;
         self.pace.go(on);
@@ -966,7 +999,10 @@ impl Slides {
             }
         }
         if before.effect != choice.effect {
-            if let Some(played) = self.far.take() {
+            // From one wall to another, somebody still looks around.
+            if choice.effect.wall().is_none()
+                && let Some(played) = self.far.take()
+            {
                 self.play(played);
             }
             // That can only be seen with the next one.
@@ -1109,6 +1145,9 @@ impl Slides {
         }
         let around = self.around().into_iter();
         wants.extend(around.map(|at| (self.list[at], Detail::Thumb)));
+        // Somebody may open that.
+        let chosen = self.chosen.filter(|_| self.far.is_some());
+        wants.extend(chosen.map(|at| (self.list[at], Detail::Screen)));
         wants
     }
 
@@ -1219,21 +1258,23 @@ impl Slides {
     }
 
     /// Where all photos go that hang on a wall with one of them.
-    fn plan(&mut self, at: usize) -> Arc<Plan> {
-        if let Some(plan) = self.plan.as_ref().filter(|plan| plan.has(at)) {
+    fn plan(&mut self, kind: Kind, at: usize) -> Arc<Plan> {
+        let same = |plan: &&Arc<Plan>| plan.has(at) && plan.kind() == kind;
+        if let Some(plan) = self.plan.as_ref().filter(same) {
             return plan.clone();
         }
-        let first = at / MOST * MOST;
-        let some = &self.list[first..self.list.len().min(first + MOST)];
+        let most = kind.most();
+        let first = at / most * most;
+        let some = &self.list[first..self.list.len().min(first + most)];
         let shapes = some.iter().map(|photo| (self.about)(*photo).shape);
         let screen = self.screen.width / self.screen.height;
-        let plan = Arc::new(Plan::new(first, shapes, screen));
+        let plan = Arc::new(Plan::new(kind, first, shapes, screen));
         self.plan = Some(plan.clone());
         plan
     }
 
     /// Hangs up a photo that's about to be up, and goes there.
-    fn hang(&mut self, slide: &mut Slide, at: usize, change: Change) {
+    fn hang(&mut self, slide: &mut Slide, kind: Kind, at: usize, change: Change) {
         let (far, length) = (self.far.is_some(), slide.length);
         if let Change::Go(takes) = change
             && let Some(hung) = self.hung_mut()
@@ -1244,12 +1285,14 @@ impl Slides {
                 false => hung.wall.go(at, takes, length),
             };
         }
-        let plan = self.plan(at);
+        let plan = self.plan(kind, at);
         // A show begins with all of it.
         let begins = self.scene.is_empty() && !far;
         let mut wall = Wall::new(plan, at, (!far && !begins).then_some(length));
         if begins {
             wall.go(at, LONGEST, length);
+        } else if self.scene.is_empty() {
+            wall.arrive();
         }
         slide.wall = Some(self.turn);
         self.walls.push(Hung {
@@ -1262,10 +1305,10 @@ impl Slides {
 
     /// The photo that's up stays, but it has another place on the wall now.
     fn hang_again(&mut self) {
-        if self.hung().is_none() {
+        let Some(kind) = self.hung().map(|hung| hung.wall.plan.kind()) else {
             return;
-        }
-        let (at, plan, photo) = (self.at, self.plan(self.at), self.photo());
+        };
+        let (at, plan, photo) = (self.at, self.plan(kind, self.at), self.photo());
         self.chosen = self.far.map(|_| at);
         if let Some(hung) = self.hung_mut() {
             hung.wall = hung.wall.again(plan, at);
@@ -1314,7 +1357,7 @@ impl Slides {
 
     /// Pauses and steps back from the wall, to see many photos.
     pub fn stand_back(&mut self) {
-        if self.far.is_some() || self.choice.effect != Effect::Wall {
+        if self.far.is_some() || self.choice.effect.wall().is_none() {
             return;
         }
         self.far = Some(self.playing);
@@ -1322,8 +1365,11 @@ impl Slides {
         self.pace.go(false);
         self.controls.go(false);
         let at = self.at;
+        let kind = self.choice.effect.wall();
         // Otherwise, it's still to come.
-        if let Some(hung) = self.hung_mut() {
+        if let Some(hung) = self.hung_mut()
+            && Some(hung.wall.plan.kind()) == kind
+        {
             hung.wall.stand_back(at, 1.0);
             self.asked = None;
         }
@@ -1362,13 +1408,113 @@ impl Slides {
         self.chosen = Some(to);
     }
 
-    /// Goes up or down the wall, by this part of the screen's height.
-    pub fn scroll(&mut self, by: f64) {
-        let by = by * self.screen.height / self.screen.width.max(1.0);
+    /// Goes along the wall, back or on, by this part of what's seen of it. With more than all
+    /// of that, it goes to the first photo or the last.
+    pub fn leap(&mut self, way: f64, part: f64) {
+        let high = self.screen.height / self.screen.width.max(1.0);
+        let Some(hung) = self.hung_mut() else { return };
+        let wall = &mut hung.wall;
+        let to = if part > 1.0 {
+            let (first, last) = wall.ends();
+            let to = if way < 0.0 { first } else { last };
+            wall.show(to);
+            Some(to)
+        } else {
+            wall.scroll(match wall.plan.kind() {
+                Kind::High => way * part * high,
+                Kind::Long => way * part,
+            });
+            wall.middle()
+        };
+        self.chosen = to.or(self.chosen);
+    }
+
+    /// Steps back from a photo to where it began. Without that, there's nowhere to go.
+    pub fn go_back(&mut self) -> bool {
+        match (self.far, self.begins_far) {
+            (Some(_), true) => return false,
+            (Some(_), false) => self.come_back(false),
+            (None, true) if self.hung().is_some() => {
+                self.stand_back();
+                self.far = Some(false);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Goes up or down a wall, or along a long one, by these parts of the screen's width to
+    /// the right and down.
+    pub fn scroll(&mut self, (right, down): (f64, f64)) {
         if self.far.is_some()
             && let Some(hung) = self.hung_mut()
         {
-            hung.wall.scroll(by);
+            hung.wall.scroll(match hung.wall.plan.kind() {
+                Kind::High => down,
+                // A wheel only goes up and down.
+                Kind::Long if right.abs() > down.abs() => right,
+                Kind::Long => down,
+            });
+        }
+    }
+
+    /// Where somebody is along a long wall that they see from afar, and how much of it that
+    /// is, with both parts from 0 to 1.
+    pub fn along(&self) -> Option<(f64, f64)> {
+        self.hung().filter(|_| self.far.is_some())?.wall.along()
+    }
+
+    /// Flies there.
+    pub fn fly(&mut self, to: f64) {
+        if let Some(hung) = self.hung_mut() {
+            hung.wall.fly(to);
+        }
+    }
+
+    /// The button of the mouse goes down. From afar, it can take the wall along.
+    pub fn press(&mut self) {
+        match self.far.is_some() {
+            true => self.held_wall = Some(false),
+            false => self.click(),
+        }
+    }
+
+    /// And up again.
+    pub fn let_go(&mut self) {
+        match self.held_wall.take() {
+            Some(false) => self.click(),
+            Some(true) => {
+                if let Some(hung) = self.hung_mut() {
+                    hung.wall.roll();
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// The button was let go of where nobody noticed.
+    pub fn lose(&mut self) {
+        self.held_wall = None;
+    }
+
+    /// Takes the wall along with the mouse, which went from one place to another.
+    fn drag(&mut self, from: (f64, f64), to: (f64, f64)) {
+        /// A hand isn't all still when it clicks, in parts of the screen.
+        const STILL: f64 = 0.004;
+        let Some(moved) = self.held_wall else { return };
+        let (right, down) = (from.0 - to.0, from.1 - to.1);
+        if !moved && right.hypot(down) < STILL {
+            // It's measured from where the button went down.
+            self.mouse = Some(from);
+            return;
+        }
+        self.held_wall = Some(true);
+        let high = self.screen.height / self.screen.width.max(1.0);
+        if let Some(hung) = self.hung_mut() {
+            hung.wall.scroll(match hung.wall.plan.kind() {
+                Kind::High => down * high,
+                Kind::Long => right,
+            });
         }
     }
 
@@ -1376,9 +1522,13 @@ impl Slides {
     /// goes on.
     pub fn click(&mut self) {
         if self.far.is_some() {
-            self.chosen = self.under_mouse();
-            match self.chosen {
-                Some(_) => self.enter(),
+            match self.under_mouse() {
+                Some(at) => {
+                    self.chosen = Some(at);
+                    self.enter();
+                }
+                // There may be nowhere to go back to.
+                None if self.begins_far => {}
                 None => self.come_back(false),
             }
         } else if self.hung().is_some() {
@@ -1491,13 +1641,16 @@ impl Slides {
     /// The mouse is at this place on the screen, with both parts from 0 to 1. Photos that
     /// have depth are seen from there, and so is a wall from afar.
     pub fn look(&mut self, (x, y): (f64, f64)) {
-        self.mouse = Some((x, y));
+        let from = self.mouse.replace((x, y));
+        if let Some(from) = from {
+            self.drag(from, (x, y));
+        }
         let eye = (2.0 * x - 1.0, 2.0 * y - 1.0);
         self.reliefs.look(eye.0, eye.1);
         for hung in &mut self.walls {
             hung.wall.look(eye);
         }
-        if self.far.is_some() {
+        if self.far.is_some() && self.held_wall != Some(true) {
             self.chosen = self.under_mouse().or(self.chosen);
         }
     }
@@ -1709,8 +1862,8 @@ impl Slides {
         let goes_on = same.filter(|_| slide.film.is_some());
         (slide.age, self.stayed) = goes_on.map_or((0.0, 0.0), |last| (last.age, self.stayed));
         self.stays = stays;
-        if slide.effect == Effect::Wall {
-            self.hang(&mut slide, asked.at, change);
+        if let Some(kind) = slide.effect.wall() {
+            self.hang(&mut slide, kind, asked.at, change);
         }
         if mixes {
             // From here on, they're a picture.
@@ -1740,7 +1893,6 @@ impl Slides {
         let moment = apart <= MOMENT && !same;
         let stays = self.stay(slide, if same { None } else { Some(apart) });
         let is_row = |slide: &Slide| slide.effect == Effect::CoverFlow;
-        let is_wall = |slide: &Slide| slide.effect == Effect::Wall;
         // Turning takes longer to follow than just going by.
         let push = |change: f64, asked_for: f64| {
             Change::Push(if asked.now { asked_for } else { up_to(change) }, way)
@@ -1748,10 +1900,10 @@ impl Slides {
         let change = match effect {
             // A row can't become a single photo, or the other way round.
             _ if is_row(last) != is_row(slide) => Change::Black(0.5),
-            _ if is_wall(last) != is_wall(slide) => Change::Black(0.5),
-            Effect::Wall if !self.can_go(asked.at) => Change::Black(0.7),
-            Effect::Wall if asked.now => Change::Go(0.9),
-            Effect::Wall => Change::Go(up_to(LONGEST)),
+            _ if last.effect.wall() != slide.effect.wall() => Change::Black(0.5),
+            Effect::Wall(_) if !self.can_go(asked.at) => Change::Black(0.7),
+            Effect::Wall(_) if asked.now => Change::Go(0.9),
+            Effect::Wall(_) => Change::Go(up_to(LONGEST)),
             Effect::Cut => Change::Cut,
             _ if same && (effect == Effect::Slide || effect.way().is_some()) => {
                 Change::Dissolve(0.3)
@@ -2762,7 +2914,7 @@ mod tests {
         let is = |[red, green, _]: [u8; 3], photo: u8| {
             red > 20 && (green as f32 / red as f32 * 4.5 - photo as f32).abs() < 0.4
         };
-        let mut room = Room::new((1..=12).collect(), 4, choice(Effect::Wall));
+        let mut room = Room::new((1..=12).collect(), 4, choice(Effect::Wall(Kind::High)));
         // It begins with all of them, and goes to the first.
         room.pass(0.9);
         let picture = room.picture();
@@ -2836,7 +2988,7 @@ mod tests {
         // In another order, the one that's up stays, and the others come out of the dark.
         room.show.choose(Choice {
             shuffled: true,
-            ..choice(Effect::Wall)
+            ..choice(Effect::Wall(Kind::High))
         });
         room.pass(0.02);
         assert_eq!(room.look([MIDDLE]), [[90, 180, 0]]);
@@ -2857,9 +3009,101 @@ mod tests {
     }
 
     #[test]
+    fn somebody_looks_around_on_a_long_wall() {
+        let list: Vec<u32> = (1..=12).chain(14..=17).collect();
+        let long = choice(Effect::Wall(Kind::Long));
+        let mut room = Room::new(list, 0, long);
+        let show = std::mem::replace(
+            &mut room.show,
+            Slides::new(Vec::new(), 0, long, 7, |_| Told::default()),
+        );
+        room.show = show.looking_around();
+        // It comes along the wall, and then nothing goes on by itself.
+        room.pass(0.5);
+        let coming = room.picture();
+        assert!(room.show.moving);
+        room.pass(3.0);
+        assert!(room.show.is_far() && !room.show.is_playing() && !room.show.moving);
+        assert!(apart(&coming, &room.picture()) > 1.0);
+        let is = |[red, green, _]: [u8; 3], photo: u8| {
+            red > 20 && (green as f32 / red as f32 * 4.5 - photo as f32).abs() < 0.4
+        };
+        // The first three are below each other, and the last one is seen in the floor.
+        let places = [(200, 160), (200, 400), (200, 620), (200, 740), (200, 880)];
+        let [one, two, three, below, nothing] = room.look(places);
+        assert!(
+            is(one, 1) && is(two, 2) && is(three, 3),
+            "{one:?} {two:?} {three:?}"
+        );
+        assert!(below[0] > 2 && below[0] < three[0] / 2, "{below:?}");
+        assert_eq!(nothing, [0; 3]);
+
+        // A hand takes it along, and it goes on for a moment once it's let go of.
+        let along = |room: &Room| room.show.along().unwrap().0;
+        assert_eq!(along(&room), 0.0);
+        room.show.look((0.8, 0.5));
+        room.show.press();
+        for step in 1..=10 {
+            room.show.look((0.8 - 0.02 * step as f64, 0.5));
+            room.pass(0.02);
+        }
+        let held = along(&room);
+        room.show.let_go();
+        room.pass(2.0);
+        assert!(
+            held > 0.05 && along(&room) > held + 0.05,
+            "{held} {}",
+            along(&room)
+        );
+        assert!(room.show.is_far());
+        room.show.fly(0.0);
+        room.pass(2.0);
+
+        // One that trembles still clicks.
+        room.show.look((200.0 / SCREEN.0, 400.0 / SCREEN.1));
+        room.show.press();
+        room.show.look((201.0 / SCREEN.0, 400.0 / SCREEN.1));
+        assert_eq!(room.show.meant(), Some(2));
+        room.show.let_go();
+        room.pass(1.5);
+        assert!(!room.show.is_far() && !room.show.is_playing());
+        assert_eq!(room.show.photo(), Some(2));
+        assert_eq!(room.look([(720, 450)]), [[90, 40, 0]]);
+
+        // Back to the wall, where it began, and from there it's out.
+        assert!(room.show.go_back() && room.show.is_far());
+        room.pass(1.5);
+        room.show.leap(1.0, f64::MAX);
+        assert_eq!(room.show.meant(), Some(17));
+        room.pass(3.0);
+        assert_eq!(along(&room), 1.0);
+        assert!(!room.show.go_back());
+        // There's nothing in the corner to go to.
+        room.show.look((0.01, 0.01));
+        room.show.press();
+        room.show.let_go();
+        assert!(room.show.is_far());
+        // Or it plays, from the one that stands out.
+        room.show.play(true);
+        room.pass(1.5);
+        assert!(room.show.is_playing() && !room.show.is_far());
+        assert_eq!(room.show.photo(), Some(17));
+
+        // From one wall to the other, and back from it at once.
+        room.show.choose(choice(Effect::Wall(Kind::High)));
+        room.pass(2.0);
+        assert_eq!(room.show.along(), None);
+        room.show.choose(long);
+        room.show.stand_back();
+        room.pass(3.0);
+        assert!(room.show.is_far() && room.show.along().is_some());
+        assert_eq!(room.show.walls.len(), 1);
+    }
+
+    #[test]
     fn a_wall_goes_on_without_what_is_gone() {
         // One of them is broken, and the last is followed by the first.
-        let mut room = Room::new(vec![1, 13, 2, 3], 3, choice(Effect::Wall));
+        let mut room = Room::new(vec![1, 13, 2, 3], 3, choice(Effect::Wall(Kind::High)));
         room.pass(2.5);
         room.show.go(1);
         room.pass(1.5);
@@ -2879,7 +3123,7 @@ mod tests {
         assert!(there.clone().all(|one| (4..=6).contains(&one.slide.photo)));
         // In one that ends, it comes to an end.
         let about = |_: u32| Told::default();
-        room.show = Slides::once(vec![1, 2], choice(Effect::Wall), 7, about);
+        room.show = Slides::once(vec![1, 2], choice(Effect::Wall(Kind::High)), 7, about);
         room.pass(11.0);
         assert!(room.show.phase >= Phase::Leaving);
     }
@@ -2916,7 +3160,7 @@ mod tests {
     fn every_effect_can_be_found() {
         let names: HashSet<_> = Effect::all().map(Effect::name).collect();
         assert_eq!(names.len(), Effect::all().count());
-        assert_eq!(names.len(), 12 + Mix::ALL.len());
+        assert_eq!(names.len(), 13 + Mix::ALL.len());
         let mut effect = Effect::default();
         for other in Effect::all() {
             assert_eq!(effect, other);

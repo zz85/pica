@@ -2,6 +2,7 @@
 
 use crate::{
     slides::{Choice, Effect},
+    wall::Kind,
     window::Pica,
 };
 use gpui::Context;
@@ -9,7 +10,7 @@ use pica_edit::Slider;
 use pica_grid::Style;
 use std::time::Instant;
 
-const PHASES: [(&str, f64); 17] = [
+const PHASES: [(&str, f64); 19] = [
     ("scrolling", 3.0),
     ("flicking", 3.0),
     ("zooming", 4.0),
@@ -26,6 +27,8 @@ const PHASES: [(&str, f64); 17] = [
     ("cover flow", 4.0),
     ("photo wall", 4.0),
     ("photo wall from afar", 4.0),
+    ("3D wall", 4.0),
+    ("flying along a wall", 4.0),
     ("every change", 20.0),
 ];
 const WARM_UP: f64 = 1.0;
@@ -107,12 +110,14 @@ pub fn step(started: Instant, pica: &mut Pica, cx: &mut Context<Pica>) -> bool {
         | "going around photos"
         | "cover flow"
         | "photo wall"
+        | "3D wall"
         | "every change" => {
             let effect = match name {
                 "slideshow" | "slideshow in 3D" => Effect::KenBurns,
                 "going around photos" => Effect::Perspective,
                 "cover flow" => Effect::CoverFlow,
-                "photo wall" => Effect::Wall,
+                "photo wall" => Effect::Wall(Kind::High),
+                "3D wall" => Effect::Wall(Kind::Long),
                 _ => Effect::Surprise,
             };
             if !pica.is_showing() {
@@ -134,7 +139,13 @@ pub fn step(started: Instant, pica: &mut Pica, cx: &mut Context<Pica>) -> bool {
         "photo wall from afar" => pica.with_show(cx, |show| {
             show.stand_back();
             show.look((0.5 + 0.5 * (2.0 * at).sin(), 0.5 + 0.5 * (3.0 * at).cos()));
-            show.scroll(0.01 * (1.3 * at).sin());
+            show.scroll((0.0, 0.006 * (1.3 * at).sin()));
+        }),
+        // Back and forth, as fast as somebody can swipe.
+        "flying along a wall" => pica.with_show(cx, |show| {
+            show.stand_back();
+            show.look((0.5, 0.5));
+            show.scroll((0.06 * (2.0 * at).sin(), 0.0));
         }),
         _ => {
             let camera = &mut pica.stage.borrow_mut().grid.camera;

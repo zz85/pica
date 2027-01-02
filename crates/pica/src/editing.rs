@@ -1046,10 +1046,8 @@ impl Pica {
     /// Goes back one step: out of whatever was started last.
     pub fn back(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.drag = None::<Drag>;
-        if self.is_far() && self.dialog.is_none() {
-            self.with_show(cx, |show| show.come_back(false));
-        } else if self.is_showing() && self.dialog.is_none() {
-            self.stop_show(false, cx);
+        if self.is_showing() && self.dialog.is_none() {
+            self.leave_show(cx);
         } else if self.is_making() && self.dialog.is_none() {
             if self.editing.typing.is_some() {
                 self.finish_typing(false, cx);

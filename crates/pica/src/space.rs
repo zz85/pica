@@ -15,7 +15,7 @@ const STANDS: (f64, f64) = (0.52, 0.64);
 /// Where the floor below them is.
 const FLOOR: f64 = 0.8;
 /// How much of a photo the floor shows.
-const SHINE: f64 = 0.45;
+pub const SHINE: f64 = 0.45;
 /// How many stand on each side of the one that's up.
 pub const BESIDE: usize = 5;
 

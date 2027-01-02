@@ -1878,6 +1878,30 @@ And 60 photos in four versions each, two of them blurred or dark: the 60 groups 
 - (-) Photos on a wall have no depth, as it turns
 - (-) A wall has 10,000 photos at most. After that comes another one
 
+## [Feature] A long wall to fly along, also from the grid
+
+**Date**: 2027-01-02
+**Status**: Decided
+**Context**: The user asked for what PicLens did, later called Cooliris: three rows of photos without an end, which swing into perspective while one flies along them. First in slideshows, and then whatever of that is good for the gallery.
+**Decision**:
+- **"3D Wall" is the second kind of wall**, next to the one of [Photo Wall](#feature-all-photos-of-a-slideshow-on-a-wall), and everything but where photos hang is the same: the camera, a click that opens a photo, and how the next one comes.
+- **Three rows, each as full as the others.** A photo goes where the wall is shortest. So photos keep their shape, and the next one is always near. Fewer than six are in one or two rows, as they'd be a column otherwise.
+- **It swings around as fast as somebody flies**, by up to 38°, and what they fly to is further away, so more of that is seen. When they stop, it faces them again. The mouse only turns it a little, as it's for pointing here.
+- **Two fingers, a wheel, a hand or a handle.** The hand takes the wall along, and it rolls on once it's let go of. The handle below it gets anywhere. Arrows, `Home`, `End` and the pages do, too. Flights of more than six screens begin nearer, as all of that is only a blur.
+- **A shiny floor** shows the lowest row, as Cover Flow has it.
+- **In the grid, it's one button away** (`⇧W`), with the same photos in the same order. It isn't an arrangement such as the gallery: it covers everything, and Pica doesn't start with it. A click opens a photo, `Esc` goes back to the wall and then to the grid, where the photo is chosen that was meant last. Picks and stars go to the one that the mouse is on. What slideshows look like isn't changed by that.
+- **Who chooses it in a slideshow sees the wall at once**, and the show waits. That's what it's for. With `Space` it plays.
+**Alternatives Considered**:
+- Tilting the grid itself while it scrolls: it's for finding photos, and squares that lean are harder to look at. It would also take the flat path away that makes a million photos fast
+- Cells of the same size, as PicLens had: bars next to most photos, or parts cut off
+- Columns from top to bottom, one after the other: wide photos would leave holes
+- The other effects as arrangements: they show one photo at a time, and for that there's the viewer
+**Consequences**:
+- (+) Flying as fast as possible takes 0.9 ms for a frame, 2.2 ms the 99th percentile and 4.0 ms the worst, at 2880 × 1800 on an M4 Pro
+- (+) 100,000 photos hang on one wall, which takes 3 ms. After that comes another one
+- (-) Nobody sees on the wall which photos have a star
+- (-) Photos are thumbnails of 512 pixels there, as on the other wall
+
 ## [Feature] Blur for what isn't in focus
 
 **Date**: 2027-01-02

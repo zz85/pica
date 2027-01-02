@@ -65,6 +65,10 @@ pub fn keys() -> Vec<KeyBinding> {
             "right" NextPhoto;
             "up" Slower;
             "down" Faster;
+            "home" First;
+            "end" Last;
+            "pageup" PageUp;
+            "pagedown" PageDown;
             "e" NextEffect;
             "shift-e" PreviousEffect;
             "s" Shuffle;
@@ -146,6 +150,7 @@ pub fn keys() -> Vec<KeyBinding> {
         Some("grid || play || (photo && !cropping)") => {
             "cmd-enter" Play;
             "cmd-shift-enter" SaveShow;
+            "shift-w" ShowWall;
             "p" Decide(Flag::Pick);
             "x" Decide(Flag::Reject);
             "u" Decide(Flag::Undecided);
@@ -499,7 +504,7 @@ pub fn menus() -> Vec<Menu> {
             MenuItem::action("Slideshow", Play),
             MenuItem::action("Save Slideshow as a Video…", SaveShow),
             MenuItem::action("Slideshows in 3D or Flat", ToggleDepth),
-            MenuItem::action("All Photos of a Slideshow on a Wall", ShowWall),
+            MenuItem::action("3D Wall", ShowWall),
             MenuItem::action("Slideshows With or Without Music", ToggleMusic),
             MenuItem::action("Choose Music…", ChooseMusic),
             MenuItem::separator(),

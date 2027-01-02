@@ -68,6 +68,8 @@ Cloud libraries appear in the sidebar with their albums, people, places and favo
 
 **Who's in photos**: the page of people (`⇧P`) offers a third model, 190 MB. Pica then finds faces and puts everyone's photos together. It doesn't know who they are: give them names with `⇧N`, and search for those. What it knows about faces stays on your Mac, too.
 
+**3D Wall** (`⇧W`, or its button above the photos): all photos in three long rows that you fly along, with two fingers, by pulling them, or with the handle below. They swing into perspective the faster you go. A click opens one, `Esc` goes back. Slideshows have it, too.
+
 **Photos in 3D**: in slideshows, **In Space → 3D Perspective** has a camera go around what's in each photo, which is a window that turns with it, and swing on to the next one. **3D** (`D`) gives the other effects a little of that: what's near moves further than what's far away. With both, the mouse looks around. That's one more model, 27 MB.
 
 **Lens blur**: with the same model, **Edit ▸ Lens Blur** blurs what isn't in focus, as a large lens would. Press `⇧F` and click what should be sharp, or drag over the photo to see what each place does.
@@ -130,8 +132,9 @@ On Linux and Windows, it's `Ctrl` instead of Cmd or `⌘`, and `Alt` instead of 
 | `⇧⌘C` | Collages that were made, to go on with them. They're kept by themselves, and are in the sidebar, too. `Enter` or a click opens one, `N` starts another, `⌫` removes one, Cmd-`Z` puts it back, and `J` shows the folder it was saved in |
 | In a collage | `S` shuffles, `V` is the next layout, `P` and `X` choose the page and turn it, `N` its size, `B` its color, `I` picks that from a photo, `T` writes a title, arrows change space and corners, `O` and `D` what's around photos, `W` what's below them, `A` adds others. `Enter` saves it as a new JPEG, `⇧` Cmd-`S` in another folder, `J` shows those that were saved, `Esc` ends it |
 | With a photo on a collage | Drag it to swap or move it. Click it, or point at it: `⌫` takes it out, `G` makes it the background, `L` the large one. On a pile, its corner turns and resizes it, as do `[` `]` and `-` `=`, and `F` and `⇧F` put it above or below the others |
+| `⇧W` | 3D Wall: of the selected photos, or else all on screen |
 | Cmd-`Enter` | Slideshow: of the selected photos, or else all on screen |
-| In a slideshow | `Space` pauses, arrows go on and back or change the time for each photo, `E` goes to the next effect and `⇧E` to the one before, `S` shuffles, `D` gives photos depth, `W` steps back to see all of them on a wall, where a click or arrows and `Enter` go to one, `F` full screen, `V` saves it as a video, `M` turns music on or off, `⇧M` chooses songs or a folder of them, `Enter` opens the photo, `Esc` ends it. Picks and stars work, too |
+| In a slideshow | `Space` pauses, arrows go on and back or change the time for each photo, `E` goes to the next effect and `⇧E` to the one before, `S` shuffles, `D` gives photos depth, `W` steps back to see all of them on a wall, where a click or arrows and `Enter` go to one, and `Home`, `End` and the page keys go along it, `F` full screen, `V` saves it as a video, `M` turns music on or off, `⇧M` chooses songs or a folder of them, `Enter` opens the photo, `Esc` ends it. Picks and stars work, too |
 | Cmd-Shift-`Enter` | Save a slideshow as a video without playing it: of the selected photos, or else all on screen. While one is being saved, stops it, after asking |
 | Cmd-`,` | Settings, such as how long a stack of similar shots may last |
 | Cmd-Shift-`U` | Look for a newer version of Pica |

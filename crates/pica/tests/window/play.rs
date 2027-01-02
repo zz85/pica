@@ -176,6 +176,7 @@ fn a_wall_of_photos_is_seen_from_afar() {
     // Two rows of two: 1 and 2 March, and below them 4 and 3 March.
     let places = [(400, 230), (1040, 230), (1040, 670), (400, 670)];
     let blue = |color: [u8; 3]| color[2] > 100 && color[0].max(color[1]) < 60;
+    desk.after("cmd-enter space move:700,300 click:In_Space click:Photo_Wall");
     let afar = desk.after("cmd-enter space w");
     let of = |picture: &RgbaImage| {
         let there = |x: u32, y: u32| blue(at(picture, (x, y)));
@@ -210,6 +211,44 @@ fn a_wall_of_photos_is_seen_from_afar() {
     assert_eq!(stars(&desk), [4, 3, 2, 5]);
     let out = desk.after("cmd-enter space w escape escape");
     assert!(near(at(&out, (800, 600)), [26; 3]));
+}
+
+#[test]
+fn photos_of_the_grid_hang_on_a_wall_to_look_around() {
+    let desk = Desk::new("play-long-wall");
+    let stars = |desk: &Desk| -> Vec<u8> { desk.marks().iter().map(|mark| mark.0).collect() };
+    let blue = |color: [u8; 3]| color[2] > 100 && color[0].max(color[1]) < 60;
+    let is_grid = |picture: &RgbaImage| near(at(picture, (800, 600)), [26; 3]);
+    // Two rows of two, in the order of the grid: down, and then to the right.
+    let places = [(478, 250), (478, 580), (962, 250), (962, 580)];
+    let is_wall = |picture: &RgbaImage| {
+        // Each of them is blue at its top left, and the lower ones are seen in the floor.
+        let left = places.map(|(x, y)| blue(at(picture, (x - 120, y - 60))));
+        let [floor, _, blue] = at(picture, (962, 760));
+        left == [true; 4] && (12..80).contains(&floor) && floor == blue
+    };
+    assert!(is_wall(&desk.after("click:3D_Wall")));
+    // A click opens one, and it's there until the wall comes back, and then the grid.
+    let up = desk.after("shift-w click:962,580 4");
+    assert!(!is_wall(&up) && blue(at(&up, (300, 200))));
+    assert_eq!(stars(&desk), [0, 0, 0, 4]);
+    assert!(is_wall(&desk.after("shift-w click:962,580 escape")));
+    assert!(is_grid(&desk.after("shift-w click:962,580 escape escape")));
+    // The one that the mouse is on gets what the keys say, and nothing has to be opened.
+    desk.after("shift-w move:478,580 3");
+    assert_eq!(stars(&desk), [0, 3, 0, 4]);
+    // With the keys, and that one is chosen in the grid afterwards.
+    assert!(is_grid(&desk.after("shift-w right escape 1")));
+    assert_eq!(stars(&desk), [0, 3, 1, 4]);
+    desk.after("shift-w end home down up 2");
+    assert_eq!(stars(&desk), [2, 3, 1, 4]);
+    // The other wall is as good for that, and is remembered.
+    let first = |picture: &RgbaImage| (0..1440).find(|x| blue(at(picture, (*x, 130))));
+    let other = desk.after("shift-w move:700,860 click:Photo_Wall");
+    assert!(first(&other) < Some(120), "{:?}", first(&other));
+    assert_eq!(first(&desk.after("shift-w")), first(&other));
+    // Slideshows are still what they were.
+    assert_eq!(desk.plays(PLAY), 150);
 }
 
 #[test]

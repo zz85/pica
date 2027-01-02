@@ -3,7 +3,7 @@
 
 use crate::{
     dialog::{Dialog, row},
-    play::seed,
+    play::{Goal, seed},
     reel::{Made, Order, Supply, Talk, make},
     sidebar::meter,
     slides::{Choice, Effect, SECONDS, length},
@@ -119,7 +119,7 @@ impl Pica {
             return;
         }
         if !self.is_showing() {
-            return self.prepare_to_play(true, cx);
+            return self.prepare_to_play(Goal::Movie, cx);
         }
         let mut plan = None;
         self.with_show(cx, |show| {
