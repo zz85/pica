@@ -1,6 +1,6 @@
 //! Hidden photos stay out of sight. They're only mentioned if the user wants that,
 //! and only shown once the system says that it's them: with Touch ID, a watch or the
-//! password of the Mac, or with Windows Hello. Pica has no password of its own, and learns
+//! password of the Mac, with Windows Hello, or with what a Linux desktop has. Pica has no password of its own, and learns
 //! none.
 
 use crate::{settings::Setting, window::Pica};
@@ -8,9 +8,8 @@ use gpui::{Context, Task};
 use pica_library::{EVERYTHING, Part};
 use std::time::{Duration, Instant};
 
-/// Whether there's anybody to ask, and what settings say about that. Nothing hidden is
-/// mentioned without it.
-pub use system::{ASKS, BEHIND};
+/// What settings say about who is asked, and taking note of whether somebody is there.
+pub use system::{BEHIND, heed};
 
 /// They're locked again when nobody has looked at them for this long.
 const AWAY: Duration = Duration::from_secs(60);

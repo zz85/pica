@@ -1,6 +1,6 @@
 //! Every shortcut and menu.
 
-use crate::{lock, system, upscale, views::Arrangement, window::*};
+use crate::{system, upscale, views::Arrangement, window::*};
 use gpui::{Action, KeyBinding, Menu, MenuItem};
 use pica_library::{Auto, Flag, HAS_AMAZON, TRASH, Upscaler};
 
@@ -322,8 +322,6 @@ pub fn keys() -> Vec<KeyBinding> {
 fn is_here(action: &dyn Action) -> bool {
     let is = |others: &[&dyn Action]| others.iter().any(|other| action.partial_eq(*other));
     (HAS_AMAZON || !is(&[&ConnectAmazon, &ShareLink, &StopSharing]))
-        // Nobody should hide what they couldn't find again.
-        && (lock::ASKS || !is(&[&ShowHidden, &Hide]))
         && (!system::HAS_MENU_BAR || !is(&[&ShowMenu]))
 }
 

@@ -778,9 +778,9 @@ Choices are kept by name in the catalog's `setting` table, and in memory for the
 ## [Feature] Hidden photos stay hidden
 
 **Date**: 2026-12-31
-**Status**: Decided, working on Macs and Windows. What macOS and Windows ask hasn't been tried, because tests stay hidden: they use an answer of their own
+**Status**: Decided. What macOS and Windows ask hasn't been tried, because tests stay hidden: they use an answer of their own. On GitHub's Linux, a test types a password
 **Context**: What's hidden in Amazon Photos or archived in Google Photos was one click away, with a count beside it, and showed in albums, too.
-**Decision**: Nothing says that there are hidden photos until "Offer hidden photos" is turned on in the settings. Then there's a row in the sidebar that says "Locked". A click on it, or `⇧H`, has macOS ask who is there: Touch ID, a watch, or the password of the Mac. On Windows, Windows Hello asks for a face, a finger or a PIN. Where that isn't set up, Pica says where to do so, and they stay locked.
+**Decision**: Nothing says that there are hidden photos until "Offer hidden photos" is turned on in the settings. Then there's a row in the sidebar that says "Locked". A click on it, or `⇧H`, has macOS ask who is there: Touch ID, a watch, or the password of the Mac. On Windows, Windows Hello asks for a face, a finger or a PIN. Where that isn't set up, Pica says where to do so, and they stay locked. On Linux, it's [polkit](#technical-hidden-photos-on-linux).
 
 - They're locked again a minute after somebody last looked at them, after three minutes in which nobody touches the computer, when that setting is turned off, and when Pica quits. A slideshow of them isn't interrupted.
 - As long as they're locked, neither the info panel nor "Show In" mentions them.
@@ -1668,7 +1668,6 @@ The files are made in the folder `copied` in the library, in the background, and
 
 **Left out for now**, and offered nowhere instead of failing. [PARITY.md](PARITY.md) has what each takes, and the order:
 - Amazon Photos on Windows, as nobody has looked at where Amazon's app keeps its sign-in there, and on Linux, where there's no such app. Google Photos and iCloud Photos are [there](#technical-signing-in-to-cloud-libraries-on-linux)
-- Hidden photos on Linux, as nobody asks who it is
 - RAW without a JPEG in it, other than DNG
 
 **How it's checked**: GitHub runs the same tests there as here, those with the real window too, on a screen that nobody sees. So far that's only on the branch `feat/linux-windows`: on 1 January 2027, a third of the window tests still failed on Linux, mostly because they click where a Mac has its buttons, and Windows was too slow to finish them. Without a graphics card, the processor draws. So they say that pictures are right, and nothing about speed. `pica --measure` does, on a computer with a card.
@@ -1840,6 +1839,26 @@ And 60 photos in four versions each, two of them blurred or dark: the 60 groups 
 - (-) WebKitGTK doesn't say whether an address is for the whole page or a part of it. So a page that only may be a part is stopped a moment later, as it comes
 - (-) On Wayland, the page is a window next to Pica's, and not fixed to it
 - (-) The view draws without the graphics card, as some drivers leave it white
+
+## [Technical] Hidden photos on Linux
+
+**Date**: 2027-01-02
+**Status**: Decided. A test on GitHub's Linux types the right password, and a wrong one. The window in which a desktop asks still has to be seen
+**Context**: [Hidden photos](#feature-hidden-photos-stay-hidden) are shown once the system says who is there. Linux has nothing for apps like Touch ID or Windows Hello. What all desktops have is polkit, which asks for a password or a finger when something takes more rights.
+**Decision**: Polkit asks for the user's own password, each time. Pica never gets to see it, and is only told yes or no.
+- **It takes a file in `/usr/share/polkit-1/actions`**, which says what's asked for and in which words. Only an administrator can put it there, and Pica is installed without one. So it's next to the program, and the first time, Pica says which command to type. Until then, hidden photos stay locked. A package of a distribution would bring it along.
+- **Pica doesn't put it there by itself**, although polkit could ask for that as well. Another program of the same user could change the file right before, and have more rights than anybody meant to give.
+- **Anything but a clear yes is a no**, also if there's nobody on a desktop who could ask, which Pica then says.
+- **Whether somebody is still there** is what's done in Pica's window, as every desktop has another way to say how long nobody has touched the computer. So hidden photos are locked three minutes after the last move there, also while somebody works elsewhere.
+**Alternatives Considered**:
+- PAM: knows the user's password without any file, but Pica would have to take it, and it learns none
+- One of the questions that are there already, such as that for changing one's own password: it would ask for something else than what happens
+- A keyring of its own that's locked each time: the desktop asks for its password, but that's one more to remember, and there's a checkbox to never ask again
+- To lock the screen, and to go on once it's unlocked: works nearly everywhere without a file, and everybody would wonder what has happened
+- A fingerprint reader by itself (fprintd): only on some laptops
+**Consequences**:
+- (+) The same question on every desktop, with a finger where that's set up
+- (-) One command to type, once
 
 ## [Feature] Links to photos in cloud libraries
 

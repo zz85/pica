@@ -2,13 +2,13 @@
 
 use block2::RcBlock;
 use futures::channel::oneshot;
+use gpui::{App, Window};
 use objc2::runtime::Bool;
 use objc2_core_graphics::{CGEventSource, CGEventSourceStateID, CGEventType};
 use objc2_foundation::{NSError, NSString};
 use objc2_local_authentication::{LAContext, LAPolicy};
 use std::{cell::RefCell, time::Duration};
 
-pub const ASKS: bool = true;
 pub const BEHIND: &str = "In the sidebar, behind Touch ID or your Mac's password.";
 
 /// Whether the person in front of the Mac is its user. An error says why that
@@ -38,6 +38,9 @@ pub fn ask(reason: &str) -> impl Future<Output = Result<bool, String>> + use<> {
         Ok(receiver.await.unwrap_or(false))
     }
 }
+
+/// macOS knows by itself whether somebody is there.
+pub fn heed(_: &mut Window, _: &mut App) {}
 
 /// How long nobody has used the mouse or a key.
 pub fn idle() -> Duration {

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!-- What Pica asks for on Linux before it shows hidden photos. Nothing else is allowed by it.
+     It belongs into /usr/share/polkit-1/actions. -->
+<policyconfig>
+  <vendor>Pica</vendor>
+  <vendor_url>https://github.com/zz85/pica</vendor_url>
+  <action id="io.github.zz85.pica.show-hidden">
+    <description>Show hidden photos</description>
+    <message>Pica wants to show your hidden photos</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

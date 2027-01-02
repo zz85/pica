@@ -1,5 +1,6 @@
 //! Windows Hello: a face, a finger, or the PIN of the computer.
 
+use gpui::{App, Window};
 use std::time::Duration;
 use windows::{
     Security::Credentials::UI::{
@@ -15,7 +16,6 @@ use windows::{
 use windows_future::IAsyncOperation;
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
 
-pub const ASKS: bool = true;
 pub const BEHIND: &str = "In the sidebar, behind Windows Hello.";
 
 /// Whether the person in front of the computer is its user. An error says why that
@@ -55,6 +55,9 @@ fn obstacle(can: Availability) -> Option<&'static str> {
         }
     })
 }
+
+/// Windows knows by itself whether somebody is there.
+pub fn heed(_: &mut Window, _: &mut App) {}
 
 /// How long nobody has used the mouse or a key.
 pub fn idle() -> Duration {

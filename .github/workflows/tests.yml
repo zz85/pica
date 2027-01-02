@@ -39,7 +39,7 @@ jobs:
             libfontconfig-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev \
             libheif1 libheif-plugin-libde265 libheif-plugin-aomdec libheif-plugin-x265 \
             mesa-vulkan-drivers xvfb xdotool weston python3-pil fonts-dejavu-core \
-            libwebkit2gtk-4.1-0 dbus gnome-keyring pulseaudio \
+            libwebkit2gtk-4.1-0 dbus gnome-keyring pulseaudio polkitd pkexec \
             gstreamer1.0-plugins-{base,good,bad,ugly} gstreamer1.0-libav gstreamer1.0-pulseaudio
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -95,6 +95,23 @@ jobs:
             cargo test --release -p pica-cloud --lib -- --include-ignored keyring
           ' >> keyring.txt 2>&1 || failed=1
           python3 .github/trial/said.py keyring keyring.txt
+          exit $failed
+      # A desktop's question for a password, which a script answers.
+      - name: Polkit
+        if: ${{ !cancelled() }}
+        run: |
+          failed=0
+          export PICA_PASSWORD=$(openssl rand -hex 16)
+          echo "$USER:$PICA_PASSWORD" | sudo chpasswd
+          ask() {
+            cargo test --release -p pica --features shot --bins -- --include-ignored "$1" \
+              >> polkit.txt 2>&1
+          }
+          ask lock::system::tests::polkit_has_to_know || failed=1
+          sudo cp scripts/io.github.zz85.pica.policy /usr/share/polkit-1/actions/
+          sleep 2
+          ask lock::system::tests::polkit_asks || failed=1
+          python3 .github/trial/said.py polkit polkit.txt
           exit $failed
       - name: Window tests
         if: ${{ !cancelled() }}

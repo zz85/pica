@@ -15,7 +15,7 @@ Priorities, in order: browsing and culling, then filters and curves, then AI and
 - Events found by time and place, without sorting anything by hand
 - Photos from a camera that doesn't know where it was are put between those from the phone that was with it, and it's always clear which are a guess
 - Newest or oldest first, the same in every arrangement
-- Hidden photos aren't mentioned unless the user wants that, and only shown after Touch ID or a password
+- Hidden photos aren't mentioned unless the user wants that, and only shown after Touch ID, Windows Hello or a password
 - From any photo to every place it is in: all photos, event, folder, cloud library, albums
 - A timeline like a map: closer shows more photos and finer dates, further away the best of each month or year. The photo below the mouse grows, and says more. The others make room for it, or stay where they are if that is turned off
 - Folder tree, albums, tray for collecting a selection, date scrubber, Picasa-style velocity scroller

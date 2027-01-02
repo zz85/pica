@@ -108,14 +108,6 @@ impl Setting {
         }
     }
 
-    /// Whether this system has what it's about.
-    fn is_here(self) -> bool {
-        match self {
-            Self::Hidden => lock::ASKS,
-            _ => true,
-        }
-    }
-
     /// What it is until the user says otherwise.
     fn is_on_at_first(self) -> bool {
         use Setting::*;
@@ -126,8 +118,7 @@ impl Setting {
 impl Pica {
     pub fn has(&self, setting: Setting) -> bool {
         let chosen = self.library.setting(setting.name());
-        let is_on = chosen.map_or(setting.is_on_at_first(), |value| value == "on");
-        is_on && setting.is_here()
+        chosen.map_or(setting.is_on_at_first(), |value| value == "on")
     }
 
     /// Whether the user hasn't said anything about it.
@@ -203,7 +194,6 @@ impl Pica {
 
     pub fn settings(&self, cx: &mut Context<Self>) -> Div {
         let mut all = Setting::ALL.to_vec();
-        all.retain(|setting| setting.is_here());
         all.retain(|setting| *setting != Setting::Updates || self.updates.is_possible());
         // In a low window, they can be scrolled.
         div().min_h_0().mx(px(-8.0)).flex().flex_col().child(

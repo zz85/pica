@@ -34,6 +34,7 @@ linux)
   strip --strip-debug "$pica/pica"
   describe "$pica"
   python3 "$root/scripts/licenses.py" "$pica/Licenses.txt" x86_64-unknown-linux-gnu
+  cp "$root/scripts/io.github.zz85.pica.policy" "$pica/"
   cat > "$pica/io.github.zz85.pica.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application

@@ -13,7 +13,7 @@ use crate::{
     frame::Frame,
     improve::Improving,
     links::Links,
-    lock::Lock,
+    lock::{self, Lock},
     map, measure,
     movie::Movie,
     people::People,
@@ -1263,9 +1263,13 @@ impl Render for Pica {
         let alone = self.stage.borrow().is_playing();
         let entity = cx.entity_id();
         let (stage, library) = (self.stage.clone(), self.library.clone());
+        let secret = self.lock.is_open();
         let photos = canvas(
             |_, _, _| {},
-            move |_, _, window, _| {
+            move |_, _, window, cx| {
+                if secret {
+                    lock::heed(window, cx);
+                }
                 let mut stage = stage.borrow_mut();
                 if stage.draw() {
                     go_on(window, entity);
