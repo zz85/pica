@@ -4,6 +4,7 @@ use super::{
     Decode, Details, camera,
     exif::{About, Exif},
     heif::{self, Colors},
+    is_raw, raw,
 };
 use crate::export::{Format, Says};
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -25,8 +26,6 @@ use zune_jpeg::{
     },
 };
 
-/// There's nothing for undeveloped sensor data yet, and neither for AVIF.
-pub const READS_ALL: bool = false;
 /// Writing HEIC takes x265, whose license would then be Pica's too.
 pub const WRITES_HEIC: bool = false;
 
@@ -77,13 +76,15 @@ pub struct Original {
     kind: Kind,
     /// As it's stored, which may be on its side.
     size: (u32, u32),
+    /// The same for the photo, if this is only a smaller picture of it.
+    full: (u32, u32),
     exif: Option<Vec<u8>>,
     about: About,
 }
 
 fn is_heif(bytes: &[u8]) -> bool {
-    const BRANDS: [&[u8]; 8] = [
-        b"heic", b"heix", b"heim", b"heis", b"hevc", b"mif1", b"msf1", b"heif",
+    const BRANDS: [&[u8]; 10] = [
+        b"heic", b"heix", b"heim", b"heis", b"hevc", b"mif1", b"msf1", b"heif", b"avif", b"avis",
     ];
     let brand = bytes.get(4..12);
     brand.is_some_and(|brand| &brand[..4] == b"ftyp" && BRANDS.contains(&&brand[4..]))
@@ -104,7 +105,22 @@ fn damaged(error: impl std::fmt::Display) -> anyhow::Error {
 
 impl Original {
     pub fn open(path: &Path) -> Result<Self> {
-        Self::new(std::fs::read(path)?)
+        if !is_raw(path) {
+            return Self::new(std::fs::read(path)?);
+        }
+        let raw = raw::open(path)?;
+        let mut original = Self::new(raw.jpeg)?;
+        original.full = raw.full;
+        if let Some(exif) = raw.exif.as_deref().and_then(Exif::new) {
+            let (own, about) = (&original.about, exif.about());
+            let is_adobe = own.is_adobe || about.is_adobe;
+            // Some say more in the picture than around it.
+            if about.taken.is_some() || own.taken.is_none() {
+                original.about = About { is_adobe, ..about };
+                original.exif = raw.exif;
+            }
+        }
+        Ok(original)
     }
 
     pub fn from_bytes(image: &[u8]) -> Result<Self> {
@@ -141,6 +157,7 @@ impl Original {
             bytes,
             kind,
             size,
+            full: size,
             exif,
             about,
         })
@@ -162,7 +179,7 @@ impl Original {
     }
 
     pub fn details(&self) -> Result<Details> {
-        let (mut width, mut height) = self.size;
+        let (mut width, mut height) = self.full;
         if self.is_on_its_side() {
             (width, height) = (height, width);
         }

@@ -147,7 +147,7 @@ jobs:
       # Without "core", it would come with x265, which is GPL.
       - name: libheif
         run: |
-          "$VCPKG_INSTALLATION_ROOT/vcpkg" install "libheif[core,libde265]:x64-windows-release"
+          "$VCPKG_INSTALLATION_ROOT/vcpkg" install "libheif[core,libde265,aom]:x64-windows-release"
 
       - name: Build
         run: cargo build --release --locked --bin pica

@@ -1,5 +1,7 @@
 //! What cameras write about a photo. It's laid out like a TIFF file: lists of entries
 //! with a number each, which say where their values are.
+//!
+//! Most files with sensor data are made the same way, see `raw.rs`.
 
 use crate::dates;
 use anyhow::{Result, ensure};
@@ -24,12 +26,15 @@ pub struct Exif {
 }
 
 #[derive(Clone, Debug)]
-struct Entry {
-    tag: u16,
+pub struct Entry {
+    pub tag: u16,
     kind: u16,
     count: usize,
-    value: Range<usize>,
+    pub value: Range<usize>,
 }
+
+/// An entry to write: tag, kind, how many, and the value.
+type Said = (u16, u16, usize, Vec<u8>);
 
 /// What it says, as far as anybody here wants to know.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -95,6 +100,13 @@ impl Exif {
     /// The entries of a list, as far as they're inside. `base` is what places are
     /// counted from.
     fn list(&self, at: usize, base: usize) -> Vec<Entry> {
+        let mut all = self.list_all(at, base);
+        all.retain(|entry| entry.value.end <= self.bytes.len());
+        all
+    }
+
+    /// The same, with those whose values come later in the file than there are bytes.
+    pub fn list_all(&self, at: usize, base: usize) -> Vec<Entry> {
         let count = self.short(at).unwrap_or(0) as usize;
         let one = |number: usize| {
             let at = at + 2 + number * 12;
@@ -106,7 +118,7 @@ impl Exif {
                 _ => base.checked_add(self.long(at + 8)? as usize)?,
             };
             let value = start..start.checked_add(size)?;
-            (size > 0 && value.end <= self.bytes.len()).then_some(Entry {
+            (size > 0).then_some(Entry {
                 tag,
                 kind,
                 count,
@@ -117,8 +129,19 @@ impl Exif {
     }
 
     fn first(&self) -> Vec<Entry> {
-        self.long(4)
-            .map_or(Vec::new(), |at| self.list(at as usize, 0))
+        self.start().map_or(Vec::new(), |at| self.list(at, 0))
+    }
+
+    /// Where the first list is.
+    pub fn start(&self) -> Option<usize> {
+        self.long(4).map(|at| at as usize)
+    }
+
+    /// Where the list after this one is, if there's one.
+    pub fn next(&self, at: usize) -> Option<usize> {
+        let count = self.short(at)? as usize;
+        let next = self.long(at + 2 + count * 12)? as usize;
+        (next > 0).then_some(next)
     }
 
     /// A list that an entry leads to.
@@ -135,7 +158,7 @@ impl Exif {
         (!text.is_empty()).then_some(text)
     }
 
-    fn numbers(&self, entry: &Entry) -> Vec<f64> {
+    pub fn numbers(&self, entry: &Entry) -> Vec<f64> {
         let size = bytes_of(entry.kind);
         let signed = |at| self.long(at).map(|n| f64::from(n as i32));
         let one = |number: usize| {
@@ -153,7 +176,7 @@ impl Exif {
         (0..entry.count.min(64)).map_while(one).collect()
     }
 
-    fn number(&self, list: &[Entry], tag: u16) -> Option<f64> {
+    pub fn number(&self, list: &[Entry], tag: u16) -> Option<f64> {
         let entry = list.iter().find(|e| e.tag == tag)?;
         let first = self.numbers(entry).first().copied();
         first.filter(|n| n.is_finite())
@@ -230,6 +253,89 @@ impl Exif {
         (text.len() >= 16).then_some(text)
     }
 
+    /// Puts together what Canon has in a file of its own each: about the camera, the photo,
+    /// and the place.
+    pub fn joined(top: &Self, middle: &Self, bottom: Option<&Self>) -> Vec<u8> {
+        let all = |part: &Self, tags: &dyn Fn(u16) -> bool| -> Vec<Said> {
+            let list = part.first();
+            let list = list.iter().filter(|e| tags(e.tag) && e.tag != NOTE);
+            part.said(list)
+        };
+        let leads = |tag| tag != DETAILS && tag != PLACE;
+        let bottom = bottom.filter(|bottom| bottom.big == top.big);
+        top.written(
+            all(top, &leads),
+            all(middle, &leads),
+            bottom.map_or(Vec::new(), |bottom| all(bottom, &|_| true)),
+        )
+    }
+
+    fn said<'a>(&self, list: impl Iterator<Item = &'a Entry>) -> Vec<Said> {
+        list.map(|e| (e.tag, e.kind, e.count, self.bytes[e.value.clone()].to_vec()))
+            .collect()
+    }
+
+    fn as_long(&self, n: u32) -> Vec<u8> {
+        match self.big {
+            true => n.to_be_bytes().to_vec(),
+            false => n.to_le_bytes().to_vec(),
+        }
+    }
+
+    fn as_short(&self, n: u16) -> Vec<u8> {
+        match self.big {
+            true => n.to_be_bytes().to_vec(),
+            false => n.to_le_bytes().to_vec(),
+        }
+    }
+
+    /// Lists one after the other, each with its values behind it.
+    fn written(&self, mut top: Vec<Said>, middle: Vec<Said>, bottom: Vec<Said>) -> Vec<u8> {
+        let length = |list: &[Said], more: usize| {
+            let far = list.iter().map(|e| e.3.len()).filter(|size| *size > 4);
+            2 + (list.len() + more) * 12
+                + 4
+                + far.map(|size| size.next_multiple_of(2)).sum::<usize>()
+        };
+        let leads = 1 + usize::from(!bottom.is_empty());
+        let middle_at = 8 + length(&top, leads);
+        let bottom_at = middle_at + length(&middle, 0);
+        top.push((DETAILS, 4, 1, self.as_long(middle_at as u32)));
+        if !bottom.is_empty() {
+            top.push((PLACE, 4, 1, self.as_long(bottom_at as u32)));
+        }
+        let mut out = match self.big {
+            true => b"MM\0\x2a".to_vec(),
+            false => b"II\x2a\0".to_vec(),
+        };
+        out.extend(self.as_long(8));
+        for (number, mut list) in [top, middle, bottom].into_iter().enumerate() {
+            if number == 2 && list.is_empty() {
+                continue;
+            }
+            list.sort_by_key(|entry| entry.0);
+            let mut far = Vec::new();
+            let values = out.len() + 2 + list.len() * 12 + 4;
+            out.extend(self.as_short(list.len() as u16));
+            for (tag, kind, count, mut value) in list {
+                out.extend(self.as_short(tag));
+                out.extend(self.as_short(kind));
+                out.extend(self.as_long(count as u32));
+                if value.len() <= 4 {
+                    value.resize(4, 0);
+                    out.extend(value);
+                } else {
+                    out.extend(self.as_long((values + far.len()) as u32));
+                    far.extend(value);
+                    far.resize(far.len().next_multiple_of(2), 0);
+                }
+            }
+            out.extend([0; 4]);
+            out.extend(far);
+        }
+        out
+    }
+
     /// The same for a copy of the photo that's upright and has this size, in a new list.
     /// Leaves out what wouldn't be true any more, such as the small picture in it, and
     /// where it was taken unless that's wanted.
@@ -257,68 +363,15 @@ impl Exif {
                 && !matches!(tag, 0x2bc | 0x83bb | 0x8649 | 0xc4a5)
                 && tag < 0xc000
         };
-        let copied = |list: &[Entry]| -> Vec<(u16, u16, usize, Vec<u8>)> {
-            let list = list.iter().filter(keep);
-            list.map(|e| (e.tag, e.kind, e.count, self.bytes[e.value.clone()].to_vec()))
-                .collect()
-        };
-        let number = |n: u32| match self.big {
-            true => n.to_be_bytes(),
-            false => n.to_le_bytes(),
-        };
-        let short = |n: u16| match self.big {
-            true => n.to_be_bytes(),
-            false => n.to_le_bytes(),
-        };
+        let copied = |list: &[Entry]| self.said(list.iter().filter(keep));
         let (mut top, mut middle) = (copied(&first), copied(&details));
+        // Those of Panasonic's sensors.
+        top.retain(|entry| entry.0 >= PICTURES[0].start);
         let bottom = if with_place { copied(&place) } else { vec![] };
-        top.push((ORIENTATION, 3, 1, short(1).to_vec()));
-        middle.push((0xa002, 4, 1, number(size.0).to_vec()));
-        middle.push((0xa003, 4, 1, number(size.1).to_vec()));
-
-        // Lists one after the other, each with its values behind it.
-        let length = |list: &[(u16, u16, usize, Vec<u8>)], more: usize| {
-            let far = list.iter().map(|e| e.3.len()).filter(|size| *size > 4);
-            2 + (list.len() + more) * 12
-                + 4
-                + far.map(|size| size.next_multiple_of(2)).sum::<usize>()
-        };
-        let leads = 1 + usize::from(!bottom.is_empty());
-        let middle_at = 8 + length(&top, leads);
-        let bottom_at = middle_at + length(&middle, 0);
-        top.push((DETAILS, 4, 1, number(middle_at as u32).to_vec()));
-        if !bottom.is_empty() {
-            top.push((PLACE, 4, 1, number(bottom_at as u32).to_vec()));
-        }
-        let mut out = match self.big {
-            true => b"MM\0\x2a".to_vec(),
-            false => b"II\x2a\0".to_vec(),
-        };
-        out.extend(number(8));
-        for mut list in [top, middle, bottom] {
-            if list.is_empty() {
-                continue;
-            }
-            list.sort_by_key(|entry| entry.0);
-            let mut far = Vec::new();
-            let values = out.len() + 2 + list.len() * 12 + 4;
-            out.extend(short(list.len() as u16));
-            for (tag, kind, count, mut value) in list {
-                out.extend(short(tag));
-                out.extend(short(kind));
-                out.extend(number(count as u32));
-                if value.len() <= 4 {
-                    value.resize(4, 0);
-                    out.extend(value);
-                } else {
-                    out.extend(number((values + far.len()) as u32));
-                    far.extend(value);
-                    far.resize(far.len().next_multiple_of(2), 0);
-                }
-            }
-            out.extend([0; 4]);
-            out.extend(far);
-        }
+        top.push((ORIENTATION, 3, 1, self.as_short(1)));
+        middle.push((0xa002, 4, 1, self.as_long(size.0)));
+        middle.push((0xa003, 4, 1, self.as_long(size.1)));
+        let out = self.written(top, middle, bottom);
         // There's no more room in a JPEG.
         ensure!(out.len() < 65_500, "the camera wrote too much about it");
         Ok(out)
@@ -330,10 +383,10 @@ pub mod tests {
     use super::*;
 
     /// Tag, kind, how many, and the value.
-    type Said<'a> = (u16, u16, u32, &'a [u8]);
+    pub type Entry<'a> = (u16, u16, u32, &'a [u8]);
 
     /// Lists with these entries.
-    fn exif(big: bool, lists: [&[Said]; 3]) -> Vec<u8> {
+    pub fn exif(big: bool, lists: [&[Entry]; 3]) -> Vec<u8> {
         let number = |n: u32| match big {
             true => n.to_be_bytes(),
             false => n.to_le_bytes(),

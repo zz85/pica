@@ -19,8 +19,6 @@ use objc2_image_io::*;
 use pica_edit::Pixels;
 use std::{fs::File, path::Path};
 
-/// Whether every format in the lists can be read.
-pub const READS_ALL: bool = true;
 /// Whether pictures can also be written as HEIC.
 pub const WRITES_HEIC: bool = true;
 

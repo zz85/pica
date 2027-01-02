@@ -37,9 +37,9 @@ Pica isn't signed by a developer that Apple knows, so nobody but this repository
 
 ### Linux and Windows
 
-These are early previews. They start and show photos, but not everything has been tried there, so keep a copy of photos that matter. Browsing, culling, albums, search and editing work as on a Mac, for JPEG, HEIC, PNG, TIFF and WebP. Windows also has Google Photos and iCloud Photos, without playing their videos. Not there yet, and so not in the menus: Amazon Photos, any cloud library on Linux, videos and music, hidden photos on Linux, RAW, and looking for newer versions; [the whole list](docs/PARITY.md) has what each takes. Auto Picks, Clean Up and suggested albums first download a model of 690 MB there, after asking. How smooth it is depends on your graphics card, and nobody has measured that yet.
+These are early previews. They start and show photos, but not everything has been tried there, so keep a copy of photos that matter. Browsing, culling, albums, search and editing work as on a Mac, for JPEG, HEIC, AVIF, PNG, TIFF, WebP, and RAW with the JPEG that cameras put into it. Windows also has Google Photos and iCloud Photos, without playing their videos. Not there yet, and so not in the menus: Amazon Photos, any cloud library on Linux, videos and music, hidden photos on Linux, and looking for newer versions; [the whole list](docs/PARITY.md) has what each takes. Auto Picks, Clean Up and suggested albums first download a model of 690 MB there, after asking. How smooth it is depends on your graphics card, and nobody has measured that yet.
 
-- **Linux** has to be as new as Ubuntu 24.04, with an Intel or AMD processor and a graphics card that knows Vulkan. The line above puts Pica in `~/.local/opt`, and brings it up to date when you run it again. For HEIC photos, it needs `libheif` with a decoder, on Ubuntu and Debian: `sudo apt install libheif1 libheif-plugin-libde265`. To remove Pica, delete `~/.local/opt/pica`, `~/.local/bin/pica` and `~/.local/share/applications/io.github.zz85.pica.desktop`. Your library is in `~/.local/share/pica`.
+- **Linux** has to be as new as Ubuntu 24.04, with an Intel or AMD processor and a graphics card that knows Vulkan. The line above puts Pica in `~/.local/opt`, and brings it up to date when you run it again. For HEIC and AVIF photos, it needs `libheif` with decoders, on Ubuntu and Debian: `sudo apt install libheif1 libheif-plugin-libde265 libheif-plugin-aomdec`. To remove Pica, delete `~/.local/opt/pica`, `~/.local/bin/pica` and `~/.local/share/applications/io.github.zz85.pica.desktop`. Your library is in `~/.local/share/pica`.
 - **Windows** 10 or later, in PowerShell: `irm https://raw.githubusercontent.com/zz85/pica/main/scripts/install.ps1 | iex`. That puts Pica in `%LOCALAPPDATA%\Programs\Pica` and in the Start menu, and brings it up to date when you run it again. You can also unpack [Pica-windows-x86_64.zip](https://github.com/zz85/pica/releases/latest/download/Pica-windows-x86_64.zip) and open `pica.exe`. Windows then warns that it doesn't know who made it; **More info** has a button to run it anyway. Your library is in `%LOCALAPPDATA%\Pica`.
 
 ## Build it
@@ -166,7 +166,7 @@ cargo test --release --workspace --features pica/shot
 
 ## License
 
-Pica is under the [MIT license](LICENSE). What it's built from has its own, which are in the app under `Contents/Resources/Licenses.txt`, or in `Licenses.txt` next to it. Windows comes with [libheif](https://github.com/strukturag/libheif) and [libde265](https://github.com/strukturag/libde265) as files of their own, under the LGPL.
+Pica is under the [MIT license](LICENSE). What it's built from has its own, which are in the app under `Contents/Resources/Licenses.txt`, or in `Licenses.txt` next to it. Windows comes with [libheif](https://github.com/strukturag/libheif) and [libde265](https://github.com/strukturag/libde265) as files of their own, under the LGPL, and with [aom](https://aomedia.googlesource.com/aom/) for AVIF.
 
 ## Credits
 

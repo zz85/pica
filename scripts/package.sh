@@ -39,7 +39,7 @@ windows)
   rm -rf "$pica"
   mkdir "$pica"
   cp "$program" "$pica/pica.exe"
-  cp "$libraries/bin/heif.dll" "$libraries/bin/libde265.dll" "$pica/"
+  cp "$libraries/bin/heif.dll" "$libraries/bin/libde265.dll" "$libraries/bin/aom.dll" "$pica/"
   # What Microsoft's compiler needs everywhere, and lets everybody pass on. Not every
   # computer has it.
   studio=$("$(cygpath "$PROGRAMFILES (x86)")/Microsoft Visual Studio/Installer/vswhere.exe" \
@@ -50,7 +50,8 @@ windows)
   done | tr '[:upper:]' '[:lower:]' | grep -E '^(vcruntime|msvcp|concrt|vcomp)' | sort -u |
     while read -r name; do cp "$runtime/$name" "$pica/"; done
   python "$root/scripts/licenses.py" "$pica/Licenses.txt" x86_64-pc-windows-msvc \
-    "libheif=$libraries/share/libheif/copyright" "libde265=$libraries/share/libde265/copyright"
+    "libheif=$libraries/share/libheif/copyright" "libde265=$libraries/share/libde265/copyright" \
+    "aom=$libraries/share/aom/copyright"
   (cd "$folder" && rm -f pica.zip && python -m zipfile -c pica.zip Pica)
   python -m zipfile -l "$folder/pica.zip"
   ;;

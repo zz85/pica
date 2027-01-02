@@ -44,3 +44,17 @@ fn a_photo_of_a_phone_is_read_upright_and_in_its_own_colors() {
         }
     }
 }
+
+#[test]
+fn an_avif_is_a_photo_like_any_other() {
+    // Red on the left, and blue on the right.
+    let photo = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/library/two.avif");
+    assert_eq!(media::kind(&photo), Some(media::Kind::Photo));
+    let opened = media::open(&photo, 4096).unwrap();
+    assert_eq!(opened.full, (64, 48));
+    let at = |x: usize| &opened.pixels.rgba[(24 * 64 + x) * 4..][..3];
+    for (found, wanted) in [(at(10), [211, 61, 45]), (at(54), [41, 60, 212])] {
+        let apart = found.iter().zip(wanted).map(|(a, b)| a.abs_diff(b)).max();
+        assert!(apart < Some(8), "{found:?} instead of {wanted:?}");
+    }
+}

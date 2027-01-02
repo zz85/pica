@@ -7,8 +7,7 @@ In the order they're worked on:
 | What | Windows | Linux | On a Mac it's | What it takes |
 |---|---|---|---|---|
 | Hidden photos | there | missing | Touch ID | Something to ask that's the same on every desktop. Polkit needs a file that only an installer may write |
-| RAW | missing | missing | ImageIO | The JPEG that cameras put into these files, which is also what Pica shows on a Mac |
-| AVIF | missing | missing | ImageIO | A decoder for AV1 with a license that fits |
+| RAW without a JPEG in it, as from a few phones | missing | missing | ImageIO | Something that develops what the sensor saw. rawler does, under the LGPL |
 | Videos: in the library, playing, Live Photos, and those in cloud libraries | missing | missing | AVFoundation | Media Foundation on Windows. GStreamer or FFmpeg on Linux |
 | Music in slideshows | missing | missing | AVFoundation | The same |
 | Slideshows saved as videos | missing | missing | AVFoundation | The same, and its encoders |

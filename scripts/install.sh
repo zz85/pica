@@ -100,8 +100,8 @@ $missing"
   sed "s|^Exec=.*|Exec=\"$pica/pica\"|" "$pica/$id.desktop" > "$menu/$id.desktop"
   echo "Pica is in $pica. Open it from your desktop's menu, or with: $link"
   if ! ldconfig -p 2>/dev/null | grep -q "libheif\.so\.1"; then
-    echo "To see HEIC photos, install libheif with a decoder for HEVC. On Ubuntu and Debian:"
-    echo "  sudo apt install libheif1 libheif-plugin-libde265"
+    echo "To see HEIC and AVIF photos, install libheif with its decoders. On Ubuntu and Debian:"
+    echo "  sudo apt install libheif1 libheif-plugin-libde265 libheif-plugin-aomdec"
   fi
 }
 

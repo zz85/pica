@@ -1652,6 +1652,8 @@ The files are made in the folder `copied` in the library, in the background, and
 - **Colors.** Everything is in Display P3, as on a Mac. Neither system is told that, so the last step turns it into sRGB.
 - **Reading photos.** Without ImageIO, that's zune-jpeg for JPEG, libheif for HEIC, `image` for the rest, and moxcms for color profiles. All of it is built on Macs for the tests, too, which read the same photos in both ways and compare colors, sizes, dates and places. A JPEG is opened at a half, a quarter or an eighth of its size where that's enough.
 - **libheif stays a file of its own**, and so does libde265. Both are under the LGPL, which asks for that. Linux has them in its packages. On Windows, they're next to `pica.exe`, and nowhere else is looked for them. x265, which would write HEIC, is under the GPL and isn't there.
+- **RAW** is shown as the JPEG that the camera put into it, as on a Mac. `crates/pica-library/src/media/raw.rs` finds the largest one: most files have lists like TIFF, Canon's newer ones are boxes like a movie, and Fujifilm's say it at the start. Where nothing does, as with Olympus, it looks through the file. Usually 1 MB and the JPEG are read, not what the sensor saw. Of 35 files from 12 makers, 34 showed the same picture as on a Mac, with the same camera, date and place. One phone had put none into it. Most sizes are the same, or have the sensor's edges in them; Panasonic's sensitivity (ISO) isn't read.
+- **AVIF** is read by libheif as well, with a decoder for AV1: aom, under a BSD license. It's next to the others on Windows, and a package on Linux.
 - **The Trash on Linux** is the one that desktops share, with the note that lets them put things back. A drive that goes to the same place again is found by its number, as on a Mac.
 - **The Recycle Bin on Windows** is filled the way File Explorer does it (`IFileOperation`), which says where a file went, so `Ctrl-Z` can bring it back. Windows deletes files for good when their drive has no Recycle Bin, or not enough room in it. Pica says no to that as soon as it's told, and doesn't rely on it: until a file is surely in there, it has a second name in its own folder (a hard link, or a copy on drives that have no such links), and gets its old one back otherwise. So on memory cards, rejects stay where they are, and Pica says why.
 - **Keys** have `Ctrl` for `⌘`, and what Pica says about them does, too.
@@ -1662,13 +1664,15 @@ The files are made in the folder `copied` in the library, in the background, and
 - Videos, music, and slideshows as videos, which AVFoundation does
 - Hidden photos on Linux, as nobody asks who it is
 - HEIC as a format to export
-- Undeveloped photos (RAW) and AVIF
+- RAW without a JPEG in it
 - Pica replacing itself. Running the line that installs it again does, `scripts/install.sh` on Linux and `scripts/install.ps1` on Windows
 
 **How it's checked**: GitHub runs the same tests there as here, those with the real window too, on a screen that nobody sees. So far that's only on the branch `feat/linux-windows`: on 1 January 2027, a third of the window tests still failed on Linux, mostly because they click where a Mac has its buttons, and Windows was too slow to finish them. Without a graphics card, the processor draws. So they say that pictures are right, and nothing about speed. `pica --measure` does, on a computer with a card.
 
 **Downloads**: every push makes all three, and starts the finished ones once. A release waits for all of them, so a version is the same everywhere. If GitHub had no Mac for one of them, "Re-run failed jobs" makes the release after all. `scripts/package.sh` puts them together: a folder in an archive, with the licenses of what's inside. Linux has to be as new as Ubuntu 24.04, because ONNX Runtime was built for that. Windows gets the files that Microsoft's compiler needs, which everybody may pass on.
 **Alternatives Considered**:
+- To develop RAW: rawler can, but photos would look different from what the camera showed, and from how the Mac has them
+- dav1d for AVIF: faster than aom, but vcpkg makes it a plugin in a folder of its own
 - Photos in a window of their own behind GPUI's: they come apart while moving, and Wayland doesn't allow it
 - Drawing photos into pictures that GPUI shows: each frame would go from the graphics card to memory and back
 - To wait for `NativeView` on both: nobody has announced it

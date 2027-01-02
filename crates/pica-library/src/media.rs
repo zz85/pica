@@ -18,6 +18,9 @@ mod heif;
 #[path = "media/other.rs"]
 #[allow(dead_code, reason = "not all of it is compared")]
 mod portable;
+#[cfg(any(test, not(target_os = "macos")))]
+#[cfg_attr(target_os = "macos", allow(dead_code, reason = "a Mac has ImageIO"))]
+mod raw;
 
 use crate::{
     clips,
@@ -47,10 +50,9 @@ const RAW: [&str; 10] = [
     "dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2", "pef", "srw",
 ];
 /// The last is what an Insta360 calls its JPEGs.
-const OTHER: [&str; 10] = [
-    "jpg", "jpeg", "jpe", "png", "tif", "tiff", "webp", "gif", "bmp", "insp",
+const OTHER: [&str; 11] = [
+    "jpg", "jpeg", "jpe", "png", "tif", "tiff", "webp", "gif", "bmp", "avif", "insp",
 ];
-const NEWER: [&str; 1] = ["avif"];
 const VIDEO: [&str; 8] = ["mov", "mp4", "m4v", "qt", "3gp", "avi", "mts", "m2ts"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,7 +80,7 @@ pub fn is_video(path: &Path) -> bool {
 pub fn kind(path: &Path) -> Option<Kind> {
     let extension = extension(path);
     let is = |list: &[&str]| list.contains(&extension.as_str());
-    if is(&PREVIEWED) || is(&OTHER) || codec::READS_ALL && (is(&RAW) || is(&NEWER)) {
+    if is(&PREVIEWED) || is(&OTHER) || is(&RAW) {
         Some(Kind::Photo)
     } else {
         (HAS_VIDEOS && is(&VIDEO)).then_some(Kind::Video)
