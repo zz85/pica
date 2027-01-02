@@ -1741,7 +1741,7 @@ And 60 photos in four versions each, two of them blurred or dark: the 60 groups 
 - **Pica has a player of its own**, because those of Windows draw into a window or a picture of theirs, which would be above the photos and couldn't be zoomed. A thread reads pictures a little ahead, and the sound says what time it is: a picture that comes late is left out, and nobody hears a gap. Without speakers, a clock does.
 - **The graphics card decodes** if it can, and the processor otherwise. Pictures go through memory from there to wgpu, as they're made by another interface. They're small for that: how bright each pixel is, and the colors at half the size.
 - **Colors are those that macOS makes**, which has its own idea of how videos look. That was measured with pictures of every brightness, for usual videos and both kinds of HDR, and a shader does the same. So a video looks the same on both, and next to its photo.
-- **HEVC** is what iPhones and many others film in. Windows only has it with an extension from Microsoft's store, which most new computers come with. Without it, Pica names the one that's missing. Such videos are listed all the same.
+- **HEVC** is what iPhones and many others film in. Windows only has it with an extension from Microsoft's store, which most new computers come with. Without it, such videos are listed as grey pictures with their length, and [open in another app](#feature-videos-open-in-another-app-where-pica-has-no-player), while Pica says what's missing. Once it's there, they get their pictures by themselves.
 - **When it was filmed**, and what belongs to a Live Photo, Pica reads from the file itself, as Windows only says the world's time.
 - **Saved slideshows** are H.264 up to 1080p and HEVC above, by quality, as on a Mac. Without a part of the graphics card that's made for it, the processor compresses them, and where nothing can write HEVC, it's H.264.
 
@@ -1758,15 +1758,15 @@ And 60 photos in four versions each, two of them blurred or dark: the 60 groups 
 ## [Feature] Videos open in another app where Pica has no player
 
 **Date**: 2027-01-02
-**Status**: Decided. It works on a Mac that pretends to have no player, and hasn't been tried on Windows yet
-**Context**: On Windows, cloud libraries show their videos, with a picture and how long they are. Both come from the service, so a video looks as if it could be played. It can't: reading videos is AVFoundation's part, and a player with Media Foundation takes a while to build.
+**Status**: Decided. It works on a Mac that pretends to have no player. Since [videos play on Windows](#technical-videos-on-windows), it's for those in a format that Windows doesn't know, also on disks and drives
+**Context**: On Windows, cloud libraries show their videos, with a picture and how long they are. Both come from the service, so a video looks as if it could be played. Without a player, or without what it takes for that format, it can't.
 **Decision**: The button over such a video, or `Space`, gets the original and opens it in the system's own player. It says so below the button, because another app comes to the front.
 - **Only what's called like a video is opened.** The system looks at a file's name to find an app for it, and in the cloud that can be any name. A `film.mp4.exe` would be started.
 - **It's gone when Pica quits**, like those that are watched on a Mac. Hidden ones already go when hidden photos are locked again, or when another video is opened. If the other app still has one open, Windows doesn't let go of it, and Pica deletes it the next time it starts.
 - **Slideshows show its picture**, for as long as a photo. Until now, they got the whole video first, and then said that it can't be played.
 - `--videos elsewhere` makes a hidden run on a Mac do all this, and say what it would open instead of doing it.
 **Alternatives Considered**:
-- To wait for a player of its own: that's still to come, and this stays for videos that it can't read. Many of an iPhone are HEVC, which Windows only plays with an extension
+- To only say what's missing: Windows' own player offers to get it, and others, such as VLC, don't need it
 - To only offer a download: it's there, but nobody looks for it after pressing play
 - The smaller versions that services make for their own players: they'd start sooner and need no extension. A good next step for iCloud
 **Consequences**:

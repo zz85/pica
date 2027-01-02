@@ -29,7 +29,7 @@ const LOOK: Duration = Duration::from_millis(50);
 pub(crate) fn named(path: &Path, error: anyhow::Error) -> anyhow::Error {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     match path.exists() {
-        true => anyhow!("“{name}” can't be played: {error:#}"),
+        true => error.context(format!("“{name}” can't be played")),
         false => anyhow!("“{name}” isn't there any more"),
     }
 }

@@ -137,6 +137,15 @@ pub fn describe(movie: &Path, says: &[(&str, &str)], turned: bool) -> Result<()>
     Ok(fs::write(movie, file)?)
 }
 
+/// Has a movie say that its pictures are in a format that nobody knows.
+pub fn disguise(movie: &Path) -> Result<()> {
+    let mut file = fs::read(movie)?;
+    let at = file.windows(4).rposition(|four| four == b"avc1");
+    let at = at.context("it's in another format")?;
+    file[at..at + 4].copy_from_slice(b"what");
+    Ok(fs::write(movie, file)?)
+}
+
 /// What an iPhone writes for a Live Photo: a note by the maker, which has the identifier.
 pub fn live_photo(pixels: Pixels, identifier: &str) -> Result<Vec<u8>> {
     let entry = |tag: u16, kind: u16, count: usize, value: u32| {

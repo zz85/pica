@@ -9,16 +9,21 @@ use crate::{
     panel::{Track, knob_line},
     photo_view::mark,
     play::{ALONE, Sign, drawing, sign},
-    stage::{PANEL, STRIP, TOOLBAR},
+    stage::{PANEL, STRIP, Stage, TOOLBAR},
     system::Awake,
     text,
     window::{ACCENT, BORDER, Pica, SECONDARY},
 };
+use anyhow::Result;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, IntoElement, MouseButton, MouseDownEvent,
     MouseMoveEvent, Pixels, Point, Task, div, prelude::*, px, relative, rgb, rgba,
 };
-use pica_library::{HAS_VIDEOS, Journey, Original, clips::Playing};
+use pica_library::{
+    HAS_VIDEOS, Journey, Original,
+    clips::{Clip, Playing},
+    media::Unknown,
+};
 use std::{
     cell::Cell,
     path::Path,
@@ -188,6 +193,26 @@ impl Drop for Player {
     }
 }
 
+impl Stage {
+    /// Plays a video or a Live Photo that somebody waits for, or nobody does any more.
+    fn start(&mut self, clip: Result<Clip>, which: (u32, bool), quiet: bool) -> Result<()> {
+        match clip.and_then(|clip| self.project(clip, which)) {
+            Ok(mut playing) => {
+                playing.mute(quiet || ALONE);
+                if let Some(player) = &mut self.player {
+                    player.playing = Some(playing);
+                    player.play(true);
+                }
+                Ok(())
+            }
+            Err(error) => {
+                self.player = None;
+                Err(error)
+            }
+        }
+    }
+}
+
 /// What lasts longer than a video.
 #[derive(Default)]
 pub struct Projector {
@@ -279,12 +304,12 @@ impl Pica {
         }
         match plays_here() {
             true => self.start_player(photo, false, cx),
-            false => self.lend_video(photo, cx),
+            false => self.lend_video(photo, "Opening it in your video player".into(), cx),
         }
     }
 
-    /// Opens a video in the system's own player, once all of it is there.
-    fn lend_video(&mut self, photo: u32, cx: &mut Context<Self>) {
+    /// Opens a video in the system's own player, once all of it is there, and says so.
+    fn lend_video(&mut self, photo: u32, words: String, cx: &mut Context<Self>) {
         let journey = self.await_video(photo, false, cx);
         let lend = self.library.lender();
         let (on_it, wanted) = (journey.clone(), journey);
@@ -301,7 +326,7 @@ impl Pica {
                         hand_over(&original.file, cx);
                         this.take_video_back(cx);
                         this.projector.lent = Some(original);
-                        this.say("Opening it in your video player", cx);
+                        this.say(words, cx);
                     }
                     Err(error) => this.library.warn(format!("{error:#}.")),
                 }
@@ -362,18 +387,15 @@ impl Pica {
                     return;
                 }
                 let quiet = this.projector.quiet;
-                let stage = &mut *this.stage.borrow_mut();
-                match opened.and_then(|clip| stage.project(clip, (photo, live))) {
-                    Ok(mut playing) => {
-                        playing.mute(quiet || ALONE);
-                        if let Some(player) = &mut stage.player {
-                            player.playing = Some(playing);
-                            player.play(true);
+                let started = this.stage.borrow_mut().start(opened, (photo, live), quiet);
+                if let Err(error) = started {
+                    // Others may know more formats than the system, or offer to get them.
+                    match error.downcast_ref::<Unknown>().filter(|_| !live) {
+                        Some(why) => {
+                            let words = format!("{why}, so it opens in your video player");
+                            this.lend_video(photo, words, cx);
                         }
-                    }
-                    Err(error) => {
-                        stage.player = None;
-                        this.library.warn(format!("{error:#}."));
+                        None => this.library.warn(format!("{error:#}.")),
                     }
                 }
                 cx.notify();

@@ -296,3 +296,24 @@ fn a_saved_slideshow_has_its_videos_and_their_sound() {
     };
     assert!(loud(1) < 0.02 && loud(4) > 0.4, "{} {}", loud(1), loud(4));
 }
+
+/// That's how it is for most videos of iPhones while Windows has no extension for them.
+#[cfg(windows)]
+#[test]
+fn a_video_in_an_unknown_format_opens_in_another_app() {
+    let desk = Desk::with_video("unknown");
+    let path = desk.dir.join("photos/2026-03-05_10-00-00_000.mp4");
+    pica_library::watch::disguise(&path).unwrap();
+    let (output, picture) = desk.run(&format!("{FIRST} space"));
+    let told = String::from_utf8(output.stdout).unwrap();
+    let opened = told
+        .lines()
+        .find_map(|line| line.strip_prefix("opened: "))
+        .unwrap();
+    assert!(opened.ends_with("2026-03-05_10-00-00_000.mp4"), "{opened}");
+    // There's nothing to see of it but the button.
+    let picture = image::open(picture).unwrap().to_rgba8();
+    let [nothing, button] = [(720, 300), (720, 435)].map(|place| at(&picture, place));
+    assert!(nothing.iter().all(|c| *c < 60), "{nothing:?}");
+    assert!(button.iter().all(|c| *c > 200), "{button:?}");
+}

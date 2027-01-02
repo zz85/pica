@@ -389,7 +389,7 @@ mod tests {
         fs::write(place("notes.mp3"), "la la la").unwrap();
         let open = |names: &[&str]| {
             let songs: Vec<PathBuf> = names.iter().map(|name| place(name)).collect();
-            Songs::open(&songs).err().map(|error| error.to_string())
+            Songs::open(&songs).err().map(|error| format!("{error:#}"))
         };
         assert_eq!(open(&["good.wav"]), None);
         assert!(open(&[]).is_some());

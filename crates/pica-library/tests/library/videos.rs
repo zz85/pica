@@ -338,3 +338,31 @@ fn videos_in_the_cloud_are_fetched_to_be_watched() {
     library.connect("amazon");
     wait("it to be forgotten", || (on_the_way() == 0).then_some(()));
 }
+
+/// On a Mac, such a video isn't listed, as there's next to nothing that macOS doesn't know.
+#[cfg(windows)]
+#[test]
+fn a_video_in_an_unknown_format_is_listed() {
+    let temp = Temp::new("unknown");
+    let trip = temp.folder("trip");
+    let path = trip.join("2026-04-01_10-00-02.mp4");
+    video(&path, 1.5, [200, 40, 40]);
+    pica_library::watch::disguise(&path).unwrap();
+    let library = open(&temp.folder("library"));
+    library.look_at(&trip);
+    let status = settled(&library, "the video", |view, _| view.photos.len() == 1);
+    assert_eq!((status.sources[0].contents.videos, status.problems), (1, 0));
+    let photo = library.view().photos[0];
+    let seconds = library.view().videos[&photo];
+    assert!((1.4..1.6).contains(&(seconds as f64)), "{seconds}");
+    // It's as large as it would be, and says why it can't be played.
+    let opened = media::open(&path, 320).unwrap();
+    assert_eq!((opened.pixels.width, opened.pixels.height), (320, 180));
+    assert_eq!(opened.full, (640, 360));
+    let error = library.projector()(photo, &Journey::default())
+        .err()
+        .unwrap();
+    let why = error.downcast_ref::<media::Unknown>().unwrap();
+    assert!(why.to_string().contains("format"), "{why}");
+    assert!(error.to_string().contains("can't be played"), "{error}");
+}

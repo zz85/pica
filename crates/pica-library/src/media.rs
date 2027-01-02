@@ -33,6 +33,7 @@ use codec::{Original, tidy};
 pub use codec::{Picture, WRITES_HEIC};
 use pica_edit::Pixels;
 use std::{
+    fmt,
     fs::File,
     io::Read,
     path::{Path, PathBuf},
@@ -40,6 +41,8 @@ use std::{
 
 /// Shortest side of a thumbnail, so that its middle square fills a large cell.
 pub const THUMB: u32 = 512;
+/// What a video looks like that can't be read, like a photo that isn't there yet.
+const BLANK: u8 = 0x2a;
 /// Longest side, for panoramas.
 pub const LONGEST: u32 = 2048;
 
@@ -224,11 +227,20 @@ pub struct Reading {
 pub fn read(path: &Path) -> Result<Reading> {
     if is_video(path) {
         let details = clips::about(path)?.details;
-        let (tiles, thumb) = still(path, (details.width, details.height))?;
+        let size = (details.width, details.height);
+        let (tiles, thumb) = match still(path, size) {
+            Ok((tiles, thumb)) => (tiles, Some(thumb)),
+            Err(error) => {
+                let side = tiles::SIZES[2];
+                let blank = blank(&error, (side, side)).ok_or(error)?;
+                // So that there's another try each time that it's on screen.
+                (Picture::from_pixels(blank)?.tiles()?, None)
+            }
+        };
         return Ok(Reading {
             details,
             tiles,
-            thumb: Some(thumb),
+            thumb,
         });
     }
     tidy(|| {
@@ -275,6 +287,28 @@ fn still(video: &Path, size: (u32, u32)) -> Result<([Vec<u8>; 3], Vec<u8>)> {
     Ok((picture.tiles()?, picture.jpeg()?))
 }
 
+/// Nothing is wrong with a video, but the system doesn't know its format. Says what to do
+/// about that.
+#[derive(Debug)]
+pub struct Unknown(pub String);
+
+impl fmt::Display for Unknown {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unknown {}
+
+/// What stands for a video in a format that the system doesn't know. The list should be
+/// complete, and another app may play it. Any other error is still one.
+fn blank(error: &anyhow::Error, (width, height): (u32, u32)) -> Option<Pixels> {
+    let grey = |_, _| [BLANK; 3];
+    error
+        .is::<Unknown>()
+        .then(|| Pixels::from_fn(width, height, grey))
+}
+
 /// How long the longest side of a thumbnail is, for a photo of some size.
 fn thumb_size((width, height): (u32, u32)) -> u32 {
     let (short, long) = (width.min(height) as u64, width.max(height) as u64);
@@ -306,8 +340,14 @@ pub struct Opened {
 pub fn open(path: &Path, longest: u32) -> Result<Opened> {
     if is_video(path) {
         let details = clips::about(path)?.details;
+        let pixels = clips::still(path, longest).and_then(|picture| picture.pixels());
+        let pixels = pixels.or_else(|error| {
+            let scale = longest as f64 / details.width.max(details.height).max(1) as f64;
+            let side = |side: u32| ((side as f64 * scale.min(1.0)) as u32).max(1);
+            blank(&error, (side(details.width), side(details.height))).ok_or(error)
+        });
         return Ok(Opened {
-            pixels: clips::still(path, longest)?.pixels()?,
+            pixels: pixels?,
             full: (details.width, details.height),
             original: true,
             own: None,

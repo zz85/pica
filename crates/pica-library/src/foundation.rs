@@ -3,6 +3,7 @@
 //! it.
 
 use crate::{
+    media::Unknown,
     movie::Movie,
     music::{SAMPLES, Tape, named},
     sound::{Output, Resampler, Track, both_ears},
@@ -573,7 +574,7 @@ impl Film {
         };
         if !kinds.iter().any(|kind| fits(kind).is_ok()) {
             let compressed = unsafe { native.GetGUID(&MF_MT_SUBTYPE) }.unwrap_or_default();
-            bail!(missing(compressed));
+            bail!(Unknown(missing(compressed)));
         }
         // SAFETY: as above.
         let kind = unsafe { reader.GetCurrentMediaType(PICTURES) }.map_err(reason)?;
