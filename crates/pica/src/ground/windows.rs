@@ -1,39 +1,182 @@
 //! The lower of the two layers that a window has. GPUI has the upper one, which can be
 //! seen through. See `vendor/README.md`.
 
-use super::{FORMAT, Next};
-use anyhow::{Context as _, Result};
+use super::{
+    FORMAT, Next,
+    proof::{Proof, Table},
+};
+use anyhow::{Context as _, Result, bail};
 use gpui::{App, Empty, IntoElement, Window};
 use pica_edit::Gpu;
+use pica_library::media::colors_of;
+use std::{
+    ffi::OsString,
+    mem::zeroed,
+    os::windows::ffi::OsStringExt as _,
+    path::PathBuf,
+    ptr::{null, null_mut},
+    sync::mpsc::{Receiver, TryRecvError, channel},
+    thread,
+    time::{Duration, Instant},
+};
+use wgpu::rwh::{HasWindowHandle, RawWindowHandle};
+use windows_sys::Win32::{
+    Devices::Display::{
+        DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+        DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
+        DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO,
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME, DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes,
+        QDC_ONLY_ACTIVE_PATHS, QueryDisplayConfig,
+    },
+    Foundation::HWND,
+    Graphics::Gdi::{
+        CreateDCW, DeleteDC, GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFOEXW,
+        MonitorFromWindow,
+    },
+    UI::ColorSystem::GetICMProfileW,
+};
 
-/// Windows takes what's in the window for sRGB, so this turns Display P3 into that.
-const SHADER: &str = "
-@group(0) @binding(0) var picture: texture_2d<f32>;
+/// How long photos wait for what a screen has to be told. After that, it gets sRGB.
+const PATIENCE: Duration = Duration::from_secs(1);
 
-@vertex
-fn vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
-    let at = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
-    return vec4<f32>(at * 2.0 - 1.0, 0.0, 1.0);
+/// Which screen the window is on.
+struct Screen {
+    window: HWND,
+    monitor: HMONITOR,
+    /// What to tell it, if somebody is finding that out.
+    table: Option<(Receiver<Option<Table>>, Instant)>,
 }
 
-// From the primaries of Display P3 to those of sRGB, both without a curve.
-const TO_SRGB = mat3x3<f32>(
-    1.2249401, -0.0420569, -0.0196376,
-    -0.2249402, 1.0420571, -0.0786361,
-    0.0, 0.0, 1.0982735,
-);
+impl Screen {
+    fn new(window: HWND) -> Self {
+        Self {
+            window,
+            monitor: null_mut(),
+            table: None,
+        }
+    }
 
-@fragment
-fn fragment(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
-    let wide = textureLoad(picture, vec2<u32>(at.xy), 0).rgb;
-    return vec4<f32>(saturate(TO_SRGB * wide), 1.0);
+    /// Has to be asked before every picture. If it's another one than before, it takes a
+    /// moment until there's something to tell it.
+    fn news(&mut self) -> News {
+        // SAFETY: a window that isn't there any more is on the nearest one, too.
+        let monitor = unsafe { MonitorFromWindow(self.window, MONITOR_DEFAULTTONEAREST) };
+        if monitor != self.monitor {
+            self.monitor = monitor;
+            let (done, table) = channel();
+            let monitor = monitor as usize;
+            // That's in a file, and there are many colors to work out.
+            thread::spawn(move || {
+                let _ = done.send(profile_of(monitor as HMONITOR).and_then(|p| colors_of(&p)));
+            });
+            self.table = Some((table, Instant::now()));
+        }
+        let Some((table, since)) = &self.table else {
+            return News::Same;
+        };
+        let found = match table.try_recv() {
+            Ok(found) => found,
+            Err(TryRecvError::Empty) if since.elapsed() < PATIENCE => return News::Later,
+            Err(_) => None,
+        };
+        self.table = None;
+        News::Other(found)
+    }
 }
-";
+
+enum News {
+    Same,
+    Later,
+    /// It has to be told these from now on, or takes sRGB.
+    Other(Option<Table>),
+}
+
+/// The file that says what a screen's colors are. None if Windows itself takes care of that,
+/// for HDR or for any screen since Windows 11: then a window is sRGB.
+fn profile_of(monitor: HMONITOR) -> Option<Vec<u8>> {
+    // SAFETY: everything is as large as it says, and the texts end with a zero.
+    unsafe {
+        let mut about: MONITORINFOEXW = zeroed();
+        about.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(monitor, (&raw mut about).cast()) == 0 || is_managed(&about.szDevice) {
+            return None;
+        }
+        let screen = CreateDCW(null(), about.szDevice.as_ptr(), null(), null());
+        if screen.is_null() {
+            return None;
+        }
+        let mut path = [0u16; 1024];
+        let mut length = path.len() as u32;
+        let has = GetICMProfileW(screen, &mut length, path.as_mut_ptr()) != 0;
+        DeleteDC(screen);
+        let end = path.iter().position(|letter| *letter == 0)?;
+        let path = PathBuf::from(OsString::from_wide(&path[..end]));
+        // Without a folder, it's in the one for all of them.
+        let path = match path.is_absolute() {
+            true => path,
+            false => PathBuf::from(std::env::var_os("SystemRoot")?)
+                .join(r"System32\spool\drivers\color")
+                .join(path),
+        };
+        has.then(|| std::fs::read(path).ok()).flatten()
+    }
+}
+
+/// Whether Windows turns colors into those of a screen by itself.
+///
+/// SAFETY: the name has to end with a zero.
+unsafe fn is_managed(name: &[u16]) -> bool {
+    /// In what Windows says about it: that it's on, and that it is for what isn't HDR.
+    const ON: u32 = 0b110;
+    // SAFETY: Windows is told how large everything is, and how much there's room for.
+    unsafe {
+        let (mut paths, mut modes) = (0, 0);
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths, &mut modes) != 0 {
+            return false;
+        }
+        let mut all: Vec<DISPLAYCONFIG_PATH_INFO> = vec![zeroed(); paths as usize];
+        let mut others: Vec<DISPLAYCONFIG_MODE_INFO> = vec![zeroed(); modes as usize];
+        let found = QueryDisplayConfig(
+            QDC_ONLY_ACTIVE_PATHS,
+            &mut paths,
+            all.as_mut_ptr(),
+            &mut modes,
+            others.as_mut_ptr(),
+            null_mut(),
+        );
+        if found != 0 {
+            return false;
+        }
+        all.iter().take(paths as usize).any(|path| {
+            let mut source: DISPLAYCONFIG_SOURCE_DEVICE_NAME = zeroed();
+            source.header = DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+                size: size_of_val(&source) as u32,
+                adapterId: path.sourceInfo.adapterId,
+                id: path.sourceInfo.id,
+            };
+            if DisplayConfigGetDeviceInfo(&mut source.header) != 0
+                || source.viewGdiDeviceName[..] != name[..]
+            {
+                return false;
+            }
+            let mut colors: DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO = zeroed();
+            colors.header = DISPLAYCONFIG_DEVICE_INFO_HEADER {
+                r#type: DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO,
+                size: size_of_val(&colors) as u32,
+                adapterId: path.targetInfo.adapterId,
+                id: path.targetInfo.id,
+            };
+            DisplayConfigGetDeviceInfo(&mut colors.header) == 0 && colors.Anonymous.value & ON != 0
+        })
+    }
+}
 
 pub struct Ground {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
-    pipeline: wgpu::RenderPipeline,
+    screen: Screen,
+    proof: Proof,
     /// What's drawn to, and how the shader gets it.
     picture: Option<(wgpu::Texture, wgpu::BindGroup)>,
 }
@@ -71,36 +214,19 @@ impl Ground {
             .context("this graphics card can't draw to the window")?;
         config.format = FORMAT;
         config.present_mode = wgpu::PresentMode::AutoVsync;
-        let device = &gpu.device;
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("ground"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
-        });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("ground"),
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: None,
-                buffers: &[],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: None,
-                targets: &[Some(FORMAT.into())],
-                compilation_options: Default::default(),
-            }),
-            primitive: Default::default(),
-            depth_stencil: None,
-            multisample: Default::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(window)?.as_raw()
+        else {
+            bail!("that's no window");
+        };
+        let mut screen = Screen::new(handle.hwnd.get() as HWND);
+        // So that it's there when the first photos are.
+        screen.news();
+        let proof = Proof::new(&gpu.device, &gpu.queue, None);
         let ground = Self {
             surface,
             config,
-            pipeline,
+            screen,
+            proof,
             picture: None,
         };
         Ok((gpu, ground))
@@ -132,16 +258,7 @@ impl Ground {
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
-        let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("ground"),
-            layout: &self.pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(
-                    &picture.create_view(&Default::default()),
-                ),
-            }],
-        });
+        let group = self.proof.of(&gpu.device, &picture);
         self.picture = Some((picture.clone(), group));
         picture
     }
@@ -150,6 +267,14 @@ impl Ground {
         if (width, height) != (self.config.width, self.config.height) {
             (self.config.width, self.config.height) = (width, height);
             self.surface.configure(&gpu.device, &self.config);
+        }
+        match self.screen.news() {
+            News::Same => {}
+            News::Later => return Next::Later,
+            News::Other(table) => {
+                self.proof = Proof::new(&gpu.device, &gpu.queue, table.as_ref());
+                self.picture = None;
+            }
         }
         let window = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t)
@@ -171,26 +296,30 @@ impl Ground {
             return;
         };
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        let view = frame.window.texture.create_view(&Default::default());
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("ground"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                    depth_slice: None,
-                })],
-                ..Default::default()
-            });
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, group, &[]);
-            pass.draw(0..3, 0..1);
-        }
+        self.proof.draw(&mut encoder, group, &frame.window.texture);
         gpu.queue.submit([encoder.finish()]);
         gpu.queue.present(frame.window);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_says_what_its_screens_show() {
+        let mut screen = Screen::new(null_mut());
+        let started = Instant::now();
+        let found = loop {
+            match screen.news() {
+                News::Other(found) => break found,
+                News::Same => panic!("it was never asked"),
+                News::Later => thread::sleep(Duration::from_millis(5)),
+            }
+        };
+        assert!(started.elapsed() < PATIENCE, "nobody answered");
+        // Nearly all of them are sRGB as far as anybody knows.
+        assert!(found.is_none_or(|table| table.len() > 1000));
+        assert!(matches!(screen.news(), News::Same));
     }
 }

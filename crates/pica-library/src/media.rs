@@ -21,6 +21,12 @@ mod portable;
 #[cfg(any(test, not(target_os = "macos")))]
 #[cfg_attr(target_os = "macos", allow(dead_code, reason = "a Mac has ImageIO"))]
 mod raw;
+#[cfg(any(test, not(target_os = "macos")))]
+#[cfg_attr(
+    target_os = "macos",
+    allow(dead_code, reason = "a Mac does that by itself")
+)]
+mod screen;
 
 use crate::{
     clips,
@@ -32,6 +38,8 @@ use anyhow::{Context, Result, ensure};
 use codec::{Original, tidy};
 pub use codec::{Picture, get_ready, writes_heic};
 use pica_edit::{Pixels, Scene};
+#[cfg(not(target_os = "macos"))]
+pub use screen::colors_of;
 use std::{
     fmt,
     fs::File,

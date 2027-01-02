@@ -5,6 +5,8 @@
 #[cfg_attr(target_os = "linux", path = "ground/linux.rs")]
 #[cfg_attr(windows, path = "ground/windows.rs")]
 mod own;
+#[cfg(any(test, windows))]
+mod proof;
 
 pub use own::{Frame, Ground, prepare};
 
