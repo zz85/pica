@@ -1614,7 +1614,7 @@ The files are made in the folder `copied` in the library, in the background, and
 ## [Feature] Photos can be made larger
 
 **Date**: 2027-01-01
-**Status**: Decided, working on a Mac. Elsewhere it runs on the processor, and how long that takes wasn't measured there
+**Status**: Decided, working on a Mac. On Windows, graphics cards do it since 2 January 2027, which nobody has tried or measured yet. On Linux, it runs on the processor
 **Context**: A 360° photo of 4,000 pixels has about 750 for what's on the screen while looking around, so it looks soft. Old photos and small copies do, too. The user wants a good and fast model that runs here, and to say which one.
 **Decision**: **Upscale** (`⇧E`) makes the open or selected photos larger. Pressed again, it stops, or goes back to their own pixels. Which way it's done is in the settings and in the menu **Photo ▸ Upscale**:
 
@@ -1626,6 +1626,7 @@ The files are made in the folder `copied` in the library, in the background, and
 
 - **One download of 15.7 MB** has all three, after a click and checked like the other models.
 - **On the graphics card.** The other models are fine on the processor, and this one isn't: it took 3.7 s there for each million pixels, instead of 1.6 s with Core ML. Core ML only gets there if it knows all sizes beforehand, so a photo is done in tiles of 256 pixels. Each has 24 more on all sides that are thrown away, so no seams show. The Neural Engine is left out: it was slower than the processor with most of these models, and had given wrong numbers before.
+- **On Windows**, that's DirectML, which comes with Windows and works with cards of all makers. Older versions of it, cards and drivers can't do everything, and that only shows once they try. So each model first gets a plain grey picture, and if that fails or has wrong numbers in it, the processor does the work.
 - **In a 360° photo, the left edge goes on at the right one**, so there's no line behind the camera.
 - **The larger one is a file in the library**, a JPEG in `upscaled`. Pica never touches the original. What's on the screen, exports and collages use the larger one. Exports of the original file and uploads don't. If the photo changes or goes, so does the larger one.
 - **Edits stay**, and are on the larger one. While zoomed in, the same part stays in view.
@@ -1637,6 +1638,7 @@ The files are made in the folder `copied` in the library, in the background, and
 - Real-ESRGAN: what many apps have, but it smears fine detail
 - Models that imagine detail from noise (diffusion): not tried, as they are gigabytes, far slower, and can change faces
 - What macOS has for this: fast, but hardly better than plain scaling here, and only on a Mac
+- A newer DirectML next to Pica on Windows: one more file to pass on. Worth it if the one in Windows turns out to be too old on many computers
 - To do it by itself for every photo, or every 360° one: 12 s and some megabytes each, for photos that nobody may look at closely. Clean and sharp ones even came out worse than with plain scaling
 - To keep only the tiles that were looked at: nothing could be exported, and looking around would be soft first
 **Consequences**:

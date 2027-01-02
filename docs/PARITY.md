@@ -13,7 +13,7 @@ In the order they're worked on:
 | Slideshows saved as videos | there | missing | AVFoundation | The same, and its encoders |
 | Google Photos and iCloud Photos | there | missing | WebKit, Keychain | On Linux, WebKitGTK and the Secret Service, or only the user's own browser |
 | Amazon Photos | missing | missing | the sign-in of Amazon's app | Somebody has to look at where Amazon's app for Windows keeps it. There's none for Linux |
-| Upscaling on the graphics card | processor | processor | Core ML | DirectML on Windows |
+| Upscaling on the graphics card | there, but nobody has tried it yet | processor | Core ML | CUDA and ROCm each only know one maker's cards, and are large |
 | HEIC as a format to export | missing | missing | ImageIO | An encoder that isn't under the GPL |
 | The mouse goes away in slideshows | there, but nobody has seen it yet | missing | `NSCursor` | GPUI only hides it while somebody types. X11 and Wayland each have their own way |
 | Colors beyond sRGB | missing | missing | Display P3 | The screen's profile, and a surface with more bits |
