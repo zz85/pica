@@ -392,6 +392,10 @@ impl Shot {
         }
         COPIED.set(Some(""));
         DRAWS.set(true);
+        // The interface and the photos are two pictures that are put together here. Where
+        // letters have colored edges, as on Linux, they say nothing about how much of what's
+        // behind them can be seen.
+        cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
         system::hide(window);
         // It may have been made to fit the screen, and pictures have to be the same
         // on every one.
