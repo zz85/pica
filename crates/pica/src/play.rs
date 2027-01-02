@@ -611,7 +611,7 @@ impl Pica {
             return;
         }
         if bare && !self.play.bare && !ALONE {
-            system::hide_mouse();
+            system::hide_mouse(window, cx);
         }
         self.play.bare = bare;
         let on = phase == Phase::Playing && plays && !ALONE;

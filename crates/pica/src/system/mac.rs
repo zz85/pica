@@ -1,6 +1,6 @@
 //! macOS, through AppKit.
 
-use gpui::{SharedString, Window, WindowBackgroundAppearance};
+use gpui::{App, SharedString, Window, WindowBackgroundAppearance};
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_app_kit::{NSCursor, NSView, NSWindow};
 use objc2_foundation::{NSActivityOptions, NSObjectProtocol, NSProcessInfo, NSString};
@@ -72,7 +72,7 @@ impl Drop for Awake {
 }
 
 /// Hides the mouse until it moves.
-pub fn hide_mouse() {
+pub fn hide_mouse(_: &Window, _: &mut App) {
     NSCursor::setHiddenUntilMouseMoves(true);
 }
 

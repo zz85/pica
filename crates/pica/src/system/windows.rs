@@ -4,7 +4,7 @@ pub use super::other::{
     COMPUTER, DRAWS_UNSEEN, HAS_MENU_BAR, OWN_TITLE, TOOLS, fill_screen, key, library, notch,
     pictures, with_keys,
 };
-use gpui::WindowBackgroundAppearance;
+use gpui::{App, Window, WindowBackgroundAppearance};
 use std::cell::Cell;
 use windows::Win32::UI::WindowsAndMessaging::SetCursor;
 use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
@@ -27,7 +27,7 @@ pub fn join_console() {
 }
 
 /// Hides the mouse until it moves, because then GPUI gives it a shape again.
-pub fn hide_mouse() {
+pub fn hide_mouse(_: &Window, _: &mut App) {
     // SAFETY: it's the thread with the window, and there's none to give back.
     unsafe { SetCursor(None) };
 }

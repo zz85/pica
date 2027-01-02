@@ -4,15 +4,35 @@ pub use super::other::{
     COMPUTER, DRAWS_UNSEEN, HAS_MENU_BAR, OWN_TITLE, TOOLS, fill_screen, key, library, notch,
     pictures, with_keys,
 };
-use gpui::WindowBackgroundAppearance;
+use gpui::{
+    App, KeyDownEvent, Keystroke, Modifiers, PlatformInput, Window, WindowBackgroundAppearance,
+};
 use std::{
     sync::mpsc::{Sender, channel},
     thread,
 };
 use zbus::Connection;
 
-/// GPUI only does that by itself, while somebody types. So it stays.
-pub fn hide_mouse() {}
+/// Hides the mouse until it moves. GPUI knows how, on X11 and on Wayland, but only does it when
+/// somebody types. So it gets a key that no keyboard has, and that means nothing.
+pub fn hide_mouse(window: &Window, cx: &mut App) {
+    let window = window.window_handle();
+    cx.defer(move |cx| {
+        let keystroke = Keystroke {
+            modifiers: Modifiers::default(),
+            key: "f35".into(),
+            key_char: Some(String::new()),
+        };
+        let typed = KeyDownEvent {
+            keystroke,
+            is_held: false,
+            prefer_character_input: false,
+        };
+        let _ = window.update(cx, |_, window, cx| {
+            window.dispatch_event(PlatformInput::KeyDown(typed), cx);
+        });
+    });
+}
 
 /// Photos are in the same picture as what GPUI draws.
 pub const BACKGROUND: WindowBackgroundAppearance = WindowBackgroundAppearance::Opaque;

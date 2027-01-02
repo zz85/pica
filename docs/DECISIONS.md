@@ -1688,7 +1688,6 @@ The files are made in the folder `copied` in the library, in the background, and
 - (-) GPUI's updates need those changes again, on both
 - (-) Copies of GPUI's renderers are 13,500 lines in this repository that aren't Pica's
 - (-) On Windows, space from removed photos only comes back in pieces of 64 KB
-- (-) The mouse stays visible in slideshows on Linux
 
 ## [Feature] Auto Picks and Clean Up without Apple's Vision
 
